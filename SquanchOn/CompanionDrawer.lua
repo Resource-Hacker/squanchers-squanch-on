@@ -1078,7 +1078,262 @@ function M.optionKindOf(opt)
     return "prompt"
 end
 
+M.ITEM_QUALITY_COLORS = {
+    [0] = "|cff9d9d9d", -- Poor
+    [1] = "|cffffffff", -- Common
+    [2] = "|cff1eff00", -- Uncommon
+    [3] = "|cff0070dd", -- Rare
+    [4] = "|cffa335ee", -- Epic
+    [5] = "|cffff8000", -- Legendary
+    [6] = "|cffe6cc80", -- Artifact
+}
+
+function M.itemQualityColor(quality)
+    local q = tonumber(quality)
+    if q and M.ITEM_QUALITY_COLORS[q] then
+        return M.ITEM_QUALITY_COLORS[q]
+    end
+    return "|cff1eff00"
+end
+
+function M.requestItemData(itemId)
+    local id = tonumber(itemId)
+    if not id or id <= 0 then return end
+    if _G.C_Item and type(_G.C_Item.RequestLoadItemDataByID) == "function" then
+        pcall(_G.C_Item.RequestLoadItemDataByID, id)
+    end
+end
+
+function M.getItemIconTexture(itemId)
+    local id = tonumber(itemId)
+    if not id or id <= 0 then return nil end
+    if _G.C_Item and type(_G.C_Item.GetItemIconByID) == "function" then
+        local ok, tex = pcall(_G.C_Item.GetItemIconByID, id)
+        if ok and tex and tex ~= 0 then return tex end
+    end
+    if type(_G.GetItemIcon) == "function" then
+        local ok, tex = pcall(_G.GetItemIcon, id)
+        if ok and tex and tex ~= 0 then return tex end
+    end
+    return nil
+end
+
+function M.formatWowItemLink(itemId, itemName, quality)
+    local id = tonumber(itemId)
+    if not id or id <= 0 then return nil end
+    M.requestItemData(id)
+    local getInfo = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+    if type(getInfo) == "function" then
+        local ok, _, link = pcall(getInfo, id)
+        if ok and type(link) == "string" and link ~= "" then
+            return link
+        end
+    end
+    local cleanName = M.sanitizeDisplayText(tostring(itemName or ""))
+    if cleanName == "" then
+        cleanName = "Item #" .. tostring(id)
+    end
+    return M.itemQualityColor(quality) .. "|Hitem:" .. tostring(id) .. "::::::::|h[" .. cleanName .. "]|h|r"
+end
+
+function M.showOptionItemTooltip(owner, opt)
+    if not owner or type(opt) ~= "table" or not _G.GameTooltip then return end
+    local id = tonumber(opt.itemId or opt.item_id)
+    if not id or id <= 0 then return end
+    M.requestItemData(id)
+    pcall(function()
+        _G.GameTooltip:SetOwner(owner, "ANCHOR_RIGHT", 8, 0)
+        if type(_G.GameTooltip.SetItemByID) == "function" then
+            _G.GameTooltip:SetItemByID(id)
+        else
+            _G.GameTooltip:SetHyperlink("item:" .. tostring(id))
+        end
+        _G.GameTooltip:AddLine(" ", 1, 1, 1)
+        _G.GameTooltip:AddLine("Shift-click to link in chat", 0.65, 0.85, 1.0)
+        _G.GameTooltip:Show()
+    end)
+end
+
+function M.hideOptionItemTooltip(owner)
+    if _G.GameTooltip and (not owner or _G.GameTooltip:IsOwned(owner)) then
+        _G.GameTooltip:Hide()
+    end
+end
+
+function M.tryShiftClickItemLink(opt)
+    if type(opt) ~= "table" then return false end
+    if not (_G.IsModifiedClick and _G.IsModifiedClick("CHATLINK")) then return false end
+    local id = tonumber(opt.itemId or opt.item_id)
+    if not id or id <= 0 then return false end
+    local link = M.formatWowItemLink(id, opt.itemName or opt.item_name or opt.label, opt.itemQuality or opt.item_quality)
+    if not link then return false end
+    if type(_G.ChatEdit_InsertLink) == "function" and _G.ChatEdit_InsertLink(link) then
+        return true
+    end
+    if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+        _G.DEFAULT_CHAT_FRAME:AddMessage("|cffe6c260[Squancher]:|r " .. link)
+    end
+    return true
+end
+
+function M.collectChatItemCandidates(spec)
+    local candidates = {}
+    local seen = {}
+    local function addCand(id, name, quality, explicitLink, recommended)
+        local nid = tonumber(id)
+        local nm = trim(tostring(name or ""))
+        if not nid or nid <= 0 or #nm < 4 then return end
+        local key = string.lower(nm)
+        if seen[key] then
+            if recommended then seen[key].recommended = true end
+            return
+        end
+        local link = (type(explicitLink) == "string" and explicitLink ~= "") and explicitLink
+            or M.formatWowItemLink(nid, nm, quality)
+        if not link then return end
+        local entry = {
+            id = nid,
+            name = nm,
+            lower = key,
+            link = link,
+            recommended = recommended == true,
+        }
+        seen[key] = entry
+        candidates[#candidates + 1] = entry
+    end
+
+    if type(spec) == "table" then
+        if type(spec.items) == "table" then
+            for _, it in ipairs(spec.items) do
+                if type(it) == "table" then
+                    addCand(it.id or it.itemId, it.name or it.itemName, it.quality or it.itemQuality, nil, it.recommended == true)
+                end
+            end
+        end
+        if type(spec.options) == "table" then
+            for _, opt in ipairs(spec.options) do
+                if type(opt) == "table" and (opt.itemId or opt.item_id) then
+                    addCand(
+                        opt.itemId or opt.item_id,
+                        opt.itemName or opt.item_name or opt.label,
+                        opt.itemQuality or opt.item_quality,
+                        nil,
+                        true
+                    )
+                end
+            end
+        end
+    end
+
+    -- Also index equipped items and bags so mentioning current gear produces real links too.
+    if type(_G.GetInventoryItemLink) == "function" then
+        for slot = 1, 19 do
+            local ok, link = pcall(_G.GetInventoryItemLink, "player", slot)
+            if ok and type(link) == "string" and link ~= "" then
+                local idStr, nm = link:match("|Hitem:(%d+):.-|h%[(.-)%]|h")
+                if idStr and nm then addCand(tonumber(idStr), nm, nil, link, false) end
+            end
+        end
+    end
+    local getBagSlots = (_G.C_Container and _G.C_Container.GetContainerNumSlots) or _G.GetContainerNumSlots
+    local getBagLink = (_G.C_Container and _G.C_Container.GetContainerItemLink) or _G.GetContainerItemLink
+    if type(getBagSlots) == "function" and type(getBagLink) == "function" then
+        for bag = 0, 4 do
+            local okN, nSlots = pcall(getBagSlots, bag)
+            if okN and type(nSlots) == "number" and nSlots > 0 then
+                for slot = 1, math.min(nSlots, 36) do
+                    local okL, link = pcall(getBagLink, bag, slot)
+                    if okL and type(link) == "string" and link ~= "" then
+                        local idStr, nm = link:match("|Hitem:(%d+):.-|h%[(.-)%]|h")
+                        if idStr and nm then addCand(tonumber(idStr), nm, nil, link, false) end
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(candidates, function(a, b) return #a.name > #b.name end)
+    return candidates
+end
+
+function M.linkifyChatText(text, spec)
+    if type(text) ~= "string" or text == "" then return text, nil end
+    local candidates = M.collectChatItemCandidates(spec)
+    if #candidates == 0 then return text, nil end
+
+    -- Replace matches using unique sentinels first so earlier hyperlinks cannot be re-matched.
+    local out = text
+    local tokens = {}
+    local linkedIds = {}
+
+    local function isWordChar(ch)
+        return ch ~= nil and ch ~= "" and ch:match("[%w]") ~= nil
+    end
+
+    for _, cand in ipairs(candidates) do
+        local needle = cand.lower
+        local lowerOut = string.lower(out)
+        local pos = 1
+        while true do
+            local s, e = string.find(lowerOut, needle, pos, true)
+            if not s then break end
+            local beforeCh = s > 1 and out:sub(s - 1, s - 1) or ""
+            local afterCh = e < #out and out:sub(e + 1, e + 1) or ""
+            -- Expand across optional surrounding brackets [Item Name]
+            local repStart, repEnd = s, e
+            if beforeCh == "[" and afterCh == "]" then
+                repStart, repEnd = s - 1, e + 1
+                beforeCh = repStart > 1 and out:sub(repStart - 1, repStart - 1) or ""
+                afterCh = repEnd < #out and out:sub(repEnd + 1, repEnd + 1) or ""
+            end
+            if not isWordChar(beforeCh) and not isWordChar(afterCh) then
+                local tokIdx = #tokens + 1
+                local tok = "\001ITEMTOK" .. tostring(tokIdx) .. "\002"
+                tokens[tokIdx] = cand.link
+                linkedIds[cand.id] = true
+                out = out:sub(1, repStart - 1) .. tok .. out:sub(repEnd + 1)
+                lowerOut = string.lower(out)
+                pos = repStart + #tok
+            else
+                pos = e + 1
+            end
+        end
+    end
+
+    for i = 1, #tokens do
+        local tok = "\001ITEMTOK" .. tostring(i) .. "\002"
+        local s, e = string.find(out, tok, 1, true)
+        if s then
+            out = out:sub(1, s - 1) .. tokens[i] .. out:sub(e + 1)
+        end
+    end
+
+    -- If recommended gear items weren't all mentioned verbatim in the short spoken line,
+    -- provide a crisp companion link bar line right underneath in chat.
+    local extraLinks = {}
+    local seenExtra = {}
+    for _, cand in ipairs(candidates) do
+        if cand.recommended and not linkedIds[cand.id] and not seenExtra[cand.id] then
+            seenExtra[cand.id] = true
+            extraLinks[#extraLinks + 1] = cand.link
+            if #extraLinks >= 4 then break end
+        end
+    end
+    local extraLine = (#extraLinks > 0) and ("Gear links: " .. table.concat(extraLinks, " · ")) or nil
+    return out, extraLine
+end
+
 function M.wowLinkStyleForOption(opt)
+    local itemId = type(opt) == "table" and tonumber(opt.itemId or opt.item_id) or nil
+    if itemId and itemId > 0 then
+        M.requestItemData(itemId)
+        local qColor = M.itemQualityColor(opt.itemQuality or opt.item_quality)
+        local itemIcon = M.getItemIconTexture(itemId)
+        local kind = M.optionKindOf(opt)
+        local fallbackIcon = (kind == "waypoint") and M.ICON_WAYPOINT or M.ICON_RESEARCH
+        local fallbackTag = (kind == "waypoint") and "Gear · Pin" or "Gear"
+        return qColor, itemIcon or fallbackIcon, fallbackTag
+    end
     local kind = M.optionKindOf(opt)
     if kind == "waypoint" then
         return "|cffffd100", M.ICON_WAYPOINT, "Waypoint"
@@ -1665,7 +1920,11 @@ local function archiveCompanionSpeechToChat(spec)
     if key == lastArchivedSpeechKey then return end
     lastArchivedSpeechKey = key
     if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
-        _G.DEFAULT_CHAT_FRAME:AddMessage("|cffe6c260[" .. speaker .. "]:|r " .. text)
+        local linkedText, extraLinkLine = M.linkifyChatText(text, spec)
+        _G.DEFAULT_CHAT_FRAME:AddMessage("|cffe6c260[" .. speaker .. "]:|r " .. (linkedText or text))
+        if extraLinkLine and extraLinkLine ~= "" then
+            _G.DEFAULT_CHAT_FRAME:AddMessage("|cffe6c260[" .. speaker .. "]:|r " .. extraLinkLine)
+        end
     end
 end
 
@@ -2045,10 +2304,15 @@ function M.createLeftOptionLink(parent, idx)
     row:SetScript("OnEnter", function(self)
         companionSpeech.mouseOver = true
         M.setOptionHoverPair(self.optionIndex, true)
+        local card = optionCards[self.optionIndex]
+        if card and card.optionData then
+            M.showOptionItemTooltip(self, card.optionData)
+        end
     end)
     row:SetScript("OnLeave", function(self)
         companionSpeech.mouseOver = false
         M.setOptionHoverPair(self.optionIndex, false)
+        M.hideOptionItemTooltip(self)
     end)
     row:SetScript("OnClick", function(self, mouseBtn)
         if mouseBtn == "RightButton" then
@@ -2059,6 +2323,7 @@ function M.createLeftOptionLink(parent, idx)
         end
         local card = optionCards[self.optionIndex]
         if card and card.optionData then
+            if M.tryShiftClickItemLink(card.optionData) then return end
             onOptionClicked(card)
         end
     end)
@@ -2176,16 +2441,28 @@ local function createOptionCard(parent, idx)
     card:SetScript("OnEnter", function(self)
         companionSpeech.mouseOver = true
         M.setOptionHoverPair(self.optionIndex, true)
+        if self.optionData then
+            local iid = tonumber(self.optionData.itemId or self.optionData.item_id)
+            if iid and iid > 0 then
+                local tex = M.getItemIconTexture(iid)
+                if tex then self.iconTex:SetTexture(tex) end
+            end
+            M.showOptionItemTooltip(self, self.optionData)
+        end
     end)
     card:SetScript("OnLeave", function(self)
         companionSpeech.mouseOver = false
         M.setOptionHoverPair(self.optionIndex, false)
+        M.hideOptionItemTooltip(self)
     end)
     card:SetScript("OnClick", function(self, mouseBtn)
         if mouseBtn == "RightButton" then
             if ns.CompanionMapPins and type(ns.CompanionMapPins.PreviewOptionOnMap) == "function" then
                 ns.CompanionMapPins:PreviewOptionOnMap(self.optionIndex)
             end
+            return
+        end
+        if self.optionData and M.tryShiftClickItemLink(self.optionData) then
             return
         end
         onOptionClicked(self)
@@ -2761,6 +3038,16 @@ layoutCompanionDrawer = function()
                     card.optionData = opt
                     card.optionIndex = i
                     card.iconTex:SetTexture(iconPath)
+                    if opt.itemId and not M.getItemIconTexture(opt.itemId) and _G.C_Timer and _G.C_Timer.After then
+                        local pendingId = tonumber(opt.itemId)
+                        local targetCard = card
+                        _G.C_Timer.After(0.5, function()
+                            if targetCard.optionData and tonumber(targetCard.optionData.itemId) == pendingId then
+                                local tex = M.getItemIconTexture(pendingId)
+                                if tex then targetCard.iconTex:SetTexture(tex) end
+                            end
+                        end)
+                    end
                     card.badge:Hide()
 
                     local tag = M.sanitizeDisplayText(tostring(opt.tag or ""))

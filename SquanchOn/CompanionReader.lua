@@ -3428,6 +3428,29 @@ local function updateGraphInspector()
     end
 end
 
+function Reader._stepKindStyle(rawKind, isError)
+    local k = string.lower(trim(tostring(rawKind or "step")))
+    if isError then
+        return string.upper(k ~= "" and k or "ERROR"), 0.96, 0.34, 0.34
+    end
+    if k == "context" or k == "turn" then
+        return "CONTEXT", 0.94, 0.78, 0.34
+    elseif k == "knowledge" or k == "recall" or k == "packet" or k == "read" then
+        return "LORE", 0.26, 0.86, 0.96
+    elseif k == "memory" then
+        return "MEMORY", 0.78, 0.58, 1.00
+    elseif k == "search" or k == "lookup" then
+        return "LOOKUP", 0.36, 0.76, 1.00
+    elseif k == "tool" or k == "action" then
+        return "ACTION", 1.00, 0.68, 0.28
+    elseif k == "think" then
+        return "THINK", 0.72, 0.60, 1.00
+    elseif k == "reply" or k == "outcome" or k == "speech" then
+        return "RESULT", 0.32, 0.90, 0.58
+    end
+    return string.upper(k ~= "" and k or "STEP"), 0.56, 0.78, 0.96
+end
+
 refreshGraphTraceOverlay = function()
     local drawer = UI.graphTrace
     if not drawer then return end
@@ -3458,37 +3481,64 @@ refreshGraphTraceOverlay = function()
         local row = UI.traceRows[idx]
         if not row then
             row = CreateFrame("Frame", nil, drawer.body)
-            row:SetHeight(34)
+            row:SetHeight(42)
             row.bg = row:CreateTexture(nil, "BACKGROUND")
             row.bg:SetAllPoints(row)
-            row.bg:SetColorTexture(0.06, 0.085, 0.135, 0.65)
-            row.num = createFontString(row, 8.5, 0.56, 0.72, 0.94, false, "LEFT")
-            row.num:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -4)
-            row.state = createFontString(row, 8, 0.40, 0.88, 0.60, false, "RIGHT")
+            row.accent = row:CreateTexture(nil, "ARTWORK")
+            row.accent:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
+            row.accent:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 1)
+            row.accent:SetWidth(2.5)
+            row.num = createFontString(row, 8.0, 0.56, 0.72, 0.94, false, "LEFT")
+            row.num:SetPoint("TOPLEFT", row, "TOPLEFT", 7, -4)
+            row.state = createFontString(row, 7.6, 0.40, 0.88, 0.60, false, "RIGHT")
             row.state:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -4)
-            row.label = createFontString(row, 8.8, 0.88, 0.90, 0.92, false, "LEFT")
-            row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -16)
-            row.label:SetPoint("RIGHT", row, "RIGHT", -44, 0)
+            row.label = createFontString(row, 8.8, 0.95, 0.95, 0.92, false, "LEFT")
+            row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 7, -15)
+            row.label:SetPoint("RIGHT", row, "RIGHT", -46, 0)
             row.label:SetWordWrap(false)
-            row.ms = createFontString(row, 8, 0.58, 0.62, 0.68, false, "RIGHT")
+            row.detail = createFontString(row, 7.8, 0.72, 0.80, 0.88, false, "LEFT")
+            row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", 7, -27)
+            row.detail:SetPoint("RIGHT", row, "RIGHT", -46, 0)
+            row.detail:SetWordWrap(false)
+            row.ms = createFontString(row, 7.6, 0.58, 0.64, 0.72, false, "RIGHT")
             row.ms:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -6, 4)
             UI.traceRows[idx] = row
         end
+        local sLow = string.lower(st.state or "")
+        local isErr = (sLow == "error" or sLow == "failed")
+        local kindLabel, kr, kg, kb = Reader._stepKindStyle(st.kind, isErr)
+        if idx % 2 == 0 then
+            row.bg:SetColorTexture(0.068, 0.095, 0.148, 0.76)
+        else
+            row.bg:SetColorTexture(0.048, 0.072, 0.116, 0.62)
+        end
+        row.accent:SetColorTexture(kr, kg, kb, 0.96)
+        row.num:SetTextColor(kr, kg, kb, 1)
+
+        local headTxt = (st.title and st.title ~= "") and st.title or (st.label ~= "" and st.label or st.detail or "")
+        local subTxt = (st.detail and st.detail ~= "" and st.detail ~= headTxt) and st.detail or ""
+        local rH = (subTxt ~= "") and 42 or 31
+        row:SetHeight(rH)
         row:SetWidth(rowW)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", drawer.body, "TOPLEFT", 2, -y)
-        row.num:SetText(string.format("%02d %s", st.index or idx, st.kind or "STEP"))
-        row.label:SetText(st.label ~= "" and st.label or st.detail or "")
+        row.num:SetText(string.format("%02d %s", st.index or idx, kindLabel))
+        row.label:SetText(escapePipes(headTxt))
+        if subTxt ~= "" then
+            row.detail:SetText(escapePipes(subTxt))
+            row.detail:Show()
+        else
+            row.detail:Hide()
+        end
         row.state:SetText(st.state or "")
-        local sLow = string.lower(st.state or "")
         if sLow == "running" then row.state:SetTextColor(0.68, 0.48, 1.00, 1)
         elseif sLow == "supplied" then row.state:SetTextColor(0.28, 0.76, 1.00, 1)
         elseif sLow == "returned" then row.state:SetTextColor(0.24, 0.88, 0.94, 1)
-        elseif sLow == "error" or sLow == "failed" then row.state:SetTextColor(0.96, 0.34, 0.32, 1)
+        elseif isErr then row.state:SetTextColor(0.96, 0.34, 0.32, 1)
         else row.state:SetTextColor(0.32, 0.88, 0.52, 1) end
         row.ms:SetText(st.ms and ("+" .. tostring(math.floor(st.ms)) .. "ms") or "")
         row:Show()
-        y = y + 37
+        y = y + rH + 3
     end
     drawer.body:SetWidth(rowW)
     drawer.body:SetHeight(math.max(40, y + 6))
@@ -4503,40 +4553,59 @@ refreshSubagentTab = function()
         local row = UI.subTraceRows[idx]
         if not row then
             row = CreateFrame("Frame", nil, sub.traceBody)
-            row:SetHeight(24)
+            row:SetHeight(26)
             row.bg = row:CreateTexture(nil, "BACKGROUND")
             row.bg:SetAllPoints(row)
-            row.bg:SetColorTexture(0.055, 0.068, 0.098, 0.65)
-            row.num = createFontString(row, 8.5, 0.58, 0.76, 0.98, false, "LEFT")
-            row.num:SetPoint("LEFT", row, "LEFT", 8, 0)
-            row.num:SetWidth(82)
-            row.label = createFontString(row, 9, 0.90, 0.90, 0.88, false, "LEFT")
-            row.label:SetPoint("LEFT", row, "LEFT", 94, 0)
-            row.label:SetPoint("RIGHT", row, "RIGHT", -126, 0)
+            row.accent = row:CreateTexture(nil, "ARTWORK")
+            row.accent:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
+            row.accent:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 1)
+            row.accent:SetWidth(2.5)
+            row.num = createFontString(row, 8.2, 0.58, 0.76, 0.98, false, "LEFT")
+            row.num:SetPoint("LEFT", row, "LEFT", 9, 0)
+            row.num:SetWidth(86)
+            row.label = createFontString(row, 8.8, 0.94, 0.94, 0.91, false, "LEFT")
+            row.label:SetPoint("LEFT", row, "LEFT", 98, 0)
+            row.label:SetPoint("RIGHT", row, "RIGHT", -124, 0)
             row.label:SetWordWrap(false)
-            row.state = createFontString(row, 8.4, 0.36, 0.88, 0.56, false, "RIGHT")
+            row.state = createFontString(row, 8.2, 0.36, 0.88, 0.56, false, "RIGHT")
             row.state:SetPoint("RIGHT", row, "RIGHT", -56, 0)
-            row.state:SetWidth(66)
-            row.ms = createFontString(row, 8.2, 0.60, 0.62, 0.66, false, "RIGHT")
+            row.state:SetWidth(64)
+            row.ms = createFontString(row, 8.0, 0.60, 0.64, 0.70, false, "RIGHT")
             row.ms:SetPoint("RIGHT", row, "RIGHT", -8, 0)
             row.ms:SetWidth(46)
             UI.subTraceRows[idx] = row
         end
+        local sLow = string.lower(st.state or "")
+        local isErr = (sLow == "error" or sLow == "failed")
+        local kindLabel, kr, kg, kb = Reader._stepKindStyle(st.kind, isErr)
+        if idx % 2 == 0 then
+            row.bg:SetColorTexture(0.064, 0.082, 0.118, 0.76)
+        else
+            row.bg:SetColorTexture(0.048, 0.062, 0.092, 0.60)
+        end
+        row.accent:SetColorTexture(kr, kg, kb, 0.96)
+        row.num:SetTextColor(kr, kg, kb, 1)
+
         row:SetWidth(tW)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", sub.traceBody, "TOPLEFT", 2, -ty)
-        row.num:SetText(string.format("%02d  %s", st.index or idx, st.kind or "STEP"))
-        row.label:SetText(st.label ~= "" and st.label or st.detail or "")
+        row.num:SetText(string.format("%02d  %s", st.index or idx, kindLabel))
+        local headTxt = (st.title and st.title ~= "") and st.title or (st.label ~= "" and st.label or "")
+        local subTxt = (st.detail and st.detail ~= "" and st.detail ~= headTxt) and st.detail or ""
+        if headTxt ~= "" and subTxt ~= "" then
+            row.label:SetText(escapePipes(headTxt) .. "  |cff9ab4cc· " .. escapePipes(subTxt) .. "|r")
+        else
+            row.label:SetText(escapePipes(headTxt ~= "" and headTxt or subTxt))
+        end
         row.state:SetText(st.state or "")
-        local sLow = string.lower(st.state or "")
         if sLow == "running" then row.state:SetTextColor(0.68, 0.48, 1.00, 1)
         elseif sLow == "supplied" then row.state:SetTextColor(0.28, 0.76, 1.00, 1)
         elseif sLow == "returned" then row.state:SetTextColor(0.24, 0.88, 0.94, 1)
-        elseif sLow == "error" or sLow == "failed" then row.state:SetTextColor(0.96, 0.34, 0.32, 1)
+        elseif isErr then row.state:SetTextColor(0.96, 0.34, 0.32, 1)
         else row.state:SetTextColor(0.32, 0.88, 0.52, 1) end
         row.ms:SetText(st.ms and ("+" .. tostring(math.floor(st.ms)) .. "ms") or "")
         row:Show()
-        ty = ty + 27
+        ty = ty + 29
     end
     sub.traceBody:SetWidth(tW)
     sub.traceBody:SetHeight(math.max(36, ty + 6))

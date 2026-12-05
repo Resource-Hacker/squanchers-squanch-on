@@ -365,6 +365,27 @@ function U.stepStateStyle(rawState)
     return U.truncate(rawState, 10), 0.58, 0.74, 0.88
 end
 
+function U.stepKindStyle(rawKind)
+    local k = string.lower(U.trim(rawKind))
+    if k == "context" or k == "turn" then
+        return "CONTEXT", 0.94, 0.78, 0.34
+    elseif k == "knowledge" or k == "recall" or k == "packet" or k == "read" then
+        return "LORE", 0.26, 0.86, 0.96
+    elseif k == "memory" then
+        return "MEMORY", 0.78, 0.58, 1.00
+    elseif k == "search" or k == "lookup" then
+        return "LOOKUP", 0.36, 0.76, 1.00
+    elseif k == "tool" or k == "action" then
+        return "ACTION", 1.00, 0.68, 0.28
+    elseif k == "think" then
+        return "THINK", 0.72, 0.60, 1.00
+    elseif k == "reply" or k == "outcome" or k == "speech" then
+        return "RESULT", 0.32, 0.90, 0.58
+    end
+    local tag = string.upper(U.truncate(k ~= "" and k or "STEP", 8))
+    return tag, 0.56, 0.78, 0.96
+end
+
 -- ---------------------------------------------------------------------------
 -- Edge Line Primitive (CreateLine with clean rotated-texture fallback)
 -- ---------------------------------------------------------------------------
@@ -2140,9 +2161,9 @@ local function ensureTraceTooltip()
         row.bg:SetAllPoints(row)
 
         row.accent = row:CreateTexture(nil, "ARTWORK")
-        row.accent:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
-        row.accent:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
-        row.accent:SetWidth(2)
+        row.accent:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
+        row.accent:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 1)
+        row.accent:SetWidth(2.5)
 
         row.botRule = row:CreateTexture(nil, "BORDER")
         row.botRule:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 0)
@@ -2377,7 +2398,7 @@ function TraceTip:RefreshContent(now)
         promptDisplay = "Thinking on voice request..."
         Tip.promptBox.text:SetTextColor(0.76, 0.64, 0.98, 1)
     else
-        promptDisplay = "No turn recorded yet · /sqtrace demo"
+        promptDisplay = "Ready · ask Squancher anything"
         Tip.promptBox.text:SetTextColor(0.60, 0.72, 0.84, 0.95)
     end
     Tip.promptBox.bar:SetColorTexture(sr, sg, sb, 0.82)
@@ -2402,30 +2423,39 @@ function TraceTip:RefreshContent(now)
         local row = Tip.rows[shownRows]
         local kind, head, sub = splitStepText(st)
         local stateText, pr, pg, pb = U.stepStateStyle(st.state)
+        local kindLabel, kr, kg, kb = U.stepKindStyle(st.kind or kind)
+        local isErr = string.lower(U.trim(st.state)) == "error" or string.lower(U.trim(st.state)) == "failed"
+        local ar, ag, ab = kr, kg, kb
+        if isErr then
+            ar, ag, ab = 0.96, 0.34, 0.34
+        end
 
         if shownRows % 2 == 0 then
-            row.bg:SetColorTexture(0.034, 0.078, 0.124, 0.72)
+            row.bg:SetColorTexture(0.036, 0.080, 0.128, 0.74)
         else
-            row.bg:SetColorTexture(0.022, 0.052, 0.088, 0.50)
+            row.bg:SetColorTexture(0.022, 0.052, 0.088, 0.52)
         end
-        row.accent:SetColorTexture(pr, pg, pb, 0.92)
+        row.accent:SetColorTexture(ar, ag, ab, 0.96)
+        row.num:SetTextColor(ar, ag, ab, 1.0)
 
-        row.num:SetText(string.format("%02d %s", tonumber(st.index) or idx, kind))
+        row.num:SetText(string.format("%02d %s", tonumber(st.index) or idx, kindLabel))
         row.time:SetText(U.safeNum(st.ms) and U.formatDurationMs(st.ms) or "")
         row.pill:SetBadge(stateText, pr, pg, pb, 48)
 
-        row.head:SetText(U.escapePipes(U.truncate(head ~= "" and head or kind, 28)))
+        row.head:SetTextColor(0.96, 0.95, 0.92, 1.0)
+        row.head:SetText(U.escapePipes(U.truncate(head ~= "" and head or kindLabel, 34)))
 
         local rowH
         if sub ~= "" then
-            row.detail:SetWidth(innerW - 11)
-            row.detail:SetText(U.escapePipes(U.truncate(sub, 66)))
+            row.detail:SetTextColor(0.74, 0.83, 0.92, 0.96)
+            row.detail:SetWidth(innerW - 12)
+            row.detail:SetText(U.escapePipes(U.truncate(sub, 92)))
             row.detail:Show()
             local dh = U.safeNum(row.detail:GetStringHeight()) or 10
-            rowH = math.max(36, 26 + math.min(22, math.ceil(dh)) + 3)
+            rowH = math.max(38, 26 + math.min(24, math.ceil(dh)) + 4)
         else
             row.detail:Hide()
-            rowH = 27
+            rowH = 28
         end
 
         row:SetHeight(rowH)
@@ -2435,7 +2465,7 @@ function TraceTip:RefreshContent(now)
         row:Show()
         rowsY = rowsY + rowH
 
-        latestStepSummary = (head ~= "" and head) or (sub ~= "" and sub) or kind
+        latestStepSummary = (head ~= "" and head) or (sub ~= "" and sub) or kindLabel
     end
 
     for k = shownRows + 1, CONST.TIP_MAX_ROWS do
@@ -2443,6 +2473,13 @@ function TraceTip:RefreshContent(now)
     end
 
     if shownRows == 0 then
+        if stateKey == "listening" then
+            Tip.rowsHost.emptyText:SetText("Listening for your voice...")
+        elseif stateKey == "thinking" or stateKey == "tool" then
+            Tip.rowsHost.emptyText:SetText("Gathering context & tools...")
+        else
+            Tip.rowsHost.emptyText:SetText("Ready · hover after any turn")
+        end
         Tip.rowsHost.emptyText:Show()
         rowsY = 26
     else
@@ -2490,16 +2527,16 @@ function TraceTip:RefreshContent(now)
     local metaH = 0
     if refText ~= "" or skillText ~= "" then
         if refText ~= "" and skillText ~= "" then
-            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r |cff62dcef" .. U.escapePipes(U.truncate(refText, 22)) .. "|r")
-            Tip.metaStrip.line2:SetText("|cff7f6ba8TOOLS|r |cffc8a6ff" .. U.escapePipes(U.truncate(skillText, 22)) .. "|r")
+            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r |cff62dcef" .. U.escapePipes(U.truncate(refText, 32)) .. "|r")
+            Tip.metaStrip.line2:SetText("|cff8874b8TOOLS|r |cffd4b8ff" .. U.escapePipes(U.truncate(skillText, 32)) .. "|r")
             Tip.metaStrip.line2:Show()
             metaH = 26
         elseif refText ~= "" then
-            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r |cff62dcef" .. U.escapePipes(U.truncate(refText, 24)) .. "|r")
+            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r |cff62dcef" .. U.escapePipes(U.truncate(refText, 34)) .. "|r")
             Tip.metaStrip.line2:Hide()
             metaH = 16
         else
-            Tip.metaStrip.line1:SetText("|cff7f6ba8TOOLS|r |cffc8a6ff" .. U.escapePipes(U.truncate(skillText, 24)) .. "|r")
+            Tip.metaStrip.line1:SetText("|cff8874b8TOOLS|r |cffd4b8ff" .. U.escapePipes(U.truncate(skillText, 34)) .. "|r")
             Tip.metaStrip.line2:Hide()
             metaH = 16
         end
