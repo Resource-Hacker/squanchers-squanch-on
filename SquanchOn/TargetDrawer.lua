@@ -4,7 +4,17 @@
 -- Native panels keep their content, scripts, visibility and close behavior.
 local _, ns = ...
 local Drawer = {
-    windows = { QuestFrame = true, GossipFrame = true, MerchantFrame = true },
+    windows = {
+        QuestFrame = true,
+        GossipFrame = true,
+        MerchantFrame = true,
+        ClassTrainerFrame = true,
+        PetStableFrame = true,
+        StableFrame = true,
+        GuildRegistrarFrame = true,
+        TabardFrame = true,
+        PetitionFrame = true,
+    },
     hooked = setmetatable({}, { __mode = 'k' }),
     applying = setmetatable({}, { __mode = 'k' }),
     appliedScale = setmetatable({}, { __mode = 'k' }),
@@ -18,11 +28,27 @@ local Drawer = {
 }
 ns.TargetDrawer = Drawer
 
-local WINDOW_ORDER = { 'QuestFrame', 'GossipFrame', 'MerchantFrame' }
+local WINDOW_ORDER = {
+    'QuestFrame',
+    'GossipFrame',
+    'MerchantFrame',
+    'ClassTrainerFrame',
+    'PetStableFrame',
+    'StableFrame',
+    'GuildRegistrarFrame',
+    'TabardFrame',
+    'PetitionFrame',
+}
 local FALLBACK_SIZES = {
     QuestFrame = { 338, 424 },
     GossipFrame = { 338, 424 },
     MerchantFrame = { 336, 444 },
+    ClassTrainerFrame = { 338, 424 },
+    PetStableFrame = { 338, 424 },
+    StableFrame = { 338, 424 },
+    GuildRegistrarFrame = { 338, 424 },
+    TabardFrame = { 338, 424 },
+    PetitionFrame = { 338, 424 },
 }
 local MIN_SCALE, MAX_SCALE = 0.42, 1.25
 local MIN_AVAIL_HEIGHT_PX = 180
@@ -159,10 +185,6 @@ function Drawer:Owns(frame)
     if not (lw and lw.Setting and lw:Setting('drawers')) then return false end
     local editor = ns.LayoutEditor
     if not editor then return false end
-    local id = (lw.native and lw.native[frame]) or ('window_' .. name)
-    local rec = editor.Read and editor:Read(id)
-    -- Only manual /sqedit placement overrides docking; legacy importedGeometry does not.
-    if rec and rec.placed then return false end
     local anchor = self:Anchor()
     if not anchor or not readRect(anchor) then return false end
     return true
@@ -565,15 +587,27 @@ function Drawer:Initialize()
 end
 
 local events = CreateFrame('Frame')
-for _, event in ipairs({ 'PLAYER_LOGIN', 'ADDON_LOADED', 'PLAYER_REGEN_ENABLED', 'MERCHANT_SHOW', 'MERCHANT_CLOSED' }) do
-    events:RegisterEvent(event)
+for _, event in ipairs({
+    'PLAYER_LOGIN', 'ADDON_LOADED', 'PLAYER_REGEN_ENABLED',
+    'GOSSIP_SHOW', 'QUEST_DETAIL', 'QUEST_GREETING', 'QUEST_PROGRESS', 'QUEST_COMPLETE',
+    'MERCHANT_SHOW', 'MERCHANT_CLOSED', 'TRAINER_SHOW', 'PET_STABLE_SHOW',
+}) do
+    pcall(events.RegisterEvent, events, event)
 end
 events:SetScript('OnEvent', function(_, event)
-    if event == 'MERCHANT_SHOW' or event == 'MERCHANT_CLOSED' then
+    if event == 'MERCHANT_SHOW' or event == 'MERCHANT_CLOSED'
+        or event == 'GOSSIP_SHOW' or event == 'QUEST_DETAIL'
+        or event == 'QUEST_GREETING' or event == 'QUEST_PROGRESS'
+        or event == 'QUEST_COMPLETE' or event == 'TRAINER_SHOW'
+        or event == 'PET_STABLE_SHOW' then
+        Drawer:Initialize()
         Drawer:EnsureBagsHook()
         Drawer:QueueAll()
-        if event == 'MERCHANT_SHOW' and _G.MerchantFrame and _G.MerchantFrame:IsVisible() then
-            Drawer:QueueText(_G.MerchantFrame)
+        for _, name in ipairs(WINDOW_ORDER) do
+            local f = _G[name]
+            if f and f:IsVisible() and Drawer:Owns(f) then
+                Drawer:QueueText(f)
+            end
         end
         return
     end
