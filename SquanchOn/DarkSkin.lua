@@ -279,9 +279,9 @@ function Skin:SetUnitOutlineOccluded(frame, active)
     end
 end
 -- One strip of that same bevel for a free-standing line (a table divider):
--- the vertical or horizontal slice of the material, with the inner tint.
+-- the solid bright outer gold ridge of the material, with the inner tint.
 function Skin:UnitOutlineStrip(texture, vertical)
-    if vertical then atlasSlice(texture, 5, 13, 9, 42) else atlasSlice(texture, 13, 5, 42, 9) end
+    if vertical then atlasSlice(texture, 49, 13, 50, 42) else atlasSlice(texture, 13, 49, 42, 50) end
     texture:SetSnapToPixelGrid(false); texture:SetTexelSnappingBias(0)
     texture:SetVertexColor(unpack(Skin.innerBorderColor))
     innerTinted[texture] = true
@@ -304,9 +304,10 @@ function Skin:TexturedUnitOutline(frame, width, exclusion)
         return
     end
     local rects={top={0,h-width,w,h},bottom={0,0,w,width},left={0,width,width,h-width},right={w-width,width,w,h-width}}
-    -- Sample the lit top/left bevel on all four sides (mirrored for bottom/right)
-    -- so right and bottom inner borders stay crisp and visible instead of disappearing in shadow.
-    local samples={top={13,5,42,9},bottom={13,9,42,5},left={5,13,9,42},right={9,13,5,42}}
+    -- Sample only the solid bright outer gold ridge (49..50, avoiding the dark
+    -- center groove of the 4.5..9 / 46..50.5 double-bevel) so thin inner
+    -- borders never collapse to black on subpixel offsets.
+    local samples={top={13,49,42,50},bottom={13,49,42,50},left={49,13,50,42},right={49,13,50,42}}
     local function place(texture,r,sample)
         texture:ClearAllPoints()
         if r[3]<=r[1] or r[4]<=r[2] then texture:Hide();return end
@@ -357,7 +358,17 @@ end
 -- theme through innerTinted; nothing here runs per frame.
 function Skin:SmallBorderWidth(frame)
     local scale = frame and frame:GetEffectiveScale() or 1
-    return 1 / (scale > 0 and scale or 1)
+    if scale <= 0 then scale = 1 end
+    local factor = PixelUtil and PixelUtil.GetPixelToUIUnitFactor and PixelUtil.GetPixelToUIUnitFactor()
+    if not factor or factor <= 0 then
+        local _, physH = GetPhysicalScreenSize and GetPhysicalScreenSize()
+        if physH and physH > 0 then factor = 768 / physH end
+    end
+    if factor and factor > 0 then
+        local px = math.max(2, math.floor((1 / factor) + 0.5))
+        return (px * factor) / scale
+    end
+    return 1 / scale
 end
 -- Paints the texture and sets its thickness; the caller anchors its length.
 function Skin:SmallRule(texture, vertical, width)
