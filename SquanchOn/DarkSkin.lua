@@ -8,7 +8,7 @@ local BORDER_R, BORDER_G, BORDER_B = 0.90, 0.684, 0.378
 local BORDER_ALPHA = 0.95
 Skin.borderAlpha = BORDER_ALPHA
 -- Action-slot reference for every neutral inner outline.
-Skin.innerBorderColor = {0.70, 0.532, 0.294, 1}
+Skin.innerBorderColor = {0.85, 0.66, 0.38, 1}
 local PANEL_R, PANEL_G, PANEL_B, PANEL_ALPHA = 0.054901964962482, 0.054901964962482, 0.054901964962482, 0.66216158866882
 local FACE_BRIGHTNESS = 1
 -- The values above are the shipped theme. Edited values live in ns.db.theme and
@@ -19,7 +19,7 @@ local FACE_BRIGHTNESS = 1
 -- Skin:FillColor()/Skin:PaintFill(texture), and subscribe with Skin:OnTheme(fn).
 Skin.themeDefaults = {
     rim = { r = 0.90, g = 0.684, b = 0.378 }, rimAlpha = 0.95,
-    inner = { r = 0.70, g = 0.532, b = 0.294 },
+    inner = { r = 0.85, g = 0.66, b = 0.38 },
     fill = { r = 0.054901964962482, g = 0.054901964962482, b = 0.054901964962482 }, fillAlpha = 0.66216158866882,
     buttonBrightness = 1,
     -- Heading text is drawn exactly like an unselected chat tab's label: this
@@ -304,7 +304,9 @@ function Skin:TexturedUnitOutline(frame, width, exclusion)
         return
     end
     local rects={top={0,h-width,w,h},bottom={0,0,w,width},left={0,width,width,h-width},right={w-width,width,w,h-width}}
-    local samples={top={13,5,42,9},bottom={13,46,42,50},left={5,13,9,42},right={46,13,50,42}}
+    -- Sample the lit top/left bevel on all four sides (mirrored for bottom/right)
+    -- so right and bottom inner borders stay crisp and visible instead of disappearing in shadow.
+    local samples={top={13,5,42,9},bottom={13,9,42,5},left={5,13,9,42},right={9,13,5,42}}
     local function place(texture,r,sample)
         texture:ClearAllPoints()
         if r[3]<=r[1] or r[4]<=r[2] then texture:Hide();return end

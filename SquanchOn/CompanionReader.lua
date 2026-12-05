@@ -1710,32 +1710,6 @@ local function applyInsetChrome(frame, bgR, bgG, bgB, bgA)
     else
         bg:SetAllPoints(frame)
     end
-    -- Uniform bright warm-gold 4-sided inner bevel so right/bottom edges
-    -- never vanish into dark obsidian/graph backgrounds (makes every inner pane pop).
-    local rr, rg, rb = rimRGB()
-    local er = math.min(1, rr * 1.06 + 0.04)
-    local eg = math.min(1, rg * 1.06 + 0.04)
-    local eb = math.min(1, rb * 1.06 + 0.04)
-    local edgeA = 0.64
-    local edges = {}
-    local target = frame.rim or frame
-    local function makeEdge(pointA, relA, pointB, relB, vertical)
-        local t = frame:CreateTexture(nil, "OVERLAY", nil, 6)
-        t:SetColorTexture(er, eg, eb, edgeA)
-        if t.SetSnapToPixelGrid then
-            t:SetSnapToPixelGrid(false)
-            t:SetTexelSnappingBias(0)
-        end
-        if vertical then t:SetWidth(1.25) else t:SetHeight(1.25) end
-        t:SetPoint(pointA, target, relA, 0, 0)
-        t:SetPoint(pointB, target, relB, 0, 0)
-        return t
-    end
-    edges.top    = makeEdge("TOPLEFT", "TOPLEFT", "TOPRIGHT", "TOPRIGHT", false)
-    edges.bottom = makeEdge("BOTTOMLEFT", "BOTTOMLEFT", "BOTTOMRIGHT", "BOTTOMRIGHT", false)
-    edges.left   = makeEdge("TOPLEFT", "TOPLEFT", "BOTTOMLEFT", "BOTTOMLEFT", true)
-    edges.right  = makeEdge("TOPRIGHT", "TOPRIGHT", "BOTTOMRIGHT", "BOTTOMRIGHT", true)
-    frame.popEdges = edges
     frame.bg = bg
     return bg
 end

@@ -544,23 +544,17 @@ local function ensureSpeakTextHook()
     if speakTextHooked then return end
     if type(_G.hooksecurefunc) == "function" and _G.C_VoiceChat and type(_G.C_VoiceChat.SpeakText) == "function" then
         speakTextHooked = true
-        _G.hooksecurefunc(_G.C_VoiceChat, "SpeakText", function(voiceID, _, _, arg4, arg5)
+        _G.hooksecurefunc(_G.C_VoiceChat, "SpeakText", function()
             if inOwnSpeakText then return end
-            if type(bridge.isSilentVoiceId) == "function" then
-                local okSilent, isSilent = pcall(bridge.isSilentVoiceId, voiceID)
-                if okSilent and isSilent == true then return end
-            end
-            local enumTts = type(_G.Enum) == "table" and _G.Enum.VoiceTtsDestination or nil
-            local vol = (type(enumTts) == "table") and safeNum(arg5) or safeNum(arg4)
-            if vol == 0 and (nativeVoiceId == nil or voiceID ~= nativeVoiceId) then
-                return
-            end
+            -- Track EVERY external SpeakText call (including silent/vol-0 telemetry)
+            -- so ttsPending stays 1:1 FIFO-aligned with WoW's utterance ID events
+            -- and telemetry completions never mis-claim or overlap companion speech.
             ttsPending[#ttsPending + 1] = {
                 kind = "external",
                 requested = nowMono(),
                 done = false,
             }
-            while #ttsPending > 32 do
+            while #ttsPending > 64 do
                 table.remove(ttsPending, 1)
             end
         end)
@@ -1191,7 +1185,7 @@ function M.tintSmallBorder(rim, active)
         end
     else
         local ic = ns.DarkSkin and ns.DarkSkin.innerBorderColor
-        local ir, ig, ib = (ic and ic[1]) or 0.70, (ic and ic[2]) or 0.532, (ic and ic[3]) or 0.294
+        local ir, ig, ib = (ic and ic[1]) or 0.85, (ic and ic[2]) or 0.66, (ic and ic[3]) or 0.38
         for _, tex in pairs(textures) do
             if tex and tex.SetVertexColor then
                 tex:SetVertexColor(ir, ig, ib, 1)
@@ -1744,6 +1738,8 @@ local function startCompanionSpeech(frame, spec, shownCount)
         end
         if companionSpeech.activeReq then
             abortActiveCompanionReq(true)
+        elseif companionSpeech.active or companionSpeech.awaitingNativeStart or activeTtsReq ~= nil then
+            callNativeStopSpeaking()
         end
 
         local voiceTag = trim(tostring(spec.voice or ""))
