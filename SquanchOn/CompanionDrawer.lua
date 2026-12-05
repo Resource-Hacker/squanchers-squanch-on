@@ -794,6 +794,10 @@ local M = {
     activeOptions = {},
     optionsListeners = {},
     hoverListeners = {},
+    lastVoiceState = "idle",
+    keepLootOnHide = false,
+    keepAudioOnHide = false,
+    _recallingSpeech = false,
     voiceDuck = {
         active = false,
         pausedAt = nil,
@@ -817,6 +821,20 @@ end
 function M.notifyHoverListeners(idx, hovered)
     for i = 1, #M.hoverListeners do
         pcall(M.hoverListeners[i], idx, hovered)
+    end
+end
+
+function M.syncDockStrata()
+    local strata = (ns.CharacterDock and ns.CharacterDock.STRATA) or "DIALOG"
+    local compLvl = (ns.CharacterDock and ns.CharacterDock.COMPANION_LEVEL) or 534
+    local wingLvl = (ns.CharacterDock and ns.CharacterDock.RIGHT_WING_LEVEL) or 532
+    if companionFrame then
+        companionFrame:SetFrameStrata(strata)
+        companionFrame:SetFrameLevel(compLvl)
+    end
+    if companionOptionsFrame then
+        companionOptionsFrame:SetFrameStrata(strata)
+        companionOptionsFrame:SetFrameLevel(wingLvl)
     end
 end
 
@@ -1597,6 +1615,7 @@ local startCompanionRetract
 local origSetCompanionVoiceState = ns.SetCompanionVoiceState
 function ns:SetCompanionVoiceState(state, ttl, immediate)
     local norm = string.lower(trim(tostring(state or "idle")))
+    M.lastVoiceState = norm
     if (norm == "thinking" or norm == "listening")
         and companionFrame and companionFrame:IsShown()
         and not companionSpeech.active
@@ -1635,6 +1654,9 @@ function ns:SetCompanionVoiceState(state, ttl, immediate)
     end
     if ns.CompanionReader and type(ns.CompanionReader.OnVoiceStateChanged) == "function" then
         pcall(ns.CompanionReader.OnVoiceStateChanged, ns.CompanionReader, state, ttl)
+    end
+    if ns.CharacterDock and type(ns.CharacterDock.OnVoiceStateChanged) == "function" then
+        pcall(ns.CharacterDock.OnVoiceStateChanged, ns.CharacterDock, norm, ttl)
     end
     return res
 end
@@ -1717,6 +1739,9 @@ local function completeNativeCompanionSpeech(invokeCallback, aborted)
 
     if wasNative and not wantFollowUp and pumpVoiceQueue then
         pumpVoiceQueue()
+    end
+    if ns.CharacterDock and type(ns.CharacterDock.OnSpeechStateChanged) == "function" then
+        pcall(ns.CharacterDock.OnSpeechStateChanged, ns.CharacterDock)
     end
 end
 
@@ -1860,6 +1885,9 @@ onCompanionUpdate = function(self, delta)
                 end
                 setReticleVoiceState("idle", nil, inCombat == true)
             end
+            if ns.CharacterDock and type(ns.CharacterDock.OnSpeechStateChanged) == "function" then
+                pcall(ns.CharacterDock.OnSpeechStateChanged, ns.CharacterDock)
+            end
         end
     end
 
@@ -1879,9 +1907,10 @@ onCompanionUpdate = function(self, delta)
     if companionSpeech.autoHide then
         local hovered
         if type(self.IsMouseOver) == "function" then
+            local charOpen = _G.CharacterFrame ~= nil and _G.CharacterFrame:IsShown() == true
             hovered = (self:IsMouseOver() and true or false)
                 or (companionOptionsFrame ~= nil and companionOptionsFrame:IsShown() and companionOptionsFrame:IsMouseOver() and true or false)
-                or (ns.CompanionLootDrawer ~= nil and ns.CompanionLootDrawer:IsMouseOver() and true or false)
+                or ((not charOpen) and ns.CompanionLootDrawer ~= nil and ns.CompanionLootDrawer:IsMouseOver() and true or false)
         else
             hovered = companionSpeech.mouseOver == true
         end
@@ -1984,8 +2013,8 @@ local function archiveCompanionSpeechToChat(spec)
     end
 end
 
-local function retractOptionsDrawer(immediate)
-    if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+local function retractOptionsDrawer(immediate, keepLoot)
+    if not keepLoot and ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
         ns.CompanionLootDrawer:Hide(immediate)
     end
     local optFrame = companionOptionsFrame
@@ -2004,10 +2033,14 @@ local function retractOptionsDrawer(immediate)
     end, nil, "right")
 end
 
-startCompanionRetract = function(frame)
+startCompanionRetract = function(frame, opts)
     if not frame or not frame:IsShown() or companionSpeech.closing then return end
     local specSnapshot = currentSpec
-    retractOptionsDrawer(false)
+    local keepLoot = (type(opts) == "table" and opts.keepLoot == true)
+        or (M.keepLootOnHide == true)
+        or (ns.CharacterDock and type(ns.CharacterDock.ShouldKeepLootWhenSpeechHides) == "function"
+            and ns.CharacterDock:ShouldKeepLootWhenSpeechHides() == true)
+    retractOptionsDrawer(false, keepLoot)
     if ns.DrawerMotion and ns.DrawerMotion.Close then
         companionSpeech.closing = true
         local anchor = getChatAnchor()
@@ -2015,7 +2048,10 @@ startCompanionRetract = function(frame)
             companionSpeech.closing = false
             setModelAlpha(1)
             archiveCompanionSpeechToChat(specSnapshot)
+            local prevKeep = M.keepLootOnHide
+            M.keepLootOnHide = keepLoot
             frame:Hide()
+            M.keepLootOnHide = prevKeep
         end, function(_, contentAlpha, _, proxy)
             setModelAlpha(contentAlpha)
             if voiceFrame and voiceFrame:IsShown() and proxy and proxy:IsShown() then
@@ -2024,7 +2060,10 @@ startCompanionRetract = function(frame)
         end)
     else
         archiveCompanionSpeechToChat(specSnapshot)
+        local prevKeep = M.keepLootOnHide
+        M.keepLootOnHide = keepLoot
         frame:Hide()
+        M.keepLootOnHide = prevKeep
     end
 end
 
@@ -2057,7 +2096,9 @@ local function startCompanionSpeech(frame, spec, shownCount)
     companionSpeech.fadeElapsed = 0
     companionSpeech.closing = false
     local hasCat = type(spec.catalog) == "table" and type(spec.catalog.items) == "table" and #spec.catalog.items > 0
-    companionSpeech.autoHide = (shownCount == 0 and not hasCat and spec.autoHide == true)
+    local charOpen = _G.CharacterFrame ~= nil and _G.CharacterFrame:IsShown() == true
+    companionSpeech.autoHide = (shownCount == 0 and (not hasCat or charOpen)
+        and (spec.autoHide == true or (charOpen and hasCat and spec.autoHide ~= false)))
     if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
         ns.DrawerMotion:CancelClose(frame)
     end
@@ -2211,6 +2252,9 @@ local function startCompanionSpeech(frame, spec, shownCount)
         frame:SetScript("OnUpdate", onCompanionUpdate)
     else
         frame:SetScript("OnUpdate", nil)
+    end
+    if ns.CharacterDock and type(ns.CharacterDock.OnSpeechStateChanged) == "function" then
+        pcall(ns.CharacterDock.OnSpeechStateChanged, ns.CharacterDock)
     end
 end
 
@@ -2607,7 +2651,8 @@ local function ensureCompanionFrame()
     ensureChatHooks()
 
     local frame = CreateFrame("Frame", "SquancherCompanionDrawer", _G.UIParent)
-    frame:SetFrameStrata("MEDIUM")
+    frame:SetFrameStrata("DIALOG")
+    frame:SetFrameLevel(534)
     frame:SetClampedToScreen(false)
     frame:EnableMouse(true)
     frame:Hide()
@@ -2800,8 +2845,8 @@ local function ensureCompanionFrame()
     -- Side-wing options & output drawer: exact left-side mirror of WorldMapFrame,
     -- sliding RIGHT out of Squancher's drawer to meet the open Map edge-to-edge.
     local optFrame = CreateFrame("Frame", "SquancherCompanionOptionsDrawer", _G.UIParent)
-    optFrame:SetFrameStrata("MEDIUM")
-    optFrame:SetFrameLevel(math.max(1, (frame:GetFrameLevel() or 2) - 1))
+    optFrame:SetFrameStrata("DIALOG")
+    optFrame:SetFrameLevel(532)
     optFrame:SetClampedToScreen(true)
     optFrame:EnableMouse(true)
     optFrame:Hide()
@@ -2910,11 +2955,17 @@ local function ensureCompanionFrame()
         if not suppressOnShowRefresh then
             refreshPortraitModel()
         end
+        if ns.CharacterDock and type(ns.CharacterDock.OnCompanionShown) == "function" then
+            pcall(ns.CharacterDock.OnCompanionShown, ns.CharacterDock)
+        end
     end)
 
     frame:SetScript("OnHide", function(self)
         self:SetScript("OnUpdate", nil)
-        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+        local keepLoot = M.keepLootOnHide == true
+            or (ns.CharacterDock and type(ns.CharacterDock.ShouldKeepLootWhenSpeechHides) == "function"
+                and ns.CharacterDock:ShouldKeepLootWhenSpeechHides() == true)
+        if not keepLoot and ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
             ns.CompanionLootDrawer:Hide(true)
         end
         if companionOptionsFrame and companionOptionsFrame:IsShown() then
@@ -2926,51 +2977,84 @@ local function ensureCompanionFrame()
         end
         local wasTalking = companionSpeech.active
         local wasAwaiting = companionSpeech.awaitingNativeStart or companionSpeech.awaitingSegmentStart
-        abortActiveCompanionReq(true)
-        companionSpeech.active = false
-        companionSpeech.nativeBound = false
-        companionSpeech.awaitingNativeStart = false
-        companionSpeech.awaitingSegmentStart = false
-        companionSpeech.nativeStartDeadline = 0
-        companionSpeech.estimatedDuration = 0
-        companionSpeech.segments = nil
-        companionSpeech.segmentIndex = 0
-        companionSpeech.panelId = nil
-        companionSpeech.wantFollowUp = false
-        companionSpeech.autoHide = false
-        companionSpeech.closing = false
-        companionSpeech.mouseOver = false
-        companionSpeech.lingerElapsed = 0
-        companionSpeech.lingerLimit = AUTOHIDE_LINGER
-        companionSpeech.fadeElapsed = 0
-        companionSpeech.waveAlpha = 0
-        local retractingForTurn = M.voiceDuck and M.voiceDuck.retractingForTurn == true
-        if M.voiceDuck then
-            M.voiceDuck.retractingForTurn = false
-        end
-        if wasTalking or wasAwaiting then
-            if M.resumeVoicesAfterCompanion then
-                M.resumeVoicesAfterCompanion(true)
+        local keepAudio = M.keepAudioOnHide == true and (wasTalking or wasAwaiting)
+        if keepAudio then
+            companionSpeech.autoHide = false
+            companionSpeech.closing = false
+            companionSpeech.mouseOver = false
+            if not companionSpeech.nativeBound and companionSpeech.active and _G.C_Timer and _G.C_Timer.After then
+                local rem = math.max(0.05, (companionSpeech.speakEndAt or 0) - nowMono())
+                local tokenEnd = companionSpeech.speakEndAt
+                _G.C_Timer.After(rem, function()
+                    if companionFrame and not companionFrame:IsShown()
+                        and companionSpeech.active and not companionSpeech.nativeBound
+                        and companionSpeech.speakEndAt == tokenEnd then
+                        companionSpeech.active = false
+                        if M.resumeVoicesAfterCompanion then
+                            M.resumeVoicesAfterCompanion(false)
+                        end
+                        setReticleVoiceState("idle")
+                        if ns.CharacterDock and type(ns.CharacterDock.OnSpeechStateChanged) == "function" then
+                            pcall(ns.CharacterDock.OnSpeechStateChanged, ns.CharacterDock)
+                        end
+                    end
+                end)
             end
-            setReticleVoiceState("idle")
-        elseif not retractingForTurn and M.voiceDuck and M.voiceDuck.active then
-            if M.resumeVoicesAfterCompanion then
-                M.resumeVoicesAfterCompanion(false)
+        else
+            abortActiveCompanionReq(true)
+            companionSpeech.active = false
+            companionSpeech.nativeBound = false
+            companionSpeech.awaitingNativeStart = false
+            companionSpeech.awaitingSegmentStart = false
+            companionSpeech.nativeStartDeadline = 0
+            companionSpeech.estimatedDuration = 0
+            companionSpeech.segments = nil
+            companionSpeech.segmentIndex = 0
+            companionSpeech.panelId = nil
+            companionSpeech.wantFollowUp = false
+            companionSpeech.autoHide = false
+            companionSpeech.closing = false
+            companionSpeech.mouseOver = false
+            companionSpeech.lingerElapsed = 0
+            companionSpeech.lingerLimit = AUTOHIDE_LINGER
+            companionSpeech.fadeElapsed = 0
+            companionSpeech.waveAlpha = 0
+            local retractingForTurn = M.voiceDuck and M.voiceDuck.retractingForTurn == true
+            if M.voiceDuck then
+                M.voiceDuck.retractingForTurn = false
             end
-        end
-        if wasTalking and self.portraitModel and self.portraitModel.SetAnimation then
-            pcall(self.portraitModel.SetAnimation, self.portraitModel, ANIM_IDLE)
-        end
-        if self.waveBadge then
-            self.waveBadge:SetAlpha(0)
-            self.waveBadge:Hide()
+            if wasTalking or wasAwaiting then
+                if M.resumeVoicesAfterCompanion then
+                    M.resumeVoicesAfterCompanion(true)
+                end
+                setReticleVoiceState("idle")
+            elseif not retractingForTurn and M.voiceDuck and M.voiceDuck.active then
+                if M.resumeVoicesAfterCompanion then
+                    M.resumeVoicesAfterCompanion(false)
+                end
+            end
+            if wasTalking and self.portraitModel and self.portraitModel.SetAnimation then
+                pcall(self.portraitModel.SetAnimation, self.portraitModel, ANIM_IDLE)
+            end
+            if self.waveBadge then
+                self.waveBadge:SetAlpha(0)
+                self.waveBadge:Hide()
+            end
         end
         self:SetAlpha(1)
         setModelAlpha(1)
-        M.activeOptions = {}
-        M.notifyOptionsListeners()
+        if not keepAudio and not keepLoot then
+            M.activeOptions = {}
+            M.notifyOptionsListeners()
+        end
         if voiceFrame and voiceFrame:IsShown() then
             layoutVoiceBar()
+        end
+        if ns.CharacterDock and type(ns.CharacterDock.OnCompanionHidden) == "function" then
+            pcall(ns.CharacterDock.OnCompanionHidden, ns.CharacterDock)
+        end
+        if ns.CharacterDock and type(ns.CharacterDock.OnSpeechStateChanged) == "function" then
+            pcall(ns.CharacterDock.OnSpeechStateChanged, ns.CharacterDock)
         end
     end)
 
@@ -2990,9 +3074,28 @@ layoutCompanionDrawer = function()
     local frame = companionFrame
     if not frame or not currentSpec then return nil, 0 end
     ensureChatHooks()
+    M.syncDockStrata()
 
     local target = getChatAnchor()
     local anchor, width = placeAboveTarget(frame, target, 0)
+    local dockLeftRect = nil
+    if _G.CharacterFrame and _G.CharacterFrame:IsShown()
+        and ns.CharacterDock and type(ns.CharacterDock.GetLeftPaneRect) == "function" then
+        dockLeftRect = ns.CharacterDock:GetLeftPaneRect(true)
+        if dockLeftRect and dockLeftRect.width and dockLeftRect.width >= 200 then
+            local uiScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+            local fScale = (frame.GetEffectiveScale and safeNum(frame:GetEffectiveScale())) or uiScale
+            if uiScale <= 0 then uiScale = 1 end
+            if fScale <= 0 then fScale = uiScale end
+            local k = uiScale / fScale
+            width = dockLeftRect.width * k
+            frame:SetWidth(width)
+            if not anchor then
+                frame:ClearAllPoints()
+                frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", (dockLeftRect.left or 20) * k, (dockLeftRect.bottom or 220) * k)
+            end
+        end
+    end
     local textLeft = 12 + PORTRAIT_SIZE + 10
 
     -- Collect sanitized, deduplicated options (never render empty/garbage code rows)
@@ -3050,6 +3153,13 @@ layoutCompanionDrawer = function()
 
     local screenH = (_G.UIParent and _G.UIParent:GetHeight()) or 720
     local reachH, meetMapW, mapBotOffsetF = M.resolveMirrorMetrics(target, frame)
+    if dockLeftRect and dockLeftRect.height and dockLeftRect.height >= 200 then
+        local uiScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+        local fScale = (frame.GetEffectiveScale and safeNum(frame:GetEffectiveScale())) or uiScale
+        if uiScale > 0 and fScale > 0 then
+            reachH = dockLeftRect.height * uiScale / fScale
+        end
+    end
     mapBotOffsetF = mapBotOffsetF or 0
     local speechH
 
@@ -3417,12 +3527,15 @@ function ns:ShowCompanionPanel(specOrJson)
     local optWasShown = companionOptionsFrame ~= nil and companionOptionsFrame:IsShown()
     local prevSpec = currentSpec
     local samePanel = wasShown and prevSpec ~= nil and spec.id ~= nil and prevSpec.id == spec.id
-    if wasShown and prevSpec and not samePanel then
+    local isRecall = M._recallingSpeech == true
+    if not isRecall and wasShown and prevSpec and not samePanel then
         archiveCompanionSpeechToChat(prevSpec)
     end
     currentSpec = spec
-    lastSpec = spec
-    if not samePanel then
+    if spec.id ~= "squancher-idle-greeting" then
+        lastSpec = spec
+    end
+    if not isRecall and not samePanel then
         archiveCompanionSpeechToChat(spec)
     end
     promptLockUntil = 0
@@ -3442,14 +3555,35 @@ function ns:ShowCompanionPanel(specOrJson)
     styleCompanionTheme()
 
     local anchor, shownCount = layoutCompanionDrawer()
-    startCompanionSpeech(frame, spec, shownCount)
+    if isRecall then
+        frame:SetAlpha(1)
+        setModelAlpha(1)
+        companionSpeech.autoHide = false
+        if Drawer:IsSpeaking() then
+            companionSpeech.waveAlpha = 1
+            if frame.waveBadge then
+                frame.waveBadge:SetAlpha(1)
+                frame.waveBadge:Show()
+            end
+            frame:SetScript("OnUpdate", onCompanionUpdate)
+        else
+            companionSpeech.waveAlpha = 0
+            if frame.waveBadge then
+                frame.waveBadge:SetAlpha(0)
+                frame.waveBadge:Hide()
+            end
+            frame:SetScript("OnUpdate", nil)
+        end
+    else
+        startCompanionSpeech(frame, spec, shownCount)
+    end
 
     if not wasShown then
         suppressOnShowRefresh = true
         frame:Show()
         suppressOnShowRefresh = false
         refreshPortraitModel(spec.portraitUnit)
-        if ns.DrawerMotion and ns.DrawerMotion.Open then
+        if not isRecall and ns.DrawerMotion and ns.DrawerMotion.Open then
             ns.DrawerMotion:Open(frame, anchor, frame, "compact")
         end
     else
@@ -3469,9 +3603,13 @@ function ns:ShowCompanionPanel(specOrJson)
 
     M.openActiveChoicesDrawer = function()
         if not (companionOptionsFrame and shownCount > 0) then return end
+        if not frame:IsShown() then
+            Drawer:RecallSpeech()
+        end
         if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
             ns.CompanionLootDrawer:Hide(true)
         end
+        M.syncDockStrata()
         companionOptionsFrame:SetAlpha(1)
         companionOptionsFrame:Show()
         if ns.DrawerMotion and ns.DrawerMotion.Open then
@@ -3488,7 +3626,7 @@ function ns:ShowCompanionPanel(specOrJson)
             companionOptionsFrame:Hide()
         end
         local geom = M._lastRightWingGeom or {}
-        ns.CompanionLootDrawer:Show(currentSpec.catalog, frame, {
+        ns.CompanionLootDrawer:Show(currentSpec.catalog, frame:IsShown() and frame or nil, {
             width = geom.width,
             height = geom.height,
             botOffset = geom.botOffset,
@@ -3499,7 +3637,12 @@ function ns:ShowCompanionPanel(specOrJson)
         })
     end
 
-    if preferLootFirst and ns.CompanionLootDrawer then
+    if isRecall then
+        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+            local geom = M._lastRightWingGeom or {}
+            ns.CompanionLootDrawer:SyncGeometry(frame, geom.width, geom.height, geom.botOffset)
+        end
+    elseif preferLootFirst and ns.CompanionLootDrawer then
         if companionOptionsFrame and companionOptionsFrame:IsShown() then
             companionOptionsFrame:Hide()
         end
@@ -3515,7 +3658,11 @@ function ns:ShowCompanionPanel(specOrJson)
         })
     else
         if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
-            ns.CompanionLootDrawer:Hide(false)
+            local keepLoot = ns.CharacterDock and type(ns.CharacterDock.ShouldKeepLootWhenSpeechHides) == "function"
+                and ns.CharacterDock:ShouldKeepLootWhenSpeechHides() == true
+            if not keepLoot then
+                ns.CompanionLootDrawer:Hide(false)
+            end
         end
         if companionOptionsFrame then
             if shownCount > 0 then
@@ -3544,6 +3691,9 @@ function ns:ShowCompanionPanel(specOrJson)
 
     M.notifyOptionsListeners()
 
+    if ns.CharacterDock and type(ns.CharacterDock.OnCompanionShown) == "function" then
+        pcall(ns.CharacterDock.OnCompanionShown, ns.CharacterDock)
+    end
     if voiceFrame and voiceFrame:IsShown() then
         layoutVoiceBar()
     end
@@ -5533,8 +5683,12 @@ layoutVoiceBar = function()
     local target, gapY
     if companionFrame and companionFrame:IsShown() then
         target = companionFrame
-        local hasPlate = companionFrame.titlePlate and companionFrame.titlePlate:IsShown()
-        gapY = hasPlate and VOICE_GAP_TITLEPLATE or VOICE_GAP_PLAIN
+        if ns.CharacterDock and type(ns.CharacterDock.IsShown) == "function" and ns.CharacterDock:IsShown() then
+            gapY = (ns.CharacterDock.BAR_HEIGHT or 24) + 2
+        else
+            local hasPlate = companionFrame.titlePlate and companionFrame.titlePlate:IsShown()
+            gapY = hasPlate and VOICE_GAP_TITLEPLATE or VOICE_GAP_PLAIN
+        end
     else
         target = getChatAnchor()
         gapY = 0
@@ -6271,9 +6425,140 @@ events:SetScript("OnEvent", function(_, event, ...)
 end)
 
 Drawer.PumpVoiceQueue = pumpVoiceQueue
+Drawer.getItemIconTexture = M.getItemIconTexture
+Drawer.formatWowItemLink = M.formatWowItemLink
+Drawer.applyWaypoint = M.applyWaypoint
+
+function Drawer:GetFrame()
+    return companionFrame
+end
+
+function Drawer:GetOptionsFrame()
+    return companionOptionsFrame
+end
 
 function Drawer:IsShown()
     return companionFrame ~= nil and companionFrame:IsShown() == true
+end
+
+function Drawer:IsSpeaking()
+    return (companionSpeech.active == true)
+        or (companionSpeech.awaitingNativeStart == true)
+        or (companionSpeech.awaitingSegmentStart == true)
+end
+
+function Drawer:GetVoiceState()
+    if self:IsSpeaking() then return "speaking" end
+    if companionFrame and companionFrame.thinking then return "thinking" end
+    return M.lastVoiceState or "idle"
+end
+
+function Drawer:HasLastSpeech()
+    return type(currentSpec) == "table" or type(lastSpec) == "table"
+end
+
+function Drawer:GetRightWingGeom()
+    return M._lastRightWingGeom
+end
+
+function Drawer:GetActiveChoicesCount()
+    if type(M.activeOptions) == "table" and #M.activeOptions > 0 then
+        return #M.activeOptions
+    end
+    local spec = currentSpec or lastSpec
+    if type(spec) == "table" and type(spec.options) == "table" then
+        return math.min(MAX_OPTIONS, #spec.options)
+    end
+    return 0
+end
+
+function Drawer:SyncLayout()
+    if companionFrame and companionFrame:IsShown() and type(layoutCompanionDrawer) == "function" then
+        layoutCompanionDrawer()
+    end
+end
+
+function Drawer:RecallSpeech()
+    local frame = ensureCompanionFrame()
+    if frame:IsShown() then
+        layoutCompanionDrawer()
+        return true
+    end
+    local spec = currentSpec or lastSpec
+    if type(spec) ~= "table" then
+        spec = {
+            id = "squancher-idle-greeting",
+            title = "Squancher",
+            speaker = "Squancher",
+            display = "Standing by above chat. Speak to me or ask about quests, routes, gear upgrades, or dungeon drops.",
+            speaking = false,
+            speakInGame = false,
+            autoHide = false,
+        }
+    end
+    M._recallingSpeech = true
+    local ok = ns:ShowCompanionPanel(spec)
+    M._recallingSpeech = false
+    return ok == true
+end
+
+function Drawer:DismissSpeechToCharacter(opts)
+    opts = type(opts) == "table" and opts or {}
+    if not (companionFrame and companionFrame:IsShown()) then
+        if ns.CharacterDock and type(ns.CharacterDock.SyncRightWing) == "function" then
+            pcall(ns.CharacterDock.SyncRightWing, ns.CharacterDock)
+        end
+        return false
+    end
+    if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+        ns.DrawerMotion:CancelClose(companionFrame)
+        if companionOptionsFrame then
+            ns.DrawerMotion:CancelClose(companionOptionsFrame)
+        end
+    end
+    companionSpeech.closing = false
+    local prevKeepAudio = M.keepAudioOnHide
+    local prevKeepLoot = M.keepLootOnHide
+    M.keepAudioOnHide = (opts.stopAudio ~= true)
+    M.keepLootOnHide = (opts.keepLoot ~= false)
+    companionFrame:Hide()
+    M.keepAudioOnHide = prevKeepAudio
+    M.keepLootOnHide = prevKeepLoot
+    if ns.CharacterDock and type(ns.CharacterDock.SyncRightWing) == "function" then
+        pcall(ns.CharacterDock.SyncRightWing, ns.CharacterDock)
+    end
+    return true
+end
+
+function Drawer:OpenActiveLoot()
+    if type(M.openActiveLootCatalog) == "function"
+        and type(currentSpec) == "table"
+        and type(currentSpec.catalog) == "table"
+        and type(currentSpec.catalog.items) == "table"
+        and #currentSpec.catalog.items > 0 then
+        M.openActiveLootCatalog()
+        return true
+    end
+    if ns.CompanionLootDrawer and type(ns.CompanionLootDrawer.ReopenLast) == "function" then
+        local geom = (ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function"
+            and ns.CharacterDock:GetRightWingGeom()) or M._lastRightWingGeom or {}
+        local anchor = (companionFrame and companionFrame:IsShown()) and companionFrame or nil
+        return ns.CompanionLootDrawer:ReopenLast(anchor, {
+            width = geom.width,
+            height = geom.height,
+            botOffset = geom.botOffset,
+            rectOverride = (not anchor and geom.left and geom.bottom) and { left = geom.left, bottom = geom.bottom } or nil,
+        })
+    end
+    return false
+end
+
+function Drawer:OpenActiveChoices()
+    if type(M.openActiveChoicesDrawer) == "function" and self:GetActiveChoicesCount() > 0 then
+        M.openActiveChoicesDrawer()
+        return true
+    end
+    return false
 end
 
 function Drawer:GetActiveOptions()

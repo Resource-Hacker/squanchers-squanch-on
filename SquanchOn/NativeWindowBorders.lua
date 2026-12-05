@@ -156,7 +156,8 @@ local function fitWindowPortrait(frame)
     local portrait = container and container.portrait
     if not portrait then return end
     container:ClearAllPoints()
-    local drawer = ns.SocialDrawer and ns.SocialDrawer:Owns(frame)
+    local drawer = (ns.SocialDrawer and ns.SocialDrawer:Owns(frame))
+        or (ns.TargetDrawer and ns.TargetDrawer:Owns(frame))
     local mapDocked = WorldMapFrame and frame == WorldMapFrame.BorderFrame
         and ns.MapDrawer and ns.MapDrawer:Owns(WorldMapFrame)
         and not (WorldMapFrame.IsMaximized and WorldMapFrame:IsMaximized())
@@ -284,8 +285,11 @@ local function registerWindow(frame)
         -- A drawer's rim and fill exist before its first show, so that show
         -- (under the open motion) only refits regions that already resolved.
         local drawers = ns.LayoutWindows and ns.LayoutWindows.drawers
+        local targetDrawers = ns.TargetDrawer and ns.TargetDrawer.windows
+        local name = frame:GetName() or ""
         local skin = ns.DarkSkin
-        if skin and drawers and drawers[frame:GetName() or ""] then
+        if skin and ((drawers and drawers[name]) or (targetDrawers and targetDrawers[name])
+            or name == "QuestFrame" or name == "GossipFrame" or name == "MerchantFrame") then
             skin:Panel(frame, "dialog", 0)
             if frame == CharacterFrame and ns.NativeParchmentSkins then ns.NativeParchmentSkins:Fill(frame) end
         end

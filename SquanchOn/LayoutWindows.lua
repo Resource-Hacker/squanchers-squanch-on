@@ -73,11 +73,13 @@ local function maximizedMap(frame)
     return frame == WorldMapFrame and (frame.isMaximized or frame.IsMaximized and frame:IsMaximized())
 end
 -- A window attached to its drawer (Social above chat, the world map beside the
--- quest list) has one geometry owner: that drawer, never this module or /sqedit.
+-- quest list, Quest/Gossip/Merchant above target) has one geometry owner:
+-- that drawer, never this module or /sqedit.
 local function attached(frame)
-    local social, map = ns.SocialDrawer, ns.MapDrawer
+    local social, map, target = ns.SocialDrawer, ns.MapDrawer, ns.TargetDrawer
     if social and social:Owns(frame) then return social end
     if map and map:Owns(frame) then return map end
+    if target and target:Owns(frame) then return target end
 end
 local function editable(frame)
     return frame and frame:IsVisible() and not maximizedMap(frame) and not attached(frame)
@@ -196,7 +198,7 @@ end
 
 function module:MatchItemWindow(frame)
     local name, id = frame:GetName(), self.native[frame]
-    if self:DrawerChat(id, frame) then return end
+    if self:DrawerChat(id, frame) or attached(frame) then return end
     local sample = itemSamples[name] and _G[itemSamples[name]]
     if name == 'QuestFrame' then
         local rewards = QuestInfoRewardsFrame and QuestInfoRewardsFrame.RewardButtons
@@ -230,6 +232,7 @@ end
 
 function module:QueueItemSizing(frame)
     if self.itemQueued[frame] or not frame:IsVisible() then return end
+    if attached(frame) then return end
     if not itemSamples[frame:GetName()] and frame ~= QuestFrame then return end
     self.itemQueued[frame] = true
     -- OnShow can precede native item allocation; wait for that layout to finish.

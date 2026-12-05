@@ -75,10 +75,12 @@ NativeWindowPlacement.lua
 DrawerMotion.lua
 LayoutWindows.lua
 SocialDrawer.lua
+TargetDrawer.lua
 VoiceText.lua
 CompanionDrawer.lua
 CompanionLootDrawer.lua
 CompanionReader.lua
+CharacterDock.lua
 MinimapThinkingGraph.lua
 QuestDrawer.lua
 MapDrawer.lua

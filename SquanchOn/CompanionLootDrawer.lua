@@ -12,6 +12,7 @@ ns.CompanionLootDrawer = Loot
 
 local MAX_ROWS = 24
 local MAX_FILTERS = 8
+local MAX_MODE_TABS = 10
 local ROW_HEIGHT = 50
 local ROW_GAP = 4
 
@@ -51,6 +52,8 @@ local lastCatalog = nil
 local activeGroup = "ALL"
 local filteredItems = {}
 local activeAnchor = nil
+local activeRectOverride = nil
+local emptyStateActive = false
 local hasChoicesPeer = false
 local choicesCount = 0
 local onSwitchToChoices = nil
@@ -222,6 +225,51 @@ local function createSmallButton(parent, label, width, height)
 
     btn:SetScript("OnEnter", function(self) self.hl:Show() end)
     btn:SetScript("OnLeave", function(self) self.hl:Hide() end)
+    return btn
+end
+
+local function createModeTabButton(parent)
+    local btn = createSmallButton(parent, "", 42, 18)
+    local _, rR, rG, rB = getFontsAndRim()
+    local accent = btn:CreateTexture(nil, "OVERLAY")
+    accent:SetHeight(2)
+    accent:SetPoint("BOTTOMLEFT", btn.bg, "BOTTOMLEFT", 1, 0)
+    accent:SetPoint("BOTTOMRIGHT", btn.bg, "BOTTOMRIGHT", -1, 0)
+    accent:SetColorTexture(rR, rG, rB, 0.96)
+    accent:Hide()
+    btn.accent = accent
+
+    btn:SetScript("OnEnter", function(self)
+        self.hl:Show()
+        if self.tooltipTitle and _G.GameTooltip then
+            pcall(function()
+                _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                local _, rr, rg, rb = getFontsAndRim()
+                _G.GameTooltip:SetText(self.tooltipTitle, rr, rg, rb)
+                _G.GameTooltip:Show()
+            end)
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        self.hl:Hide()
+        if _G.GameTooltip and _G.GameTooltip.IsOwned and _G.GameTooltip:IsOwned(self) then
+            _G.GameTooltip:Hide()
+        end
+    end)
+
+    function btn:SetActive(active)
+        local _, rr, rg, rb = getFontsAndRim()
+        if active then
+            self.bg:SetColorTexture(0.20, 0.15, 0.06, 0.98)
+            self.text:SetTextColor(1.00, 0.92, 0.68, 1)
+            self.accent:SetColorTexture(rr, rg, rb, 0.98)
+            self.accent:Show()
+        else
+            self.bg:SetColorTexture(0.055, 0.060, 0.072, 0.92)
+            self.text:SetTextColor(0.76, 0.78, 0.80, 0.94)
+            self.accent:Hide()
+        end
+    end
     return btn
 end
 
@@ -537,7 +585,19 @@ local function refreshList()
 end
 
 local function refreshFilterPills()
-    if not frame or not currentCatalog then return end
+    if not frame then return end
+    if emptyStateActive or not currentCatalog then
+        frame.filterHost:SetHeight(1)
+        frame.filterHost:Hide()
+        for i = 1, MAX_FILTERS do
+            frame.filterBtns[i].groupKey = nil
+            frame.filterBtns[i]:Hide()
+        end
+        frame.scroll:ClearAllPoints()
+        frame.scroll:SetPoint("TOPLEFT", frame.headerDivider, "BOTTOMLEFT", 0, -8)
+        frame.scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 24)
+        return
+    end
     local groups = type(currentCatalog.groups) == "table" and currentCatalog.groups or {}
     local showStrip = #groups >= 2
     local pills = {}
@@ -604,11 +664,129 @@ local function refreshFilterPills()
     end
 end
 
+local function refreshModeTabs()
+    if not frame or not frame.modeTabHost then return end
+    local tabs = {
+        { kind = "loot", label = "Loot", tooltip = "AtlasLoot Catalog", active = true },
+    }
+    if hasChoicesPeer and choicesCount > 0 then
+        tabs[#tabs + 1] = {
+            kind = "choices",
+            label = string.format("Choices (%d)", choicesCount),
+            tooltip = "Switch to Squancher Choices",
+            active = false,
+        }
+    end
+    if ns.CharacterDock and type(ns.CharacterDock.GetCharacterSubTabs) == "function" then
+        local subTabs = ns.CharacterDock:GetCharacterSubTabs()
+        if type(subTabs) == "table" then
+            for _, st in ipairs(subTabs) do
+                if #tabs >= MAX_MODE_TABS then break end
+                tabs[#tabs + 1] = {
+                    kind = "charSub",
+                    subIndex = st.index,
+                    label = st.label,
+                    tooltip = st.title or st.label,
+                    active = false,
+                }
+            end
+        end
+    end
+
+    local showStrip = (#tabs > 1) or (ns.CharacterDock ~= nil)
+    if not showStrip then
+        frame.modeTabHost:SetHeight(1)
+        frame.modeTabHost:Hide()
+        frame.modeDivider:Hide()
+        for i = 1, MAX_MODE_TABS do
+            frame.modeTabBtns[i]:Hide()
+        end
+        frame.linkBtn:ClearAllPoints()
+        frame.linkBtn:SetPoint("RIGHT", frame.closeBtn, "LEFT", -4, 0)
+        local anchorRightBtn = frame.pinBtn:IsShown() and frame.pinBtn or (frame.linkBtn:IsShown() and frame.linkBtn or frame.closeBtn)
+        frame.subjectFS:ClearAllPoints()
+        frame.subjectFS:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -10)
+        frame.subjectFS:SetPoint("RIGHT", anchorRightBtn, "LEFT", -8, 0)
+        frame.subFS:ClearAllPoints()
+        frame.subFS:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -26)
+        frame.subFS:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -26)
+        frame.headerDivider:ClearAllPoints()
+        frame.headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -41)
+        frame.headerDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -41)
+        return
+    end
+
+    local availW = math.max(180, (frame:GetWidth() or 360) - 44)
+    local x, y = 0, 0
+    local pillH = 18
+    local gapX, gapY = 3, 3
+    local maxBottom = pillH
+
+    for i = 1, MAX_MODE_TABS do
+        local btn = frame.modeTabBtns[i]
+        local spec = tabs[i]
+        if spec then
+            btn.modeKind = spec.kind
+            btn.subIndex = spec.subIndex
+            btn.tooltipTitle = spec.tooltip
+            btn.text:SetText(spec.label)
+            local bw = clamp(math.ceil((btn.text:GetStringWidth() or 28) + 12), 30, 88)
+            if x > 0 and (x + bw) > availW then
+                x = 0
+                y = y + pillH + gapY
+            end
+            btn:SetSize(bw, pillH)
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", frame.modeTabHost, "TOPLEFT", x, -y)
+            btn:SetActive(spec.active == true)
+            btn:Show()
+            x = x + bw + gapX
+            maxBottom = y + pillH
+        else
+            btn.modeKind = nil
+            btn.subIndex = nil
+            btn:Hide()
+        end
+    end
+
+    frame.modeTabHost:SetHeight(maxBottom)
+    frame.modeTabHost:Show()
+
+    local divY = 8 + maxBottom + 5
+    frame.modeDivider:ClearAllPoints()
+    frame.modeDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -divY)
+    frame.modeDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -divY)
+    frame.modeDivider:Show()
+
+    frame.linkBtn:ClearAllPoints()
+    frame.linkBtn:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -5)
+    frame.pinBtn:ClearAllPoints()
+    frame.pinBtn:SetPoint("RIGHT", frame.linkBtn, "LEFT", -4, 0)
+
+    local anchorRightBtn = frame.pinBtn:IsShown() and frame.pinBtn or (frame.linkBtn:IsShown() and frame.linkBtn or nil)
+    frame.subjectFS:ClearAllPoints()
+    frame.subjectFS:SetPoint("TOPLEFT", frame.modeDivider, "BOTTOMLEFT", 0, -6)
+    if anchorRightBtn then
+        frame.subjectFS:SetPoint("RIGHT", anchorRightBtn, "LEFT", -8, 0)
+    else
+        frame.subjectFS:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -6)
+    end
+
+    frame.subFS:ClearAllPoints()
+    frame.subFS:SetPoint("TOPLEFT", frame.modeDivider, "BOTTOMLEFT", 0, -23)
+    frame.subFS:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -23)
+
+    frame.headerDivider:ClearAllPoints()
+    frame.headerDivider:SetPoint("TOPLEFT", frame.modeDivider, "BOTTOMLEFT", 0, -38)
+    frame.headerDivider:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -38)
+end
+
 local function ensureFrame()
     if frame then return frame end
 
     local f = CreateFrame("Frame", "SquancherCompanionLootDrawer", _G.UIParent)
-    f:SetFrameStrata("MEDIUM")
+    f:SetFrameStrata("DIALOG")
+    f:SetFrameLevel(532)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:Hide()
@@ -634,16 +812,61 @@ local function ensureFrame()
 
     local font, rR, rG, rB = getFontsAndRim()
 
-    -- Top-right action buttons: [×] [Link] [Pin] [Choices (N)]
-    local closeBtn = createSmallButton(f, "×", 20, 19)
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -10)
+    -- Top-right close button (sits cleanly beside the Right-Wing Mode Tab Strip)
+    local closeBtn = createSmallButton(f, "×", 20, 18)
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -8)
     closeBtn:SetScript("OnClick", function()
         Loot:Hide(false)
     end)
     f.closeBtn = closeBtn
 
-    local linkBtn = createSmallButton(f, "Link", 38, 19)
-    linkBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+    -- Right-Wing Mode Tab Strip: [Loot*] [Choices (N)] [Stats] [Rep] [Skills] [PvP] [Currency] [Statist.]
+    local modeTabHost = CreateFrame("Frame", nil, f)
+    modeTabHost:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -8)
+    modeTabHost:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -8)
+    modeTabHost:SetHeight(18)
+    f.modeTabHost = modeTabHost
+
+    f.modeTabBtns = {}
+    for i = 1, MAX_MODE_TABS do
+        local mbtn = createModeTabButton(modeTabHost)
+        mbtn:SetScript("OnClick", function(self)
+            if self.modeKind == "loot" then
+                return
+            elseif self.modeKind == "choices" then
+                if type(onSwitchToChoices) == "function" then
+                    onSwitchToChoices()
+                elseif ns.CompanionDrawer and type(ns.CompanionDrawer.OpenActiveChoices) == "function" then
+                    ns.CompanionDrawer:OpenActiveChoices()
+                end
+            elseif self.modeKind == "charSub" and self.subIndex then
+                Loot:Hide(true)
+                if ns.CharacterDock and type(ns.CharacterDock.SelectCharacterSubTab) == "function" then
+                    ns.CharacterDock:SelectCharacterSubTab(self.subIndex)
+                end
+            end
+        end)
+        mbtn:Hide()
+        f.modeTabBtns[i] = mbtn
+    end
+
+    local modeDiv = CreateFrame("Frame", nil, f)
+    modeDiv:SetHeight(1)
+    modeDiv:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -31)
+    modeDiv:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -31)
+    modeDiv.left = modeDiv:CreateTexture(nil, "ARTWORK")
+    modeDiv.right = modeDiv:CreateTexture(nil, "ARTWORK")
+    if modeDiv.left.SetTexture then modeDiv.left:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    if modeDiv.right.SetTexture then modeDiv.right:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    modeDiv.left:SetPoint("TOPLEFT")
+    modeDiv.left:SetPoint("BOTTOMRIGHT", modeDiv, "BOTTOM")
+    modeDiv.right:SetPoint("TOPRIGHT")
+    modeDiv.right:SetPoint("BOTTOMLEFT", modeDiv, "BOTTOM")
+    styleDivider(modeDiv, rR, rG, rB)
+    f.modeDivider = modeDiv
+
+    local linkBtn = createSmallButton(f, "Link", 38, 18)
+    linkBtn:SetPoint("TOPRIGHT", modeDiv, "BOTTOMRIGHT", 0, -5)
     linkBtn:SetScript("OnClick", function()
         local links = {}
         for i = 1, math.min(4, #filteredItems) do
@@ -657,7 +880,7 @@ local function ensureFrame()
     end)
     f.linkBtn = linkBtn
 
-    local pinBtn = createSmallButton(f, "Pin", 34, 19)
+    local pinBtn = createSmallButton(f, "Pin", 34, 18)
     pinBtn:SetPoint("RIGHT", linkBtn, "LEFT", -4, 0)
     pinBtn:SetScript("OnClick", function()
         if currentCatalog and type(currentCatalog.waypoint) == "table" then
@@ -669,7 +892,7 @@ local function ensureFrame()
     pinBtn:Hide()
     f.pinBtn = pinBtn
 
-    local choicesBtn = createSmallButton(f, "Choices", 64, 19)
+    local choicesBtn = createSmallButton(f, "Choices", 64, 18)
     choicesBtn:SetPoint("RIGHT", pinBtn, "LEFT", -4, 0)
     choicesBtn:SetScript("OnClick", function()
         if type(onSwitchToChoices) == "function" then
@@ -687,7 +910,7 @@ local function ensureFrame()
     subjectFS:SetTextColor(0.98, 0.88, 0.56, 1)
     subjectFS:SetJustifyH("LEFT")
     subjectFS:SetWordWrap(false)
-    subjectFS:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
+    subjectFS:SetPoint("TOPLEFT", modeDiv, "BOTTOMLEFT", 0, -6)
     subjectFS:SetPoint("RIGHT", linkBtn, "LEFT", -8, 0)
     f.subjectFS = subjectFS
 
@@ -698,14 +921,14 @@ local function ensureFrame()
     subFS:SetTextColor(0.76, 0.78, 0.80, 0.92)
     subFS:SetJustifyH("LEFT")
     subFS:SetWordWrap(false)
-    subFS:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -26)
-    subFS:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -26)
+    subFS:SetPoint("TOPLEFT", modeDiv, "BOTTOMLEFT", 0, -23)
+    subFS:SetPoint("TOPRIGHT", modeDiv, "BOTTOMRIGHT", 0, -23)
     f.subFS = subFS
 
     local headerDiv = CreateFrame("Frame", nil, f)
     headerDiv:SetHeight(1)
-    headerDiv:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -41)
-    headerDiv:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -41)
+    headerDiv:SetPoint("TOPLEFT", modeDiv, "BOTTOMLEFT", 0, -38)
+    headerDiv:SetPoint("TOPRIGHT", modeDiv, "BOTTOMRIGHT", 0, -38)
     headerDiv.left = headerDiv:CreateTexture(nil, "ARTWORK")
     headerDiv.right = headerDiv:CreateTexture(nil, "ARTWORK")
     if headerDiv.left.SetTexture then headerDiv.left:SetTexture([[Interface\Buttons\WHITE8X8]]) end
@@ -746,6 +969,19 @@ local function ensureFrame()
     local body = CreateFrame("Frame", nil, scroll)
     body:SetSize(1, 1)
     scroll:SetScrollChild(body)
+
+    local emptyFS = f:CreateFontString(nil, "OVERLAY")
+    emptyFS:SetFont(font, 9.4, "")
+    emptyFS:SetShadowColor(0, 0, 0, 1)
+    emptyFS:SetShadowOffset(1, -1)
+    emptyFS:SetTextColor(0.76, 0.76, 0.74, 0.92)
+    emptyFS:SetJustifyH("CENTER")
+    emptyFS:SetJustifyV("MIDDLE")
+    emptyFS:SetWordWrap(true)
+    emptyFS:SetPoint("TOPLEFT", scroll, "TOPLEFT", 18, -28)
+    emptyFS:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -18, -28)
+    emptyFS:Hide()
+    f.emptyFS = emptyFS
 
     local track = f:CreateTexture(nil, "ARTWORK", nil, 0)
     track:SetColorTexture(0.16, 0.16, 0.20, 0.35)
@@ -793,9 +1029,12 @@ local function ensureFrame()
     end)
     scroll:SetScript("OnSizeChanged", function()
         refreshScroll()
-        if f:IsShown() and currentCatalog then
-            refreshFilterPills()
-            refreshList()
+        if f:IsShown() then
+            refreshModeTabs()
+            if currentCatalog and not emptyStateActive then
+                refreshFilterPills()
+                refreshList()
+            end
         end
     end)
     scroll.Refresh = refreshScroll
@@ -827,6 +1066,13 @@ local function ensureFrame()
     countFS:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 7)
     f.countFS = countFS
 
+    f:SetScript("OnHide", function()
+        hideRowTooltip()
+        if ns.CharacterDock and type(ns.CharacterDock.OnLootVisibilityChanged) == "function" then
+            pcall(ns.CharacterDock.OnLootVisibilityChanged, ns.CharacterDock)
+        end
+    end)
+
     -- Async live icon refresh when WoW finishes streaming uncached item records
     local evFrame = CreateFrame("Frame", nil, f)
     evFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
@@ -847,6 +1093,22 @@ local function ensureFrame()
     return f
 end
 
+function Loot:GetFrame()
+    return frame
+end
+
+function Loot:GetLastCatalog()
+    return currentCatalog or lastCatalog
+end
+
+function Loot:GetItemCount()
+    local cat = currentCatalog or lastCatalog
+    if type(cat) == "table" and type(cat.items) == "table" then
+        return #cat.items
+    end
+    return 0
+end
+
 function Loot:HasCatalog()
     return type(currentCatalog) == "table" and type(currentCatalog.items) == "table" and #currentCatalog.items > 0
 end
@@ -859,16 +1121,120 @@ function Loot:IsMouseOver()
     return frame ~= nil and frame:IsShown() and frame:IsMouseOver() == true
 end
 
-function Loot:SyncGeometry(anchorFrame, width, height, botOffset)
-    if not frame or not anchorFrame then return end
-    activeAnchor = anchorFrame
+function Loot:SyncGeometry(anchorFrame, width, height, botOffset, rectOverride)
+    if not frame then return end
     local w = math.max(320, tonumber(width) or 370)
     local h = math.max(240, tonumber(height) or 360)
     local offY = tonumber(botOffset) or 0
-    frame:SetFrameLevel(math.max(1, (anchorFrame:GetFrameLevel() or 2) - 1))
-    frame:ClearAllPoints()
-    frame:SetPoint("BOTTOMLEFT", anchorFrame, "BOTTOMRIGHT", 0, offY)
-    frame:SetSize(w, h)
+    local targetLevel = (ns.CharacterDock and ns.CharacterDock.RIGHT_WING_LEVEL) or 532
+
+    frame:SetFrameStrata("DIALOG")
+    if anchorFrame then
+        activeAnchor = anchorFrame
+        activeRectOverride = nil
+        local aLvl = (anchorFrame.GetFrameLevel and anchorFrame:GetFrameLevel()) or (targetLevel + 2)
+        frame:SetFrameLevel(math.max(targetLevel, aLvl - 2))
+        frame:ClearAllPoints()
+        frame:SetPoint("BOTTOMLEFT", anchorFrame, "BOTTOMRIGHT", 0, offY)
+        frame:SetSize(w, h)
+        return
+    end
+
+    if type(rectOverride) == "table" and rectOverride.left and rectOverride.bottom then
+        activeAnchor = nil
+        activeRectOverride = rectOverride
+        local uiScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and _G.UIParent:GetEffectiveScale()) or 1
+        local fScale = (frame.GetEffectiveScale and frame:GetEffectiveScale()) or uiScale
+        if uiScale <= 0 then uiScale = 1 end
+        if fScale <= 0 then fScale = uiScale end
+        local k = uiScale / fScale
+        frame:SetFrameLevel(targetLevel)
+        frame:ClearAllPoints()
+        frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", rectOverride.left * k, (rectOverride.bottom + offY) * k)
+        frame:SetSize(w * k, h * k)
+    end
+end
+
+function Loot:RefreshTabs()
+    if frame and frame:IsShown() then
+        refreshModeTabs()
+        if not emptyStateActive and currentCatalog then
+            refreshFilterPills()
+        end
+    end
+end
+
+function Loot:ShowEmptyNotice(anchorFrame, opts)
+    local f = ensureFrame()
+    opts = type(opts) == "table" and opts or {}
+    emptyStateActive = true
+    filteredItems = {}
+
+    hasChoicesPeer = opts.hasChoices == true
+    choicesCount = tonumber(opts.choicesCount) or 0
+    onSwitchToChoices = opts.onSwitchToChoices
+
+    f.titleSource:SetText("Loot Table")
+    if f.titlePlate then
+        if type(f.titlePlate.Update) == "function" then
+            pcall(f.titlePlate.Update, f.titlePlate)
+        end
+        if f.titlePlate.SetAlpha then
+            f.titlePlate:SetAlpha(ns.CharacterDock ~= nil and 0 or 1)
+        end
+    end
+
+    local _, rR, rG, rB = getFontsAndRim()
+    styleDivider(f.modeDivider, rR, rG, rB)
+    styleDivider(f.headerDivider, rR, rG, rB)
+
+    f.subjectFS:SetText("No Loot Table Loaded")
+    f.subFS:SetText("Ask Squancher about any mob, boss, dungeon, vendor, or gear upgrade.")
+    f.pinBtn:Hide()
+    f.linkBtn:Hide()
+    f.choicesBtn:Hide()
+
+    for i = 1, MAX_ROWS do
+        f.rows[i].itemData = nil
+        f.rows[i]:Hide()
+    end
+    f.scrollBody:SetHeight(40)
+    f.scroll:SetVerticalScroll(0)
+    f.scroll:Refresh()
+
+    if f.emptyFS then
+        f.emptyFS:SetText("No loot catalog loaded yet.\n\nAsk Squancher what a dungeon, boss, or mob drops — or run /sqloot demo to preview.")
+        f.emptyFS:Show()
+    end
+    if f.countFS then
+        f.countFS:SetText("0/0")
+    end
+
+    if anchorFrame or type(opts.rectOverride) == "table" then
+        self:SyncGeometry(anchorFrame, opts.width, opts.height, opts.botOffset, opts.rectOverride)
+    elseif ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+        local geom = ns.CharacterDock:GetRightWingGeom()
+        self:SyncGeometry(nil, geom.width, geom.height, geom.botOffset, { left = geom.left, bottom = geom.bottom })
+    elseif not activeAnchor and not activeRectOverride then
+        f:SetFrameStrata("DIALOG")
+        f:SetFrameLevel(532)
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", _G.UIParent, "CENTER", 140, 0)
+        f:SetSize(380, 400)
+    end
+
+    if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+        ns.DrawerMotion:CancelClose(f)
+    end
+    f:SetAlpha(1)
+    f:Show()
+    refreshModeTabs()
+    refreshFilterPills()
+
+    if ns.CharacterDock and type(ns.CharacterDock.OnLootVisibilityChanged) == "function" then
+        pcall(ns.CharacterDock.OnLootVisibilityChanged, ns.CharacterDock)
+    end
+    return true
 end
 
 function Loot:Show(catalog, anchorFrame, opts)
@@ -878,9 +1244,10 @@ function Loot:Show(catalog, anchorFrame, opts)
     local f = ensureFrame()
     opts = type(opts) == "table" and opts or {}
 
-    local sameCatalog = (currentCatalog == catalog)
+    local sameCatalog = (currentCatalog == catalog) or (lastCatalog == catalog)
     currentCatalog = catalog
     lastCatalog = catalog
+    emptyStateActive = false
     if not sameCatalog then
         activeGroup = "ALL"
     end
@@ -892,39 +1259,36 @@ function Loot:Show(catalog, anchorFrame, opts)
     local kind = string.lower(trim(tostring(catalog.kind or "loot")))
     local plateTitle = TITLE_BY_KIND[kind] or "Loot Table"
     f.titleSource:SetText(plateTitle)
-    if f.titlePlate and type(f.titlePlate.Update) == "function" then
-        pcall(f.titlePlate.Update, f.titlePlate)
+    if f.titlePlate then
+        if type(f.titlePlate.Update) == "function" then
+            pcall(f.titlePlate.Update, f.titlePlate)
+        end
+        if f.titlePlate.SetAlpha then
+            f.titlePlate:SetAlpha(ns.CharacterDock ~= nil and 0 or 1)
+        end
     end
 
     local _, rR, rG, rB = getFontsAndRim()
+    styleDivider(f.modeDivider, rR, rG, rB)
     styleDivider(f.headerDivider, rR, rG, rB)
 
     f.subjectFS:SetText(escapePipes(tostring(catalog.title or plateTitle)))
     f.subFS:SetText(escapePipes(tostring(catalog.subtitle or "")))
+    if f.emptyFS then f.emptyFS:Hide() end
 
+    f.linkBtn:Show()
     local hasWp = type(catalog.waypoint) == "table" and catalog.waypoint.x ~= nil and catalog.waypoint.y ~= nil
     f.pinBtn:SetShown(hasWp)
+    f.choicesBtn:Hide()
 
-    local anchorRightBtn = hasWp and f.pinBtn or f.linkBtn
-    if hasChoicesPeer and choicesCount > 0 then
-        f.choicesBtn.text:SetText(string.format("Choices (%d)", choicesCount))
-        local cw = math.max(66, math.ceil((f.choicesBtn.text:GetStringWidth() or 54) + 14))
-        f.choicesBtn:SetWidth(cw)
-        f.choicesBtn:ClearAllPoints()
-        f.choicesBtn:SetPoint("RIGHT", anchorRightBtn, "LEFT", -4, 0)
-        f.choicesBtn:Show()
-        anchorRightBtn = f.choicesBtn
-    else
-        f.choicesBtn:Hide()
-    end
-
-    f.subjectFS:ClearAllPoints()
-    f.subjectFS:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
-    f.subjectFS:SetPoint("RIGHT", anchorRightBtn, "LEFT", -8, 0)
-
-    if anchorFrame then
-        self:SyncGeometry(anchorFrame, opts.width, opts.height, opts.botOffset)
-    elseif not activeAnchor then
+    if anchorFrame or type(opts.rectOverride) == "table" then
+        self:SyncGeometry(anchorFrame, opts.width, opts.height, opts.botOffset, opts.rectOverride)
+    elseif ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+        local geom = ns.CharacterDock:GetRightWingGeom()
+        self:SyncGeometry(nil, geom.width, geom.height, geom.botOffset, { left = geom.left, bottom = geom.bottom })
+    elseif not activeAnchor and not activeRectOverride then
+        f:SetFrameStrata("DIALOG")
+        f:SetFrameLevel(532)
         f:ClearAllPoints()
         f:SetPoint("CENTER", _G.UIParent, "CENTER", 140, 0)
         f:SetSize(380, 400)
@@ -936,6 +1300,7 @@ function Loot:Show(catalog, anchorFrame, opts)
     end
     f:SetAlpha(1)
     f:Show()
+    refreshModeTabs()
     refreshFilterPills()
     refreshList()
 
@@ -943,7 +1308,18 @@ function Loot:Show(catalog, anchorFrame, opts)
         local delay = opts.delay or 0.06
         ns.DrawerMotion:Open(f, anchorFrame, f, "compact", "right", delay)
     end
+    if ns.CharacterDock and type(ns.CharacterDock.OnLootVisibilityChanged) == "function" then
+        pcall(ns.CharacterDock.OnLootVisibilityChanged, ns.CharacterDock)
+    end
     return true
+end
+
+function Loot:ReopenLast(anchorFrame, opts)
+    local cat = currentCatalog or lastCatalog
+    if type(cat) == "table" and type(cat.items) == "table" and #cat.items > 0 then
+        return self:Show(cat, anchorFrame, opts)
+    end
+    return self:ShowEmptyNotice(anchorFrame, opts)
 end
 
 function Loot:Hide(immediate)
@@ -966,6 +1342,7 @@ end
 function Loot:Clear()
     currentCatalog = nil
     filteredItems = {}
+    emptyStateActive = false
     self:Hide(true)
 end
 
@@ -989,7 +1366,13 @@ _G.SlashCmdList["SQUANCHONLOOT"] = function(msg)
                 { id = 273003, name = "Searing Dagger", q = 3, slot = "Main Hand", type = "Dagger", ilvl = 19, stats = "+4 Spi", src = "Bazzalan", grp = "Bazzalan" },
             },
         }
-        Loot:Show(demoCatalog, _G.SquancherCompanionDrawer and _G.SquancherCompanionDrawer:IsShown() and _G.SquancherCompanionDrawer or nil)
+        local anchor = _G.SquancherCompanionDrawer and _G.SquancherCompanionDrawer:IsShown() and _G.SquancherCompanionDrawer or nil
+        local opts = nil
+        if not anchor and ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+            local geom = ns.CharacterDock:GetRightWingGeom()
+            opts = { width = geom.width, height = geom.height, botOffset = geom.botOffset, rectOverride = { left = geom.left, bottom = geom.bottom } }
+        end
+        Loot:Show(demoCatalog, anchor, opts)
         return
     end
     if Loot:IsShown() then
@@ -998,7 +1381,12 @@ _G.SlashCmdList["SQUANCHONLOOT"] = function(msg)
     end
     if lastCatalog then
         local anchor = _G.SquancherCompanionDrawer and _G.SquancherCompanionDrawer:IsShown() and _G.SquancherCompanionDrawer or nil
-        Loot:Show(lastCatalog, anchor)
+        local opts = nil
+        if not anchor and ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+            local geom = ns.CharacterDock:GetRightWingGeom()
+            opts = { width = geom.width, height = geom.height, botOffset = geom.botOffset, rectOverride = { left = geom.left, bottom = geom.bottom } }
+        end
+        Loot:Show(lastCatalog, anchor, opts)
     else
         printChat("No loot table loaded yet. Ask Squancher what a mob or dungeon drops, or run /sqloot demo.")
     end
