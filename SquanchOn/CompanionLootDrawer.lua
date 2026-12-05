@@ -229,8 +229,16 @@ local function createSmallButton(parent, label, width, height)
 end
 
 local function createModeTabButton(parent)
-    local btn = createSmallButton(parent, "", 42, 18)
-    local _, rR, rG, rB = getFontsAndRim()
+    local btn = createSmallButton(parent, "", 42, 14)
+    local font, rR, rG, rB = getFontsAndRim()
+    btn.hl:SetColorTexture(1.0, 0.80, 0.42, 0.15)
+    btn.text:SetFont(font, 8.3, "")
+    btn.text:SetJustifyH("CENTER")
+    btn.text:SetWordWrap(false)
+    btn.text:ClearAllPoints()
+    btn.text:SetPoint("LEFT", btn, "LEFT", 2, 0)
+    btn.text:SetPoint("RIGHT", btn, "RIGHT", -2, 0)
+
     local accent = btn:CreateTexture(nil, "OVERLAY")
     accent:SetHeight(2)
     accent:SetPoint("BOTTOMLEFT", btn.bg, "BOTTOMLEFT", 1, 0)
@@ -260,12 +268,12 @@ local function createModeTabButton(parent)
     function btn:SetActive(active)
         local _, rr, rg, rb = getFontsAndRim()
         if active then
-            self.bg:SetColorTexture(0.20, 0.15, 0.06, 0.98)
-            self.text:SetTextColor(1.00, 0.92, 0.68, 1)
+            self.bg:SetColorTexture(0.17, 0.135, 0.075, 0.98)
+            self.text:SetTextColor(1.00, 0.92, 0.72, 1)
             self.accent:SetColorTexture(rr, rg, rb, 0.98)
             self.accent:Show()
         else
-            self.bg:SetColorTexture(0.055, 0.060, 0.072, 0.92)
+            self.bg:SetColorTexture(0.068, 0.072, 0.088, 0.92)
             self.text:SetTextColor(0.76, 0.78, 0.80, 0.94)
             self.accent:Hide()
         end
@@ -669,10 +677,13 @@ local function refreshModeTabs()
     local tabs = {
         { kind = "loot", label = "Loot", tooltip = "AtlasLoot Catalog", active = true },
     }
-    if hasChoicesPeer and choicesCount > 0 then
+    local liveChoices = (ns.CompanionDrawer and type(ns.CompanionDrawer.GetActiveChoicesCount) == "function")
+        and (tonumber(ns.CompanionDrawer:GetActiveChoicesCount()) or 0)
+        or ((hasChoicesPeer and choicesCount) or 0)
+    if liveChoices > 0 then
         tabs[#tabs + 1] = {
             kind = "choices",
-            label = string.format("Choices (%d)", choicesCount),
+            label = string.format("Choices (%d)", liveChoices),
             tooltip = "Switch to Squancher Choices",
             active = false,
         }
@@ -701,6 +712,9 @@ local function refreshModeTabs()
         for i = 1, MAX_MODE_TABS do
             frame.modeTabBtns[i]:Hide()
         end
+        frame.closeBtn:SetSize(20, 18)
+        frame.closeBtn:ClearAllPoints()
+        frame.closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -8)
         frame.linkBtn:ClearAllPoints()
         frame.linkBtn:SetPoint("RIGHT", frame.closeBtn, "LEFT", -4, 0)
         local anchorRightBtn = frame.pinBtn:IsShown() and frame.pinBtn or (frame.linkBtn:IsShown() and frame.linkBtn or frame.closeBtn)
@@ -716,12 +730,59 @@ local function refreshModeTabs()
         return
     end
 
-    local availW = math.max(180, (frame:GetWidth() or 360) - 44)
-    local x, y = 0, 0
-    local pillH = 18
-    local gapX, gapY = 3, 3
-    local maxBottom = pillH
+    local n = #tabs
+    local barH = (ns.CharacterDock and ns.CharacterDock.BAR_HEIGHT) or 18
+    local padX = (n >= 7) and 2 or 3
+    local gap = (n >= 7) and 1 or 2
+    local textPad = (n >= 7) and 1 or 2
+    local closeW = 16
+    local btnH = math.max(14, barH - 4)
+    local hostW = math.max(220, (frame:GetWidth() or 360) - 6)
 
+    frame.modeTabHost:SetHeight(barH)
+    frame.modeTabHost:Show()
+    frame.modeDivider:Hide()
+
+    frame.closeBtn:SetSize(closeW, btnH)
+    frame.closeBtn:ClearAllPoints()
+    frame.closeBtn:SetPoint("RIGHT", frame.modeTabHost, "RIGHT", -padX, 0)
+    frame.closeBtn:Show()
+
+    local rightEdge = hostW - padX - closeW - gap
+    local totalGaps = gap * math.max(0, n - 1)
+    local availW = math.max(140, rightEdge - padX - totalGaps)
+
+    local font = getFontsAndRim()
+    local fontSize = (n >= 8) and 7.8 or 8.2
+    local natPad = (n >= 7) and 6 or 8
+    local natWidths = {}
+    local natSum = 0
+
+    local function measureTabs(sz)
+        natSum = 0
+        for i = 1, n do
+            local btn = frame.modeTabBtns[i]
+            local spec = tabs[i]
+            btn.text:SetFont(font, sz, "")
+            btn.text:ClearAllPoints()
+            btn.text:SetPoint("LEFT", btn, "LEFT", textPad, 0)
+            btn.text:SetPoint("RIGHT", btn, "RIGHT", -textPad, 0)
+            btn.text:SetText(spec.label)
+            local sw = (btn.text.GetStringWidth and btn.text:GetStringWidth()) or (#spec.label * 5.5)
+            local nw = math.max(18, math.ceil(sw + natPad))
+            natWidths[i] = nw
+            natSum = natSum + nw
+        end
+    end
+
+    measureTabs(fontSize)
+    if natSum > availW and fontSize > 7.2 then
+        fontSize = 7.2
+        measureTabs(fontSize)
+    end
+    if natSum <= 0 then natSum = 1 end
+
+    local x = padX
     for i = 1, MAX_MODE_TABS do
         local btn = frame.modeTabBtns[i]
         local spec = tabs[i]
@@ -730,18 +791,18 @@ local function refreshModeTabs()
             btn.subIndex = spec.subIndex
             btn.tooltipTitle = spec.tooltip
             btn.text:SetText(spec.label)
-            local bw = clamp(math.ceil((btn.text:GetStringWidth() or 28) + 12), 30, 88)
-            if x > 0 and (x + bw) > availW then
-                x = 0
-                y = y + pillH + gapY
+            local bw
+            if i == n then
+                bw = math.max(18, math.floor(rightEdge - x))
+            else
+                bw = math.max(18, math.floor(availW * (natWidths[i] / natSum) + 0.5))
             end
-            btn:SetSize(bw, pillH)
+            btn:SetSize(bw, btnH)
             btn:ClearAllPoints()
-            btn:SetPoint("TOPLEFT", frame.modeTabHost, "TOPLEFT", x, -y)
+            btn:SetPoint("LEFT", frame.modeTabHost, "LEFT", x, 0)
             btn:SetActive(spec.active == true)
             btn:Show()
-            x = x + bw + gapX
-            maxBottom = y + pillH
+            x = x + bw + gap
         else
             btn.modeKind = nil
             btn.subIndex = nil
@@ -749,36 +810,27 @@ local function refreshModeTabs()
         end
     end
 
-    frame.modeTabHost:SetHeight(maxBottom)
-    frame.modeTabHost:Show()
-
-    local divY = 8 + maxBottom + 5
-    frame.modeDivider:ClearAllPoints()
-    frame.modeDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -divY)
-    frame.modeDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -divY)
-    frame.modeDivider:Show()
-
     frame.linkBtn:ClearAllPoints()
-    frame.linkBtn:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -5)
+    frame.linkBtn:SetPoint("TOPRIGHT", frame.modeTabHost, "BOTTOMRIGHT", -9, -6)
     frame.pinBtn:ClearAllPoints()
     frame.pinBtn:SetPoint("RIGHT", frame.linkBtn, "LEFT", -4, 0)
 
     local anchorRightBtn = frame.pinBtn:IsShown() and frame.pinBtn or (frame.linkBtn:IsShown() and frame.linkBtn or nil)
     frame.subjectFS:ClearAllPoints()
-    frame.subjectFS:SetPoint("TOPLEFT", frame.modeDivider, "BOTTOMLEFT", 0, -6)
+    frame.subjectFS:SetPoint("TOPLEFT", frame.modeTabHost, "BOTTOMLEFT", 9, -7)
     if anchorRightBtn then
         frame.subjectFS:SetPoint("RIGHT", anchorRightBtn, "LEFT", -8, 0)
     else
-        frame.subjectFS:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -6)
+        frame.subjectFS:SetPoint("TOPRIGHT", frame.modeTabHost, "BOTTOMRIGHT", -9, -7)
     end
 
     frame.subFS:ClearAllPoints()
-    frame.subFS:SetPoint("TOPLEFT", frame.modeDivider, "BOTTOMLEFT", 0, -23)
-    frame.subFS:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -23)
+    frame.subFS:SetPoint("TOPLEFT", frame.modeTabHost, "BOTTOMLEFT", 9, -24)
+    frame.subFS:SetPoint("TOPRIGHT", frame.modeTabHost, "BOTTOMRIGHT", -9, -24)
 
     frame.headerDivider:ClearAllPoints()
-    frame.headerDivider:SetPoint("TOPLEFT", frame.modeDivider, "BOTTOMLEFT", 0, -38)
-    frame.headerDivider:SetPoint("TOPRIGHT", frame.modeDivider, "BOTTOMRIGHT", 0, -38)
+    frame.headerDivider:SetPoint("TOPLEFT", frame.modeTabHost, "BOTTOMLEFT", 9, -39)
+    frame.headerDivider:SetPoint("TOPRIGHT", frame.modeTabHost, "BOTTOMRIGHT", -9, -39)
 end
 
 local function ensureFrame()
@@ -803,6 +855,11 @@ local function ensureFrame()
     end
     f.fill = fill
 
+    local opaqueBg = f:CreateTexture(nil, "BACKGROUND", nil, -7)
+    opaqueBg:SetColorTexture(0.025, 0.028, 0.036, 0.96)
+    opaqueBg:SetAllPoints(fill)
+    f.opaqueBg = opaqueBg
+
     local titleSource = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     titleSource:SetText("Loot Table")
     f.titleSource = titleSource
@@ -812,20 +869,39 @@ local function ensureFrame()
 
     local font, rR, rG, rB = getFontsAndRim()
 
-    -- Top-right close button (sits cleanly beside the Right-Wing Mode Tab Strip)
-    local closeBtn = createSmallButton(f, "×", 20, 18)
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -8)
+    -- Right-Wing Mode Tab Header (visual twin of SquancherCharacterDockBar / SquancherCharRightBar)
+    local modeTabHost = CreateFrame("Frame", nil, f)
+    modeTabHost:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -2)
+    modeTabHost:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -2)
+    modeTabHost:SetHeight(18)
+    modeTabHost:EnableMouse(true)
+
+    local mBg = modeTabHost:CreateTexture(nil, "BACKGROUND", nil, -6)
+    mBg:SetColorTexture(0.025, 0.028, 0.038, 0.94)
+    mBg:SetAllPoints(modeTabHost)
+    modeTabHost.bg = mBg
+
+    local mBotRule = modeTabHost:CreateTexture(nil, "ARTWORK")
+    if skin and skin.SmallRule then
+        skin:SmallRule(mBotRule)
+    else
+        mBotRule:SetHeight(1)
+        mBotRule:SetColorTexture(rR, rG, rB, 0.55)
+    end
+    mBotRule:SetPoint("BOTTOMLEFT", modeTabHost, "BOTTOMLEFT", 2, 0)
+    mBotRule:SetPoint("BOTTOMRIGHT", modeTabHost, "BOTTOMRIGHT", -2, 0)
+    modeTabHost.botRule = mBotRule
+    f.modeTabHost = modeTabHost
+
+    -- Compact close button on far right of the 18px header bar
+    local closeBtn = createSmallButton(f, "×", 16, 14)
+    closeBtn.bg:SetColorTexture(0.068, 0.072, 0.088, 0.92)
+    closeBtn.hl:SetColorTexture(1.0, 0.80, 0.42, 0.15)
+    closeBtn:SetPoint("RIGHT", modeTabHost, "RIGHT", -3, 0)
     closeBtn:SetScript("OnClick", function()
         Loot:Hide(false)
     end)
     f.closeBtn = closeBtn
-
-    -- Right-Wing Mode Tab Strip: [Loot*] [Choices (N)] [Stats] [Rep] [Skills] [PvP] [Currency] [Statist.]
-    local modeTabHost = CreateFrame("Frame", nil, f)
-    modeTabHost:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -8)
-    modeTabHost:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -8)
-    modeTabHost:SetHeight(18)
-    f.modeTabHost = modeTabHost
 
     f.modeTabBtns = {}
     for i = 1, MAX_MODE_TABS do
@@ -836,13 +912,16 @@ local function ensureFrame()
             elseif self.modeKind == "choices" then
                 if type(onSwitchToChoices) == "function" then
                     onSwitchToChoices()
+                elseif ns.CompanionDrawer and type(ns.CompanionDrawer.ShowActiveChoices) == "function" then
+                    ns.CompanionDrawer:ShowActiveChoices()
                 elseif ns.CompanionDrawer and type(ns.CompanionDrawer.OpenActiveChoices) == "function" then
                     ns.CompanionDrawer:OpenActiveChoices()
                 end
             elseif self.modeKind == "charSub" and self.subIndex then
+                local idx = self.subIndex
                 Loot:Hide(true)
                 if ns.CharacterDock and type(ns.CharacterDock.SelectCharacterSubTab) == "function" then
-                    ns.CharacterDock:SelectCharacterSubTab(self.subIndex)
+                    ns.CharacterDock:SelectCharacterSubTab(idx)
                 end
             end
         end)
@@ -1121,6 +1200,31 @@ function Loot:IsMouseOver()
     return frame ~= nil and frame:IsShown() and frame:IsMouseOver() == true
 end
 
+local function syncHeaderLevels()
+    if not frame then return end
+    local lvl = (frame.GetFrameLevel and frame:GetFrameLevel()) or 532
+    if frame.modeTabHost and frame.modeTabHost.SetFrameLevel then
+        frame.modeTabHost:SetFrameLevel(lvl + 4)
+    end
+    if frame.closeBtn and frame.closeBtn.SetFrameLevel then
+        frame.closeBtn:SetFrameLevel(lvl + 6)
+        if frame.closeBtn.rim and frame.closeBtn.rim.SetFrameLevel then
+            frame.closeBtn.rim:SetFrameLevel(lvl + 7)
+        end
+    end
+    if frame.modeTabBtns then
+        for i = 1, MAX_MODE_TABS do
+            local b = frame.modeTabBtns[i]
+            if b and b.SetFrameLevel then
+                b:SetFrameLevel(lvl + 6)
+                if b.rim and b.rim.SetFrameLevel then
+                    b.rim:SetFrameLevel(lvl + 7)
+                end
+            end
+        end
+    end
+end
+
 function Loot:SyncGeometry(anchorFrame, width, height, botOffset, rectOverride)
     if not frame then return end
     local w = math.max(320, tonumber(width) or 370)
@@ -1137,6 +1241,7 @@ function Loot:SyncGeometry(anchorFrame, width, height, botOffset, rectOverride)
         frame:ClearAllPoints()
         frame:SetPoint("BOTTOMLEFT", anchorFrame, "BOTTOMRIGHT", 0, offY)
         frame:SetSize(w, h)
+        syncHeaderLevels()
         return
     end
 
@@ -1152,6 +1257,7 @@ function Loot:SyncGeometry(anchorFrame, width, height, botOffset, rectOverride)
         frame:ClearAllPoints()
         frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", rectOverride.left * k, (rectOverride.bottom + offY) * k)
         frame:SetSize(w * k, h * k)
+        syncHeaderLevels()
     end
 end
 
@@ -1161,6 +1267,17 @@ function Loot:RefreshTabs()
         if not emptyStateActive and currentCatalog then
             refreshFilterPills()
         end
+    end
+end
+
+local function hideCompetingChoices()
+    local opt = _G.SquancherCompanionOptionsDrawer
+    if opt and opt:IsShown() then
+        if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+            ns.DrawerMotion:CancelClose(opt)
+        end
+        opt:SetAlpha(1)
+        opt:Hide()
     end
 end
 
@@ -1228,6 +1345,8 @@ function Loot:ShowEmptyNotice(anchorFrame, opts)
     end
     f:SetAlpha(1)
     f:Show()
+    hideCompetingChoices()
+    syncHeaderLevels()
     refreshModeTabs()
     refreshFilterPills()
 
@@ -1300,6 +1419,8 @@ function Loot:Show(catalog, anchorFrame, opts)
     end
     f:SetAlpha(1)
     f:Show()
+    hideCompetingChoices()
+    syncHeaderLevels()
     refreshModeTabs()
     refreshFilterPills()
     refreshList()

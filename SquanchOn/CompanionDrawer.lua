@@ -2308,8 +2308,17 @@ local function styleCompanionTheme()
     end
     if companionOptionsFrame then
         if companionOptionsFrame.headerLabel then
-            companionOptionsFrame.headerLabel:SetFont(bodyFont, 9, "")
-            companionOptionsFrame.headerLabel:SetTextColor(bR * 0.72, bG * 0.70, bB * 0.66, 0.92)
+            if ns.CharacterDock ~= nil then
+                companionOptionsFrame.headerLabel:SetFont(bodyFont, 11, "")
+                companionOptionsFrame.headerLabel:SetTextColor(0.98, 0.88, 0.56, 1)
+            else
+                companionOptionsFrame.headerLabel:SetFont(bodyFont, 9, "")
+                companionOptionsFrame.headerLabel:SetTextColor(bR * 0.72, bG * 0.70, bB * 0.66, 0.92)
+            end
+        end
+        if companionOptionsFrame.subHeaderLabel then
+            companionOptionsFrame.subHeaderLabel:SetFont(bodyFont, 8.6, "")
+            companionOptionsFrame.subHeaderLabel:SetTextColor(bR * 0.72, bG * 0.70, bB * 0.66, 0.92)
         end
         if companionOptionsFrame.lootSwitchBtn and companionOptionsFrame.lootSwitchBtn.text then
             companionOptionsFrame.lootSwitchBtn.text:SetFont(bodyFont, 8.5, "")
@@ -2668,6 +2677,9 @@ local function ensureCompanionFrame()
         fill:SetAllPoints(frame)
     end
     frame.fill = fill
+    frame.opaqueBg = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
+    frame.opaqueBg:SetColorTexture(0.025, 0.028, 0.036, 0.96)
+    frame.opaqueBg:SetAllPoints(fill)
 
     local titleSource = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     titleSource:SetText("Companion")
@@ -2861,12 +2873,21 @@ local function ensureCompanionFrame()
         optFill:SetAllPoints(optFrame)
     end
     optFrame.fill = optFill
+    optFrame.opaqueBg = optFrame:CreateTexture(nil, "BACKGROUND", nil, -7)
+    optFrame.opaqueBg:SetColorTexture(0.025, 0.028, 0.036, 0.96)
+    optFrame.opaqueBg:SetAllPoints(optFill)
 
     local optTitleSource = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     optTitleSource:SetText("Choices")
     optFrame.titleSource = optTitleSource
     if skin and skin.TitlePlate then
         optFrame.titlePlate = skin:TitlePlate(optFrame, optTitleSource)
+        if ns.CharacterDock ~= nil and optFrame.titlePlate then
+            optFrame.titlePlate:SetAlpha(0)
+            if not InCombatLockdown() and optFrame.titlePlate.Hide then
+                optFrame.titlePlate:Hide()
+            end
+        end
     end
 
     local optHeader = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -2874,10 +2895,21 @@ local function ensureCompanionFrame()
     optHeader:SetShadowOffset(1, -1)
     optHeader:SetJustifyH("LEFT")
     optHeader:SetWordWrap(false)
-    optHeader:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -12)
-    optHeader:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -12)
+    optHeader:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, ns.CharacterDock ~= nil and -26 or -12)
+    optHeader:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, ns.CharacterDock ~= nil and -26 or -12)
     optHeader:SetText("Select a play or speak its number")
     optFrame.headerLabel = optHeader
+
+    local optSubHeader = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    optSubHeader:SetShadowColor(0, 0, 0, 1)
+    optSubHeader:SetShadowOffset(1, -1)
+    optSubHeader:SetJustifyH("LEFT")
+    optSubHeader:SetWordWrap(false)
+    optSubHeader:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -42)
+    optSubHeader:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -42)
+    optSubHeader:SetText("Click a choice or speak its number")
+    optSubHeader:Hide()
+    optFrame.subHeaderLabel = optSubHeader
 
     local lootSwitchBtn = CreateFrame("Button", nil, optFrame)
     lootSwitchBtn:SetSize(74, 18)
@@ -2944,6 +2976,33 @@ local function ensureCompanionFrame()
     end)
     optFrame:SetScript("OnLeave", function()
         companionSpeech.mouseOver = false
+    end)
+    optFrame:SetScript("OnShow", function(self)
+        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+            ns.CompanionLootDrawer:Hide(true)
+        end
+        if ns.CharacterDock ~= nil and self.titlePlate then
+            self.titlePlate:SetAlpha(0)
+            if not InCombatLockdown() and self.titlePlate.Hide then
+                self.titlePlate:Hide()
+            end
+        end
+        if ns.CharacterDock and type(ns.CharacterDock.SyncChoicesRightBar) == "function" then
+            pcall(ns.CharacterDock.SyncChoicesRightBar, ns.CharacterDock, self)
+        end
+        if ns.CharacterDock and type(ns.CharacterDock.OnRightWingChanged) == "function" then
+            pcall(ns.CharacterDock.OnRightWingChanged, ns.CharacterDock)
+        end
+    end)
+    optFrame:SetScript("OnSizeChanged", function(self)
+        if self:IsShown() and ns.CharacterDock and type(ns.CharacterDock.SyncChoicesRightBar) == "function" then
+            pcall(ns.CharacterDock.SyncChoicesRightBar, ns.CharacterDock, self)
+        end
+    end)
+    optFrame:SetScript("OnHide", function()
+        if ns.CharacterDock and type(ns.CharacterDock.OnRightWingChanged) == "function" then
+            pcall(ns.CharacterDock.OnRightWingChanged, ns.CharacterDock)
+        end
     end)
 
     for i = 1, MAX_OPTIONS do
@@ -3045,6 +3104,7 @@ local function ensureCompanionFrame()
         setModelAlpha(1)
         if not keepAudio and not keepLoot then
             M.activeOptions = {}
+            M.panelDismissed = true
             M.notifyOptionsListeners()
         end
         if voiceFrame and voiceFrame:IsShown() then
@@ -3090,10 +3150,8 @@ layoutCompanionDrawer = function()
             local k = uiScale / fScale
             width = dockLeftRect.width * k
             frame:SetWidth(width)
-            if not anchor then
-                frame:ClearAllPoints()
-                frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", (dockLeftRect.left or 20) * k, (dockLeftRect.bottom or 220) * k)
-            end
+            frame:ClearAllPoints()
+            frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", (dockLeftRect.left or 20) * k, (dockLeftRect.bottom or 220) * k)
         end
     end
     local textLeft = 12 + PORTRAIT_SIZE + 10
@@ -3172,6 +3230,7 @@ layoutCompanionDrawer = function()
         if uiScale > 0 and fScale > 0 then
             reachH = dockLeftRect.height * uiScale / fScale
         end
+        mapBotOffsetF = 0
     end
     mapBotOffsetF = mapBotOffsetF or 0
     local speechH
@@ -3320,8 +3379,8 @@ layoutCompanionDrawer = function()
     end
     M._lastRightWingGeom = {
         width = wingW,
-        height = math.max(360, speechH - mapBotOffsetF),
-        botOffset = mapBotOffsetF,
+        height = dockLeftRect and math.max(240, speechH) or math.max(360, speechH - mapBotOffsetF),
+        botOffset = dockLeftRect and 0 or mapBotOffsetF,
     }
 
     -- Option cards live inside the right-side companionOptionsFrame wing (exact mirror of WorldMapFrame).
@@ -3343,26 +3402,61 @@ layoutCompanionDrawer = function()
             if optFrame.titleSource then
                 optFrame.titleSource:SetText(optTitle)
             end
+            if ns.CharacterDock ~= nil and optFrame.titlePlate then
+                optFrame.titlePlate:SetAlpha(0)
+                if not InCombatLockdown() and optFrame.titlePlate.Hide then
+                    optFrame.titlePlate:Hide()
+                end
+            end
 
             local catItems = type(currentSpec.catalog) == "table" and type(currentSpec.catalog.items) == "table" and currentSpec.catalog.items or nil
             local hasCatPeer = catItems ~= nil and #catItems > 0
             local headerW = innerW
-            if optFrame.lootSwitchBtn then
-                if hasCatPeer then
-                    optFrame.lootSwitchBtn.text:SetText(string.format("Loot (%d)", #catItems))
-                    local lw = math.max(64, math.ceil((optFrame.lootSwitchBtn.text:GetStringWidth() or 48) + 14))
-                    optFrame.lootSwitchBtn:SetWidth(lw)
-                    optFrame.lootSwitchBtn:Show()
-                    headerW = math.max(100, innerW - lw - 8)
-                else
+            local divY
+            if ns.CharacterDock ~= nil then
+                if optFrame.lootSwitchBtn then
                     optFrame.lootSwitchBtn:Hide()
                 end
+                optFrame.headerLabel:ClearAllPoints()
+                optFrame.headerLabel:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -26)
+                optFrame.headerLabel:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -26)
+                optFrame.headerLabel:SetWidth(innerW)
+                optFrame.headerLabel:SetText(optTitle)
+                local hdrH = math.max(13, math.ceil(optFrame.headerLabel:GetStringHeight() or 13))
+                local subH = 0
+                if optFrame.subHeaderLabel then
+                    optFrame.subHeaderLabel:ClearAllPoints()
+                    optFrame.subHeaderLabel:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -(26 + hdrH + 3))
+                    optFrame.subHeaderLabel:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -(26 + hdrH + 3))
+                    optFrame.subHeaderLabel:SetWidth(innerW)
+                    optFrame.subHeaderLabel:SetText("Click a choice or speak its number")
+                    optFrame.subHeaderLabel:Show()
+                    subH = math.max(11, math.ceil(optFrame.subHeaderLabel:GetStringHeight() or 11))
+                end
+                divY = 26 + hdrH + (subH > 0 and (3 + subH) or 0) + 7
+            else
+                if optFrame.subHeaderLabel then
+                    optFrame.subHeaderLabel:Hide()
+                end
+                if optFrame.lootSwitchBtn then
+                    if hasCatPeer then
+                        optFrame.lootSwitchBtn.text:SetText(string.format("Loot (%d)", #catItems))
+                        local lw = math.max(64, math.ceil((optFrame.lootSwitchBtn.text:GetStringWidth() or 48) + 14))
+                        optFrame.lootSwitchBtn:SetWidth(lw)
+                        optFrame.lootSwitchBtn:Show()
+                        headerW = math.max(100, innerW - lw - 8)
+                    else
+                        optFrame.lootSwitchBtn:Hide()
+                    end
+                end
+                optFrame.headerLabel:ClearAllPoints()
+                optFrame.headerLabel:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -12)
+                optFrame.headerLabel:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -12)
+                optFrame.headerLabel:SetWidth(headerW)
+                optFrame.headerLabel:SetText("Click a choice or speak its number")
+                local hdrH = math.max(12, math.ceil(optFrame.headerLabel:GetStringHeight() or 12))
+                divY = 12 + hdrH + 8
             end
-            optFrame.headerLabel:SetWidth(headerW)
-            optFrame.headerLabel:SetText("Click a choice or speak its number")
-            local hdrH = math.max(12, math.ceil(optFrame.headerLabel:GetStringHeight() or 12))
-
-            local divY = 12 + hdrH + 8
             optFrame.headerDivider:ClearAllPoints()
             optFrame.headerDivider:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -divY)
             optFrame.headerDivider:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -divY)
@@ -3496,12 +3590,29 @@ layoutCompanionDrawer = function()
 
             optFrame.footer:SetWidth(innerW)
             optFrame.footer:Show()
-            -- Exact same TOP and BOTTOM gold centerlines as WorldMapFrame.BorderFrame
-            -- so What's the play? and Map fuse seamlessly at top, bottom, and vertical seam!
-            optFrame:ClearAllPoints()
-            optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, mapBotOffsetF)
-            optFrame:SetSize(optW, math.max(120, speechH - mapBotOffsetF))
-            M._lastRightWingGeom.height = math.max(360, speechH - mapBotOffsetF)
+            -- Exact same TOP and BOTTOM gold centerlines as CharacterFrame / WorldMapFrame.BorderFrame
+            -- so Choices fuses seamlessly at top, bottom, and vertical seam!
+            if dockLeftRect and ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+                local wg = ns.CharacterDock:GetRightWingGeom()
+                local uiScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+                local fScale = (optFrame.GetEffectiveScale and safeNum(optFrame:GetEffectiveScale())) or uiScale
+                if uiScale <= 0 then uiScale = 1 end
+                if fScale <= 0 then fScale = uiScale end
+                local k = uiScale / fScale
+                optFrame:ClearAllPoints()
+                optFrame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", (wg.left or dockLeftRect.right or 370) * k, (wg.bottom or dockLeftRect.bottom or 220) * k)
+                optFrame:SetSize((wg.width or optW) * k, math.max(120, math.max(wg.height or 0, speechH / k) * k))
+                M._lastRightWingGeom.botOffset = 0
+                M._lastRightWingGeom.height = math.max(wg.height or 0, speechH)
+            else
+                optFrame:ClearAllPoints()
+                optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, mapBotOffsetF)
+                optFrame:SetSize(optW, math.max(120, speechH - mapBotOffsetF))
+                M._lastRightWingGeom.height = math.max(360, speechH - mapBotOffsetF)
+            end
+            if optFrame:IsShown() and ns.CharacterDock and type(ns.CharacterDock.SyncChoicesRightBar) == "function" then
+                pcall(ns.CharacterDock.SyncChoicesRightBar, ns.CharacterDock, optFrame)
+            end
         else
             for i = 1, MAX_OPTIONS do
                 optionCards[i].optionData = nil
@@ -3545,6 +3656,7 @@ function ns:ShowCompanionPanel(specOrJson)
         archiveCompanionSpeechToChat(prevSpec)
     end
     currentSpec = spec
+    M.panelDismissed = false
     if spec.id ~= "squancher-idle-greeting" then
         lastSpec = spec
     end
@@ -3615,29 +3727,11 @@ function ns:ShowCompanionPanel(specOrJson)
     local wingDelay = wasShown and 0.04 or ((ns.DrawerMotion and ns.DrawerMotion.Unfold and ns.DrawerMotion:Unfold()) or 0.16)
 
     M.openActiveChoicesDrawer = function()
-        if not (companionOptionsFrame and shownCount > 0) then return end
-        if not frame:IsShown() then
-            Drawer:RecallSpeech()
-        end
-        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
-            ns.CompanionLootDrawer:Hide(true)
-        end
-        M.syncDockStrata()
-        companionOptionsFrame:SetAlpha(1)
-        companionOptionsFrame:Show()
-        if ns.DrawerMotion and ns.DrawerMotion.Open then
-            ns.DrawerMotion:Open(companionOptionsFrame, frame, companionOptionsFrame, "compact", "right", 0.02)
-        end
+        Drawer:ShowActiveChoices()
     end
 
     M.openActiveLootCatalog = function()
         if not (ns.CompanionLootDrawer and type(currentSpec) == "table" and type(currentSpec.catalog) == "table") then return end
-        if companionOptionsFrame and companionOptionsFrame:IsShown() then
-            if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
-                ns.DrawerMotion:CancelClose(companionOptionsFrame)
-            end
-            companionOptionsFrame:Hide()
-        end
         local geom = M._lastRightWingGeom or {}
         ns.CompanionLootDrawer:Show(currentSpec.catalog, frame:IsShown() and frame or nil, {
             width = geom.width,
@@ -3656,9 +3750,6 @@ function ns:ShowCompanionPanel(specOrJson)
             ns.CompanionLootDrawer:SyncGeometry(frame, geom.width, geom.height, geom.botOffset)
         end
     elseif preferLootFirst and ns.CompanionLootDrawer then
-        if companionOptionsFrame and companionOptionsFrame:IsShown() then
-            companionOptionsFrame:Hide()
-        end
         local geom = M._lastRightWingGeom or {}
         ns.CompanionLootDrawer:Show(spec.catalog, frame, {
             width = geom.width,
@@ -3670,33 +3761,43 @@ function ns:ShowCompanionPanel(specOrJson)
             delay = wingDelay,
         })
     else
-        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
-            local keepLoot = ns.CharacterDock and type(ns.CharacterDock.ShouldKeepLootWhenSpeechHides) == "function"
-                and ns.CharacterDock:ShouldKeepLootWhenSpeechHides() == true
-            if not keepLoot then
-                ns.CompanionLootDrawer:Hide(false)
-            end
-        end
-        if companionOptionsFrame then
-            if shownCount > 0 then
-                companionOptionsFrame:SetAlpha(1)
-                if not optWasShown or not samePanel then
-                    if optWasShown then
-                        companionOptionsFrame:Hide()
-                    end
-                    companionOptionsFrame:Show()
-                    if ns.DrawerMotion and ns.DrawerMotion.Open then
-                        ns.DrawerMotion:Open(
-                            companionOptionsFrame,
-                            frame,
-                            companionOptionsFrame,
-                            "compact",
-                            "right",
-                            wingDelay
-                        )
-                    end
+        if companionOptionsFrame and shownCount > 0 then
+            companionOptionsFrame:SetAlpha(1)
+            if not optWasShown or not samePanel then
+                if optWasShown then
+                    companionOptionsFrame:Hide()
                 end
-            elseif optWasShown then
+                companionOptionsFrame:Show()
+                if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+                    ns.CompanionLootDrawer:Hide(true)
+                end
+                if ns.DrawerMotion and ns.DrawerMotion.Open then
+                    ns.DrawerMotion:Open(
+                        companionOptionsFrame,
+                        frame,
+                        companionOptionsFrame,
+                        "compact",
+                        "right",
+                        wingDelay
+                    )
+                end
+            else
+                if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+                    ns.CompanionLootDrawer:Hide(true)
+                end
+                if ns.CharacterDock and type(ns.CharacterDock.SyncChoicesRightBar) == "function" then
+                    pcall(ns.CharacterDock.SyncChoicesRightBar, ns.CharacterDock, companionOptionsFrame)
+                end
+            end
+        else
+            if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+                local keepLoot = ns.CharacterDock and type(ns.CharacterDock.ShouldKeepLootWhenSpeechHides) == "function"
+                    and ns.CharacterDock:ShouldKeepLootWhenSpeechHides() == true
+                if not keepLoot then
+                    ns.CompanionLootDrawer:Hide(false)
+                end
+            end
+            if companionOptionsFrame and optWasShown then
                 retractOptionsDrawer(false)
             end
         end
@@ -6475,12 +6576,12 @@ function Drawer:GetRightWingGeom()
 end
 
 function Drawer:GetActiveChoicesCount()
+    if M.panelDismissed then return 0 end
     if type(M.activeOptions) == "table" and #M.activeOptions > 0 then
         return #M.activeOptions
     end
-    local spec = currentSpec or lastSpec
-    if type(spec) == "table" and type(spec.options) == "table" then
-        return math.min(MAX_OPTIONS, #spec.options)
+    if type(currentSpec) == "table" and type(currentSpec.options) == "table" and #currentSpec.options > 0 then
+        return math.min(MAX_OPTIONS, #currentSpec.options)
     end
     return 0
 end
@@ -6566,12 +6667,51 @@ function Drawer:OpenActiveLoot()
     return false
 end
 
-function Drawer:OpenActiveChoices()
-    if type(M.openActiveChoicesDrawer) == "function" and self:GetActiveChoicesCount() > 0 then
-        M.openActiveChoicesDrawer()
-        return true
+function Drawer:ShowActiveChoices()
+    if self:GetActiveChoicesCount() <= 0 then return false end
+    local frame = ensureCompanionFrame()
+    local optFrame = companionOptionsFrame
+    if not optFrame then return false end
+
+    if type(currentSpec) == "table" then
+        layoutCompanionDrawer()
     end
-    return false
+
+    if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+        ns.DrawerMotion:CancelClose(optFrame)
+    end
+
+    if ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+        local wg = ns.CharacterDock:GetRightWingGeom()
+        local uiScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+        local fScale = (optFrame.GetEffectiveScale and safeNum(optFrame:GetEffectiveScale())) or uiScale
+        if uiScale <= 0 then uiScale = 1 end
+        if fScale <= 0 then fScale = uiScale end
+        local k = uiScale / fScale
+        optFrame:ClearAllPoints()
+        optFrame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", (wg.left or 370) * k, (wg.bottom or 220) * k)
+        optFrame:SetSize((wg.width or 370) * k, math.max(240, (wg.height or 380) * k))
+    elseif frame and frame:IsShown() then
+        local wg = M._lastRightWingGeom or {}
+        optFrame:ClearAllPoints()
+        optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, wg.botOffset or 0)
+        optFrame:SetSize(wg.width or 370, math.max(240, wg.height or 380))
+    end
+
+    M.syncDockStrata()
+    optFrame:SetAlpha(1)
+    optFrame:Show()
+    if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+        ns.CompanionLootDrawer:Hide(true)
+    end
+    if ns.CharacterDock and type(ns.CharacterDock.SyncChoicesRightBar) == "function" then
+        pcall(ns.CharacterDock.SyncChoicesRightBar, ns.CharacterDock, optFrame)
+    end
+    return true
+end
+
+function Drawer:OpenActiveChoices()
+    return self:ShowActiveChoices()
 end
 
 function Drawer:GetActiveOptions()

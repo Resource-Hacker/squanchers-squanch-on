@@ -65,14 +65,39 @@ local edges = {
     "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
     "TopEdge", "BottomEdge", "LeftEdge", "RightEdge",
 }
+local nineSliceHooked = false
+
+local function isCharDocked(frame)
+    return ns.CharacterDock ~= nil and (
+        frame == CharacterFrame or frame == ProfessionsFrame or frame == ProfessionsBookFrame
+        or frame == TradeSkillFrame or frame == CraftFrame
+        or frame == PlayerSpellsFrame or frame == SpellBookFrame
+    )
+end
 
 local function hideNativeEdges(owner)
     local slice = owner and owner.NineSlice
     if not slice then return end
+    local skin = ns.DarkSkin
+    local hold = isCharDocked(owner) and skin and type(skin.HoldInvisible) == "function"
     -- NineSlice can also own a Center/background. Suppress ONLY its rim.
     for _, key in ipairs(edges) do
         local texture = slice[key]
-        if texture then texture:SetAlpha(0) end
+        if texture then
+            texture:SetAlpha(0)
+            if hold then
+                skin:HoldInvisible(texture)
+            end
+        end
+    end
+    if hold and not nineSliceHooked and _G.NineSliceUtil and type(_G.NineSliceUtil.ApplyLayout) == "function" then
+        nineSliceHooked = true
+        hooksecurefunc(_G.NineSliceUtil, "ApplyLayout", function(container)
+            local parent = container and container.GetParent and container:GetParent()
+            if parent and isCharDocked(parent) then
+                hideNativeEdges(parent)
+            end
+        end)
     end
 end
 
@@ -151,26 +176,32 @@ local function styleLootWindow(skin, frame, border)
 end
 
 local function fitWindowPortrait(frame)
+    if isCharDocked(frame) then
+        hideNativeEdges(frame)
+        local container = frame and frame.PortraitContainer
+        if container then
+            container:SetAlpha(0)
+            if InCombatLockdown() then
+                pending = true
+            else
+                container:Hide()
+            end
+        end
+        return
+    end
     if InCombatLockdown() then pending = true; return end
-    local container = frame.PortraitContainer
-    local portrait = container and container.portrait
+    local container = frame and frame.PortraitContainer
+    if not container then return end
+    local portrait = container.portrait
     if not portrait then return end
     container:ClearAllPoints()
     local drawer = (ns.SocialDrawer and ns.SocialDrawer:Owns(frame))
         or (ns.TargetDrawer and ns.TargetDrawer:Owns(frame))
-    local charDocked = ns.CharacterDock ~= nil and (
-        frame == CharacterFrame or frame == ProfessionsFrame or frame == ProfessionsBookFrame
-        or frame == TradeSkillFrame or frame == CraftFrame
-        or frame == PlayerSpellsFrame or frame == SpellBookFrame
-    )
     local mapDocked = WorldMapFrame and frame == WorldMapFrame.BorderFrame
         and ns.MapDrawer and ns.MapDrawer:Owns(WorldMapFrame)
         and not (WorldMapFrame.IsMaximized and WorldMapFrame:IsMaximized())
-    local tucked = drawer or mapDocked or charDocked
-    if charDocked then
-        container:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -2)
-        container:SetSize(20, 20)
-    elseif mapDocked then
+    local tucked = drawer or mapDocked
+    if mapDocked then
         container:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
         container:SetSize(26, 26)
     else
@@ -185,6 +216,22 @@ end
 
 local function styleWindowPortrait(skin, frame)
     local container, title, close = frame.PortraitContainer, frame.TitleContainer, frame.CloseButton
+    if isCharDocked(frame) then
+        if not portraitPlates[frame] then
+            portraitPlates[frame] = true
+            if container and container.HookScript then
+                container:HookScript("OnShow", function(self)
+                    self:SetAlpha(0)
+                    if not InCombatLockdown() then self:Hide() end
+                    hideNativeEdges(frame)
+                end)
+            end
+            if frame.UpdatePortrait then hooksecurefunc(frame, "UpdatePortrait", fitWindowPortrait) end
+            if frame.SetPortraitShown then hooksecurefunc(frame, "SetPortraitShown", fitWindowPortrait) end
+        end
+        fitWindowPortrait(frame)
+        return
+    end
     if not (container and container.portrait and title and close) then return end
     if not portraitPlates[frame] then
         portraitPlates[frame] = true
