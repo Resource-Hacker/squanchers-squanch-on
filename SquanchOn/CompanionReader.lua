@@ -1974,10 +1974,14 @@ function Reader:SetActivity(payloadOrJson)
         archiveTurn(prev)
     end
 
-    local status = string.lower(trim(tostring(data.status or data.state or "idle")))
+    local rawStatus = string.lower(trim(tostring(data.status or data.state or data.phase or "idle")))
+    if rawStatus == "tool call" or rawStatus == "tool_call" then
+        rawStatus = "tool"
+    end
+    local status = rawStatus
     local prevStatus = string.lower(tostring(prev.status or "idle"))
     local phase = trim(tostring(data.phase or ""))
-    if phase == "" then
+    if phase == "" or string.lower(phase) == status then
         if status == "tool" then phase = "TOOL CALL"
         elseif status == "thinking" or status == "running" then phase = "THINKING"
         elseif status == "speaking" then phase = "SPEAKING"

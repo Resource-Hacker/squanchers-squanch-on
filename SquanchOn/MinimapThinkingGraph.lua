@@ -440,6 +440,7 @@ State = {
     lastTimerRefresh = 0,
 
     minimapHovered = false,
+    traceHovered = false,
     dismissedTurnKey = nil,
     wasLiveActive = false,
     currentTurnKey = nil,
@@ -563,7 +564,10 @@ end
 
 local function resolveEffectiveState(snap, now)
     local act = type(snap.activity) == "table" and snap.activity or {}
-    local actStatus = string.lower(U.trim(act.status or "idle"))
+    local actStatus = string.lower(U.trim(act.status or act.phase or "idle"))
+    if actStatus == "tool call" or actStatus == "tool_call" then
+        actStatus = "tool"
+    end
     local voiceState = string.lower(U.trim(snap.voiceState or "idle"))
     local voiceExp = U.safeNum(snap.voiceExpiresAt) or 0
     if voiceState ~= "idle" and voiceExp > 0 and now > voiceExp then
@@ -1887,13 +1891,16 @@ local function renderMiniGraphFrame(now)
 end
 
 -- ---------------------------------------------------------------------------
--- Part B: Live Action Trace Tooltip (SquanchOnActionTraceTooltip)
+-- Part B: Quest-Drawer-Takeover Action Trace Panel (SquanchOnActionTraceTooltip)
+-- Takes over the QuestDrawer area directly above the Minimap Thinking Graph
+-- while thinking/listening/speaking or inspecting a trace (zero combat taint
+-- on QuestDrawer.frame; sits cleanly above it in HIGH strata).
 -- ---------------------------------------------------------------------------
 
 local function createPillFrame(parent, fontSize)
     local pill = CreateFrame("Frame", nil, parent)
     pill:EnableMouse(false)
-    pill:SetHeight(14)
+    pill:SetHeight(13)
 
     pill.bg = pill:CreateTexture(nil, "BACKGROUND")
     pill.bg:SetAllPoints(pill)
@@ -1918,7 +1925,7 @@ local function createPillFrame(parent, fontSize)
     pill.right:SetPoint("BOTTOMRIGHT", pill, "BOTTOMRIGHT", 0, 0)
     pill.right:SetWidth(1)
 
-    pill.text = U.createFontString(pill, fontSize or 7.5, 0.92, 0.96, 1.00, false, "CENTER")
+    pill.text = U.createFontString(pill, fontSize or 7, 0.92, 0.96, 1.00, false, "CENTER")
     pill.text:SetPoint("CENTER", pill, "CENTER", 0, 0)
     pill.text:SetWordWrap(false)
 
@@ -1930,8 +1937,8 @@ local function createPillFrame(parent, fontSize)
         self.bot:SetColorTexture(r, g, b, 0.55)
         self.left:SetColorTexture(r, g, b, 0.55)
         self.right:SetColorTexture(r, g, b, 0.55)
-        local sw = U.safeNum(self.text:GetStringWidth()) or (#label * 5.2)
-        local w = math.max(30, math.ceil(sw) + 10)
+        local sw = U.safeNum(self.text:GetStringWidth()) or (#label * 4.5)
+        local w = math.max(26, math.ceil(sw) + 8)
         if maxW and w > maxW then w = maxW end
         self:SetWidth(w)
     end
@@ -1940,28 +1947,61 @@ local function createPillFrame(parent, fontSize)
 end
 
 local function ensureTraceTooltip()
-    if Tip.frame then return Tip.frame end
+    local panel = ns.MinimapPanel and ns.MinimapPanel.frame
+    if Tip.frame then
+        if panel and Tip.frame:GetParent() ~= panel then
+            Tip.frame:SetParent(panel)
+            Tip.frame:SetFrameStrata("HIGH")
+            Tip.frame:SetFrameLevel(50)
+        end
+        return Tip.frame
+    end
 
-    local frame = CreateFrame("Frame", CONST.TIP_NAME, _G.UIParent)
-    frame:SetFrameStrata("TOOLTIP")
-    frame:SetFrameLevel(100)
-    frame:SetWidth(CONST.TIP_WIDTH)
-    frame:SetHeight(180)
+    local host = panel or _G.UIParent
+    local initW = (ns.MinimapPanel and U.safeNum(ns.MinimapPanel.width)) or CONST.DEFAULT_MAP_SIZE
+
+    local frame = CreateFrame("Button", CONST.TIP_NAME, host)
+    frame:SetFrameStrata("HIGH")
+    frame:SetFrameLevel(50)
+    frame:SetWidth(initW)
+    frame:SetHeight(240)
     frame:SetClampedToScreen(true)
     frame:EnableMouse(false)
+    frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     frame.ignoreInLayout = true
     frame:Hide()
 
-    -- Outer forged-gold DarkSkin tooltip border + deep midnight-slate interior (#07111b @ 0.96)
-    local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
-    bg:SetColorTexture(0.027, 0.067, 0.106, 0.96)
+    frame:SetScript("OnEnter", function()
+        State.traceHovered = true
+    end)
+    frame:SetScript("OnLeave", function()
+        State.traceHovered = false
+    end)
+    frame:SetScript("OnClick", function(_, mouseBtn)
+        if mouseBtn == "RightButton" then
+            if State.tipPinned then
+                State.tipPinned = false
+                TraceTip:UpdateVisibility(U.nowMono())
+            else
+                Mini:DismissEarly()
+            end
+            return
+        end
+        if type(ns.OpenCompanionReader) == "function" then
+            pcall(ns.OpenCompanionReader, ns, "graph")
+        end
+    end)
 
+    -- Exact compact forged-gold DarkSkin frame matching QuestDrawer + opaque midnight-slate fill
+    local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
+    bg:SetColorTexture(0.020, 0.048, 0.082, 0.98)
+
+    local border = nil
     if ns.DarkSkin and type(ns.DarkSkin.Panel) == "function" then
-        local border = ns.DarkSkin:Panel(frame, "tooltip", 0)
+        border = ns.DarkSkin:Panel(frame, "compact", 0)
         Tip.border = border
         if border then
-            -- Keep the forged-gold tooltip border cleanly above nested row/pill children
-            border:SetFrameLevel(frame:GetFrameLevel() + 8)
+            border:SetFrameLevel(frame:GetFrameLevel() + 10)
             if type(ns.DarkSkin.FitPanelBackground) == "function" then
                 ns.DarkSkin:FitPanelBackground(bg, border)
             else
@@ -1975,30 +2015,49 @@ local function ensureTraceTooltip()
     end
     Tip.bg = bg
 
-    -- Clipped inner content host so no row or string can ever bleed past the border
+    -- Raised top-rim title plate covering QuestDrawer's "Quests" plate cleanly
+    local plate = CreateFrame("Frame", nil, frame)
+    plate:SetSize(96, 18)
+    plate:SetPoint("BOTTOM", frame, "TOP", 0, -4)
+    plate:SetFrameLevel((border and border:GetFrameLevel() or frame:GetFrameLevel()) + 2)
+    plate:EnableMouse(false)
+    if ns.DarkSkin and type(ns.DarkSkin.RaisedPlate) == "function" then
+        ns.DarkSkin:RaisedPlate(plate, "compact")
+    end
+    local plateText = U.createFontString(plate, 9, 0.92, 0.86, 0.68, true, "CENTER")
+    plateText:SetAllPoints(plate)
+    plateText:SetText("Action Trace")
+    if ns.QuestDrawer and type(ns.QuestDrawer.HeadingLook) == "function" then
+        pcall(ns.QuestDrawer.HeadingLook, ns.QuestDrawer, plateText)
+    end
+    Tip.titlePlate = plate
+    Tip.titleText = plateText
+
+    -- Clipped inner content host inset inside the compact gold rim
     local content = CreateFrame("Frame", nil, frame)
-    content:SetAllPoints(frame)
+    content:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -4)
+    content:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
     content:SetClipsChildren(true)
     content:EnableMouse(false)
-    content:SetFrameLevel(frame:GetFrameLevel())
+    content:SetFrameLevel(frame:GetFrameLevel() + 1)
     Tip.content = content
 
-    -- 1. Header bar (28px)
+    -- 1. Live status strip (22px, sits below top title plate clearance)
     local header = CreateFrame("Frame", nil, content)
-    header:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
-    header:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
-    header:SetHeight(28)
+    header:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -8)
+    header:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -8)
+    header:SetHeight(22)
     header:EnableMouse(false)
 
     header.bg = header:CreateTexture(nil, "BACKGROUND")
     header.bg:SetAllPoints(header)
-    header.bg:SetColorTexture(0.040, 0.100, 0.160, 0.88)
+    header.bg:SetColorTexture(0.036, 0.092, 0.148, 0.90)
 
     header.accent = header:CreateTexture(nil, "ARTWORK")
     header.accent:SetPoint("TOPLEFT", header, "TOPLEFT", 0, 0)
     header.accent:SetPoint("TOPRIGHT", header, "TOPRIGHT", 0, 0)
     header.accent:SetHeight(1.5)
-    header.accent:SetColorTexture(0.28, 0.78, 1.00, 0.75)
+    header.accent:SetColorTexture(0.28, 0.78, 1.00, 0.80)
 
     header.rule = header:CreateTexture(nil, "BORDER")
     header.rule:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 0, 0)
@@ -2006,105 +2065,66 @@ local function ensureTraceTooltip()
     header.rule:SetHeight(1)
     header.rule:SetColorTexture(0.24, 0.46, 0.66, 0.45)
 
-    header.title = U.createFontString(header, 11, 0.92, 0.98, 1.00, true, "LEFT")
-    header.title:SetPoint("LEFT", header, "LEFT", 10, 0)
-    header.title:SetText("Action Trace")
-    header.title:SetWordWrap(false)
+    header.pill = createPillFrame(header, 7)
+    header.pill:SetPoint("LEFT", header, "LEFT", 5, 0)
 
-    header.pill = createPillFrame(header, 7.5)
-    header.pill:SetPoint("LEFT", header.title, "RIGHT", 8, 0)
-
-    header.stepsCount = U.createFontString(header, 8, 0.56, 0.70, 0.84, false, "RIGHT")
-    header.stepsCount:SetPoint("RIGHT", header, "RIGHT", -10, 0)
+    header.stepsCount = U.createFontString(header, 7.2, 0.56, 0.70, 0.84, false, "RIGHT")
+    header.stepsCount:SetPoint("RIGHT", header, "RIGHT", -5, 0)
     header.stepsCount:SetWordWrap(false)
 
-    header.latency = U.createFontString(header, 8.5, 0.84, 0.94, 1.00, false, "RIGHT")
-    header.latency:SetPoint("RIGHT", header.stepsCount, "LEFT", -7, 0)
+    header.latency = U.createFontString(header, 7.6, 0.84, 0.94, 1.00, false, "RIGHT")
+    header.latency:SetPoint("RIGHT", header.stepsCount, "LEFT", -5, 0)
     header.latency:SetWordWrap(false)
     Tip.header = header
 
-    -- 2. Prompt / Objective strip
+    -- 2. Prompt / Objective strip (wraps up to 3 crisp lines)
     local promptBox = CreateFrame("Frame", nil, content)
     promptBox:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, 0)
     promptBox:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, 0)
-    promptBox:SetHeight(28)
+    promptBox:SetHeight(26)
     promptBox:EnableMouse(false)
 
     promptBox.bg = promptBox:CreateTexture(nil, "BACKGROUND")
     promptBox.bg:SetAllPoints(promptBox)
-    promptBox.bg:SetColorTexture(0.020, 0.048, 0.080, 0.55)
+    promptBox.bg:SetColorTexture(0.016, 0.040, 0.068, 0.72)
 
     promptBox.bar = promptBox:CreateTexture(nil, "ARTWORK")
-    promptBox.bar:SetPoint("TOPLEFT", promptBox, "TOPLEFT", 8, -5)
-    promptBox.bar:SetPoint("BOTTOMLEFT", promptBox, "BOTTOMLEFT", 8, 5)
+    promptBox.bar:SetPoint("TOPLEFT", promptBox, "TOPLEFT", 5, -4)
+    promptBox.bar:SetPoint("BOTTOMLEFT", promptBox, "BOTTOMLEFT", 5, 4)
     promptBox.bar:SetWidth(2)
-    promptBox.bar:SetColorTexture(0.36, 0.72, 0.94, 0.78)
+    promptBox.bar:SetColorTexture(0.36, 0.72, 0.94, 0.82)
 
-    promptBox.text = U.createFontString(promptBox, 9, 0.88, 0.92, 0.96, false, "LEFT")
-    promptBox.text:SetPoint("TOPLEFT", promptBox, "TOPLEFT", 15, -5)
-    promptBox.text:SetPoint("TOPRIGHT", promptBox, "TOPRIGHT", -10, -5)
+    promptBox.botRule = promptBox:CreateTexture(nil, "BORDER")
+    promptBox.botRule:SetPoint("BOTTOMLEFT", promptBox, "BOTTOMLEFT", 0, 0)
+    promptBox.botRule:SetPoint("BOTTOMRIGHT", promptBox, "BOTTOMRIGHT", 0, 0)
+    promptBox.botRule:SetHeight(1)
+    promptBox.botRule:SetColorTexture(0.22, 0.42, 0.60, 0.36)
+
+    promptBox.text = U.createFontString(promptBox, 8, 0.90, 0.93, 0.97, false, "LEFT")
+    promptBox.text:SetPoint("TOPLEFT", promptBox, "TOPLEFT", 11, -4)
+    promptBox.text:SetPoint("TOPRIGHT", promptBox, "TOPRIGHT", -5, -4)
     promptBox.text:SetWordWrap(true)
     if promptBox.text.SetMaxLines then
-        promptBox.text:SetMaxLines(2)
+        promptBox.text:SetMaxLines(3)
     end
     Tip.promptBox = promptBox
 
-    -- 3. Table column header strip (17px)
-    local cols = CreateFrame("Frame", nil, content)
-    cols:SetPoint("TOPLEFT", promptBox, "BOTTOMLEFT", 0, 0)
-    cols:SetPoint("TOPRIGHT", promptBox, "BOTTOMRIGHT", 0, 0)
-    cols:SetHeight(17)
-    cols:EnableMouse(false)
-
-    cols.bg = cols:CreateTexture(nil, "BACKGROUND")
-    cols.bg:SetAllPoints(cols)
-    cols.bg:SetColorTexture(0.032, 0.078, 0.126, 0.78)
-
-    cols.topRule = cols:CreateTexture(nil, "BORDER")
-    cols.topRule:SetPoint("TOPLEFT", cols, "TOPLEFT", 0, 0)
-    cols.topRule:SetPoint("TOPRIGHT", cols, "TOPRIGHT", 0, 0)
-    cols.topRule:SetHeight(1)
-    cols.topRule:SetColorTexture(0.22, 0.42, 0.60, 0.36)
-
-    cols.botRule = cols:CreateTexture(nil, "BORDER")
-    cols.botRule:SetPoint("BOTTOMLEFT", cols, "BOTTOMLEFT", 0, 0)
-    cols.botRule:SetPoint("BOTTOMRIGHT", cols, "BOTTOMRIGHT", 0, 0)
-    cols.botRule:SetHeight(1)
-    cols.botRule:SetColorTexture(0.22, 0.42, 0.60, 0.42)
-
-    local colNum = U.createFontString(cols, 7.5, 0.54, 0.70, 0.84, false, "LEFT")
-    colNum:SetPoint("LEFT", cols, "LEFT", 8, 0)
-    colNum:SetText("#")
-
-    local colStep = U.createFontString(cols, 7.5, 0.54, 0.70, 0.84, false, "LEFT")
-    colStep:SetPoint("LEFT", cols, "LEFT", 26, 0)
-    colStep:SetText("STEP / EVIDENCE")
-
-    local colState = U.createFontString(cols, 7.5, 0.54, 0.70, 0.84, false, "RIGHT")
-    colState:SetPoint("RIGHT", cols, "RIGHT", -56, 0)
-    colState:SetText("STATE")
-
-    local colTime = U.createFontString(cols, 7.5, 0.54, 0.70, 0.84, false, "RIGHT")
-    colTime:SetPoint("RIGHT", cols, "RIGHT", -8, 0)
-    colTime:SetText("TIME")
-    Tip.cols = cols
-
-    -- 4. Trace rows container (up to 8 pooled rows)
+    -- 3. Vertical Action Trace Step Cards (up to 8 compact cards tailored for QuestDrawer width)
     local rowsHost = CreateFrame("Frame", nil, content)
-    rowsHost:SetPoint("TOPLEFT", cols, "BOTTOMLEFT", 0, 0)
-    rowsHost:SetPoint("TOPRIGHT", cols, "BOTTOMRIGHT", 0, 0)
+    rowsHost:SetPoint("TOPLEFT", promptBox, "BOTTOMLEFT", 0, 0)
+    rowsHost:SetPoint("TOPRIGHT", promptBox, "BOTTOMRIGHT", 0, 0)
     rowsHost:SetHeight(24)
     rowsHost:EnableMouse(false)
 
-    rowsHost.emptyText = U.createFontString(rowsHost, 8.5, 0.58, 0.68, 0.78, false, "CENTER")
+    rowsHost.emptyText = U.createFontString(rowsHost, 8, 0.58, 0.68, 0.78, false, "CENTER")
     rowsHost.emptyText:SetPoint("CENTER", rowsHost, "CENTER", 0, 0)
-    rowsHost.emptyText:SetText("Awaiting turn trace · /sqtrace demo")
+    rowsHost.emptyText:SetText("Awaiting trace · /sqtrace demo")
     rowsHost.emptyText:Hide()
     Tip.rowsHost = rowsHost
 
     for i = 1, CONST.TIP_MAX_ROWS do
         local row = CreateFrame("Frame", nil, rowsHost)
-        row:SetHeight(29)
+        row:SetHeight(34)
         row:EnableMouse(false)
         row:Hide()
 
@@ -2120,97 +2140,103 @@ local function ensureTraceTooltip()
         row.botRule:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 0)
         row.botRule:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
         row.botRule:SetHeight(1)
-        row.botRule:SetColorTexture(0.16, 0.30, 0.44, 0.22)
+        row.botRule:SetColorTexture(0.16, 0.30, 0.44, 0.28)
 
-        row.num = U.createFontString(row, 8, 0.48, 0.78, 0.98, false, "LEFT")
-        row.num:SetPoint("TOPLEFT", row, "TOPLEFT", 7, -4)
+        -- Top row: "01 KIND" left, [State] +ms right
+        row.num = U.createFontString(row, 7.2, 0.48, 0.78, 0.98, false, "LEFT")
+        row.num:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -3)
         row.num:SetWordWrap(false)
 
-        row.time = U.createFontString(row, 8, 0.60, 0.72, 0.84, false, "RIGHT")
-        row.time:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -4)
+        row.time = U.createFontString(row, 7, 0.60, 0.72, 0.84, false, "RIGHT")
+        row.time:SetPoint("TOPRIGHT", row, "TOPRIGHT", -5, -3)
         row.time:SetWordWrap(false)
 
-        row.pill = createPillFrame(row, 7.2)
-        row.pill:SetHeight(13)
-        row.pill:SetPoint("TOPRIGHT", row, "TOPRIGHT", -54, -2.5)
+        row.pill = createPillFrame(row, 6.6)
+        row.pill:SetHeight(11)
+        row.pill:SetPoint("RIGHT", row.time, "LEFT", -4, 0)
 
-        row.head = U.createFontString(row, 8.5, 0.90, 0.92, 0.95, false, "LEFT")
-        row.head:SetPoint("TOPLEFT", row, "TOPLEFT", 26, -3.5)
-        row.head:SetPoint("RIGHT", row, "RIGHT", -114, 0)
+        -- Line 2: Step title
+        row.head = U.createFontString(row, 8.2, 0.94, 0.95, 0.98, false, "LEFT")
+        row.head:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -14)
+        row.head:SetPoint("TOPRIGHT", row, "TOPRIGHT", -5, -14)
         row.head:SetWordWrap(false)
 
-        row.detail = U.createFontString(row, 8, 0.80, 0.85, 0.91, false, "LEFT")
-        row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", 26, -15.5)
-        row.detail:SetPoint("RIGHT", row, "RIGHT", -8, 0)
-        row.detail:SetWordWrap(false)
+        -- Line 3: Compact evidence/detail (optional, wraps cleanly up to 2 lines)
+        row.detail = U.createFontString(row, 7.5, 0.72, 0.80, 0.88, false, "LEFT")
+        row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -24.5)
+        row.detail:SetPoint("TOPRIGHT", row, "TOPRIGHT", -5, -24.5)
+        row.detail:SetWordWrap(true)
+        if row.detail.SetMaxLines then
+            row.detail:SetMaxLines(2)
+        end
 
         Tip.rows[i] = row
     end
 
-    -- 5. Packet Refs & Tools footer strip (conditional)
-    local metaStrip = CreateFrame("Frame", nil, content)
-    metaStrip:SetPoint("TOPLEFT", rowsHost, "BOTTOMLEFT", 0, 0)
-    metaStrip:SetPoint("TOPRIGHT", rowsHost, "BOTTOMRIGHT", 0, 0)
-    metaStrip:SetHeight(18)
-    metaStrip:EnableMouse(false)
-    metaStrip:Hide()
-
-    metaStrip.bg = metaStrip:CreateTexture(nil, "BACKGROUND")
-    metaStrip.bg:SetAllPoints(metaStrip)
-    metaStrip.bg:SetColorTexture(0.022, 0.056, 0.094, 0.78)
-
-    metaStrip.topRule = metaStrip:CreateTexture(nil, "BORDER")
-    metaStrip.topRule:SetPoint("TOPLEFT", metaStrip, "TOPLEFT", 0, 0)
-    metaStrip.topRule:SetPoint("TOPRIGHT", metaStrip, "TOPRIGHT", 0, 0)
-    metaStrip.topRule:SetHeight(1)
-    metaStrip.topRule:SetColorTexture(0.22, 0.42, 0.60, 0.34)
-
-    metaStrip.line1 = U.createFontString(metaStrip, 8, 0.38, 0.86, 0.98, false, "LEFT")
-    metaStrip.line1:SetPoint("TOPLEFT", metaStrip, "TOPLEFT", 10, -4)
-    metaStrip.line1:SetPoint("TOPRIGHT", metaStrip, "TOPRIGHT", -10, -4)
-    metaStrip.line1:SetWordWrap(false)
-
-    metaStrip.line2 = U.createFontString(metaStrip, 8, 0.78, 0.64, 1.00, false, "LEFT")
-    metaStrip.line2:SetPoint("TOPLEFT", metaStrip, "TOPLEFT", 10, -17)
-    metaStrip.line2:SetPoint("TOPRIGHT", metaStrip, "TOPRIGHT", -10, -17)
-    metaStrip.line2:SetWordWrap(false)
-    metaStrip.line2:Hide()
-    Tip.metaStrip = metaStrip
-
-    -- 6. Bottom status bar (20px)
+    -- 4. Footer bar (18px, anchored to bottom of content)
     local footer = CreateFrame("Frame", nil, content)
     footer:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", 0, 0)
     footer:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
-    footer:SetHeight(20)
+    footer:SetHeight(18)
     footer:EnableMouse(false)
 
     footer.bg = footer:CreateTexture(nil, "BACKGROUND")
     footer.bg:SetAllPoints(footer)
-    footer.bg:SetColorTexture(0.036, 0.088, 0.142, 0.90)
+    footer.bg:SetColorTexture(0.032, 0.082, 0.134, 0.94)
 
     footer.topRule = footer:CreateTexture(nil, "BORDER")
     footer.topRule:SetPoint("TOPLEFT", footer, "TOPLEFT", 0, 0)
     footer.topRule:SetPoint("TOPRIGHT", footer, "TOPRIGHT", 0, 0)
     footer.topRule:SetHeight(1)
-    footer.topRule:SetColorTexture(0.24, 0.46, 0.66, 0.40)
+    footer.topRule:SetColorTexture(0.24, 0.46, 0.66, 0.44)
 
-    footer.left = U.createFontString(footer, 8, 0.88, 0.86, 0.78, false, "LEFT")
-    footer.left:SetPoint("LEFT", footer, "LEFT", 10, 0)
-    footer.left:SetPoint("RIGHT", footer, "RIGHT", -122, 0)
+    footer.left = U.createFontString(footer, 7.4, 0.88, 0.86, 0.78, false, "LEFT")
+    footer.left:SetPoint("LEFT", footer, "LEFT", 6, 0)
+    footer.left:SetPoint("RIGHT", footer, "RIGHT", -64, 0)
     footer.left:SetWordWrap(false)
 
-    footer.right = U.createFontString(footer, 7.8, 0.68, 0.78, 0.88, false, "RIGHT")
-    footer.right:SetPoint("RIGHT", footer, "RIGHT", -10, 0)
-    footer.right:SetText("Click minimap -> Graph")
+    footer.right = U.createFontString(footer, 7.2, 0.62, 0.78, 0.90, false, "RIGHT")
+    footer.right:SetPoint("RIGHT", footer, "RIGHT", -5, 0)
+    footer.right:SetText("Click -> Graph")
     footer.right:SetWordWrap(false)
     Tip.footer = footer
+
+    -- 5. Packet Refs & Tools strip (anchored directly above footer)
+    local metaStrip = CreateFrame("Frame", nil, content)
+    metaStrip:SetPoint("BOTTOMLEFT", footer, "TOPLEFT", 0, 0)
+    metaStrip:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", 0, 0)
+    metaStrip:SetHeight(20)
+    metaStrip:EnableMouse(false)
+    metaStrip:Hide()
+
+    metaStrip.bg = metaStrip:CreateTexture(nil, "BACKGROUND")
+    metaStrip.bg:SetAllPoints(metaStrip)
+    metaStrip.bg:SetColorTexture(0.022, 0.056, 0.094, 0.92)
+
+    metaStrip.topRule = metaStrip:CreateTexture(nil, "BORDER")
+    metaStrip.topRule:SetPoint("TOPLEFT", metaStrip, "TOPLEFT", 0, 0)
+    metaStrip.topRule:SetPoint("TOPRIGHT", metaStrip, "TOPRIGHT", 0, 0)
+    metaStrip.topRule:SetHeight(1)
+    metaStrip.topRule:SetColorTexture(0.22, 0.42, 0.60, 0.40)
+
+    metaStrip.line1 = U.createFontString(metaStrip, 7.4, 0.38, 0.86, 0.98, false, "LEFT")
+    metaStrip.line1:SetPoint("TOPLEFT", metaStrip, "TOPLEFT", 6, -3)
+    metaStrip.line1:SetPoint("TOPRIGHT", metaStrip, "TOPRIGHT", -5, -3)
+    metaStrip.line1:SetWordWrap(false)
+
+    metaStrip.line2 = U.createFontString(metaStrip, 7.4, 0.78, 0.64, 1.00, false, "LEFT")
+    metaStrip.line2:SetPoint("TOPLEFT", metaStrip, "TOPLEFT", 6, -14)
+    metaStrip.line2:SetPoint("TOPRIGHT", metaStrip, "TOPRIGHT", -5, -14)
+    metaStrip.line2:SetWordWrap(false)
+    metaStrip.line2:Hide()
+    Tip.metaStrip = metaStrip
 
     Tip.frame = frame
     return frame
 end
 
 local function splitStepText(st)
-    local kind = string.upper(U.truncate(st.kind or "STEP", 10))
+    local kind = string.upper(U.truncate(st.kind or "STEP", 9))
     local title = U.cleanLine(st.title)
     local label = U.cleanLine(st.label)
     local detail = U.cleanLine(st.detail)
@@ -2234,18 +2260,12 @@ local function splitStepText(st)
             end
             if a and b and #a <= 24 then
                 head, sub = a, b
-            elseif #label > 24 then
-                head, sub = "", label
             else
                 head = label
             end
         end
     elseif detail ~= "" then
-        if #detail > 24 then
-            sub = detail
-        else
-            head = detail
-        end
+        head = detail
     end
 
     if sub == "" then
@@ -2263,102 +2283,23 @@ local function splitStepText(st)
     return kind, head, sub
 end
 
-function TraceTip:Anchor(anchorFrame, side)
+function TraceTip:Anchor(_, _)
     local tip = ensureTraceTooltip()
-    local tipW = CONST.TIP_WIDTH
-    local tipH = U.safeNum(tip:GetHeight()) or 220
-    local uiW = (_G.UIParent and U.safeNum(_G.UIParent:GetWidth())) or 1920
-    local uiH = (_G.UIParent and U.safeNum(_G.UIParent:GetHeight())) or 1080
     local mapPanel = ns.MinimapPanel and ns.MinimapPanel.frame
-
     tip:ClearAllPoints()
-
-    -- Portrait hover inside CompanionDrawer
-    if side == "portrait" and anchorFrame then
-        local pl, _, pt = U.frameRectInUI(anchorFrame)
-        if pt and (pt + 14 + tipH) <= (uiH - 8) then
-            tip:SetPoint("BOTTOMLEFT", anchorFrame, "TOPLEFT", 0, 14)
-        elseif pl and (pl + tipW + 90) <= uiW then
-            tip:SetPoint("BOTTOMLEFT", anchorFrame, "BOTTOMRIGHT", 14, 0)
-        else
-            tip:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", 0, -14)
+    if mapPanel then
+        if tip:GetParent() ~= mapPanel then
+            tip:SetParent(mapPanel)
+            tip:SetFrameStrata("HIGH")
+            tip:SetFrameLevel(50)
         end
+        -- Exact QuestDrawer takeover: flush on MinimapPanel's top & left/right edges!
+        tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", 0, 0)
+        tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", 0, 0)
         return
     end
-
-    -- Explicit external anchor with optional side hint
-    if anchorFrame and anchorFrame ~= Graph.overlay and anchorFrame ~= Graph.pip and anchorFrame ~= mapPanel then
-        if side == "right" then
-            tip:SetPoint("BOTTOMLEFT", anchorFrame, "BOTTOMRIGHT", 14, 0)
-        elseif side == "top" then
-            tip:SetPoint("BOTTOMLEFT", anchorFrame, "TOPLEFT", 0, 14)
-        elseif side == "bottom" then
-            tip:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", 0, -14)
-        else
-            tip:SetPoint("BOTTOMRIGHT", anchorFrame, "BOTTOMLEFT", -14, 0)
-        end
-        return
-    end
-
-    -- Default MinimapPanel smart non-blocking anchoring
-    if not mapPanel then
-        tip:SetPoint("BOTTOMRIGHT", _G.UIParent, "BOTTOMRIGHT", -200, 96)
-        return
-    end
-
-    local pL, pR, pT, pB = U.frameRectInUI(mapPanel)
-    local mapOpen = _G.WorldMapFrame and _G.WorldMapFrame:IsShown() and _G.WorldMapFrame:IsVisible()
-    local mapL, mapR, mapT, mapB
-    if mapOpen then
-        mapL, mapR, mapT, mapB = U.frameRectInUI(_G.WorldMapFrame)
-    end
-
-    local primaryBlocked = false
-    if pL and pB then
-        local cR = pL - 14
-        local cL = cR - tipW
-        local cB = pB
-        local cT = cB + tipH
-        if cL < 8 then
-            primaryBlocked = true
-        elseif mapOpen and mapL and mapR and mapT and mapB then
-            if U.rectsOverlap(cL, cR, cT, cB, mapL, mapR, mapT, mapB, 10) then
-                primaryBlocked = true
-            end
-        end
-    end
-
-    if not primaryBlocked then
-        tip:SetPoint("BOTTOMRIGHT", mapPanel, "BOTTOMLEFT", -14, 0)
-        return
-    end
-
-    -- WorldMapFrame occupies space left of MinimapPanel: choose a clean non-overlapping spot
-    local qFrame = ns.QuestDrawer and ns.QuestDrawer.frame
-    local qShown = qFrame and qFrame:IsShown() and qFrame:IsVisible()
-    if qShown then
-        local _, _, qT = U.frameRectInUI(qFrame)
-        if qT and (qT + 14 + tipH) <= (uiH - 8) then
-            tip:SetPoint("BOTTOMRIGHT", qFrame, "TOPRIGHT", 0, 14)
-            return
-        end
-    elseif pT and (pT + 14 + tipH) <= (uiH - 8) then
-        local aboveBlocked = false
-        if mapL and mapR and mapT and mapB and pR then
-            aboveBlocked = U.rectsOverlap(pR - tipW, pR, pT + 14 + tipH, pT + 14, mapL, mapR, mapT, mapB, 8)
-        end
-        if not aboveBlocked then
-            tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", 0, 14)
-            return
-        end
-    end
-
-    if mapOpen and mapL and mapL >= (tipW + 24) then
-        tip:SetPoint("BOTTOMRIGHT", _G.WorldMapFrame, "BOTTOMLEFT", -12, 0)
-        return
-    end
-
-    tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", 0, 14)
+    tip:SetWidth(CONST.DEFAULT_MAP_SIZE)
+    tip:SetPoint("BOTTOMRIGHT", _G.UIParent, "BOTTOMRIGHT", -24, 210)
 end
 
 function TraceTip:RefreshContent(now)
@@ -2375,7 +2316,7 @@ function TraceTip:RefreshContent(now)
     act = act or {}
 
     if useCached and not isLive then
-        local cStatus = string.lower(U.trim(act.status or "completed"))
+        local cStatus = string.lower(U.trim(act.status or act.phase or "completed"))
         if cStatus == "error" then
             stateKey = "error"
         elseif cStatus == "completed" or cStatus == "done" or (type(act.steps) == "table" and #act.steps > 0) then
@@ -2391,13 +2332,16 @@ function TraceTip:RefreshContent(now)
     local compName = U.trim(snap.companionName)
     if compName == "" then compName = State.lastCompanionName or "Squancher" end
 
-    -- 1. Header bar
-    Tip.header.accent:SetColorTexture(sr, sg, sb, 0.82)
+    local panelW = (ns.MinimapPanel and U.safeNum(ns.MinimapPanel.width)) or CONST.DEFAULT_MAP_SIZE
+    local innerW = math.max(120, panelW - 8)
+
+    -- 1. Live status strip
+    Tip.header.accent:SetColorTexture(sr, sg, sb, 0.85)
     local pillLabel = CONST.PILL_LABELS[stateKey] or "IDLE"
     if stateKey == "thinking" and isLive then
         pillLabel = "THINKING"
     end
-    Tip.header.pill:SetBadge(pillLabel, sr, sg, sb, 76)
+    Tip.header.pill:SetBadge(pillLabel, sr, sg, sb, 68)
 
     local elapsedS = (State.turnStartAt > 0) and math.max(0, now - State.turnStartAt) or 0
     local latText = ""
@@ -2415,26 +2359,26 @@ function TraceTip:RefreshContent(now)
     local promptRaw = U.cleanLine(act.prompt)
     local promptDisplay
     if promptRaw ~= "" then
-        promptDisplay = '"' .. U.escapePipes(U.truncate(promptRaw, 128)) .. '"'
+        promptDisplay = '"' .. U.escapePipes(U.truncate(promptRaw, 110)) .. '"'
         Tip.promptBox.text:SetTextColor(0.90, 0.93, 0.97, 1)
     elseif stateKey == "listening" then
         promptDisplay = "Listening for voice cue..."
         Tip.promptBox.text:SetTextColor(0.56, 0.84, 0.98, 1)
     else
-        promptDisplay = "No turn recorded yet · Run /sqtrace demo to preview."
+        promptDisplay = "No turn recorded yet · /sqtrace demo"
         Tip.promptBox.text:SetTextColor(0.60, 0.72, 0.84, 0.95)
     end
-    Tip.promptBox.bar:SetColorTexture(sr, sg, sb, 0.80)
-    Tip.promptBox.text:SetWidth(CONST.TIP_WIDTH - 25)
+    Tip.promptBox.bar:SetColorTexture(sr, sg, sb, 0.82)
+    Tip.promptBox.text:SetWidth(innerW - 16)
     Tip.promptBox.text:SetText(promptDisplay)
     local measuredPromptH = U.safeNum(Tip.promptBox.text:GetStringHeight()) or 0
-    if measuredPromptH < 12 then
-        measuredPromptH = (#promptDisplay > 44) and 26 or 14
+    if measuredPromptH < 10 then
+        measuredPromptH = (#promptDisplay > 28) and 22 or 12
     end
-    local promptH = U.clamp(math.ceil(measuredPromptH) + 10, 24, 38)
+    local promptH = U.clamp(math.ceil(measuredPromptH) + 8, 22, 42)
     Tip.promptBox:SetHeight(promptH)
 
-    -- 3. Up to 8 Live Trace Rows (show most recent 8 if more than 8 exist)
+    -- 3. Vertical Action Trace Step Cards (up to 8 most recent steps)
     local startIdx = math.max(1, stepCount - CONST.TIP_MAX_ROWS + 1)
     local shownRows = 0
     local rowsY = 0
@@ -2447,33 +2391,29 @@ function TraceTip:RefreshContent(now)
         local kind, head, sub = splitStepText(st)
         local stateText, pr, pg, pb = U.stepStateStyle(st.state)
 
-        local isEven = (shownRows % 2 == 0)
-        if isEven then
-            row.bg:SetColorTexture(0.036, 0.082, 0.130, 0.62)
+        if shownRows % 2 == 0 then
+            row.bg:SetColorTexture(0.034, 0.078, 0.124, 0.72)
         else
-            row.bg:SetColorTexture(0.022, 0.054, 0.090, 0.42)
+            row.bg:SetColorTexture(0.022, 0.052, 0.088, 0.50)
         end
         row.accent:SetColorTexture(pr, pg, pb, 0.92)
 
-        row.num:SetText(string.format("%02d", tonumber(st.index) or idx))
-        row.pill:SetBadge(stateText, pr, pg, pb, 54)
+        row.num:SetText(string.format("%02d %s", tonumber(st.index) or idx, kind))
         row.time:SetText(U.safeNum(st.ms) and U.formatDurationMs(st.ms) or "")
+        row.pill:SetBadge(stateText, pr, pg, pb, 48)
 
-        local kindColored = "|cff7ac7fa" .. U.escapePipes(kind) .. "|r"
-        if head ~= "" then
-            row.head:SetText(kindColored .. "  " .. U.escapePipes(U.truncate(head, 24)))
-        else
-            row.head:SetText(kindColored)
-        end
+        row.head:SetText(U.escapePipes(U.truncate(head ~= "" and head or kind, 28)))
 
         local rowH
         if sub ~= "" then
-            row.detail:SetText(U.escapePipes(U.truncate(sub, 48)))
+            row.detail:SetWidth(innerW - 11)
+            row.detail:SetText(U.escapePipes(U.truncate(sub, 66)))
             row.detail:Show()
-            rowH = 29
+            local dh = U.safeNum(row.detail:GetStringHeight()) or 10
+            rowH = math.max(36, 26 + math.min(22, math.ceil(dh)) + 3)
         else
             row.detail:Hide()
-            rowH = 20
+            rowH = 27
         end
 
         row:SetHeight(rowH)
@@ -2498,7 +2438,7 @@ function TraceTip:RefreshContent(now)
     end
     Tip.rowsHost:SetHeight(rowsY)
 
-    -- 4. Packet Refs & Tools Footer Strip
+    -- 4. Packet Refs & Tools strip
     local refs = (type(act.activeRefs) == "table" and #act.activeRefs > 0) and act.activeRefs
         or (type(act.suppliedRefs) == "table" and act.suppliedRefs) or {}
     local skills = type(act.activeSkills) == "table" and act.activeSkills or {}
@@ -2507,7 +2447,7 @@ function TraceTip:RefreshContent(now)
     if #refs > 0 then
         local shortNames = {}
         local seen = {}
-        for i = 1, math.min(5, #refs) do
+        for i = 1, math.min(4, #refs) do
             local nm = U.shortRefName(refs[i])
             if nm ~= "" and not seen[nm] then
                 seen[nm] = true
@@ -2523,7 +2463,7 @@ function TraceTip:RefreshContent(now)
     if #skills > 0 then
         local skNames = {}
         local seen = {}
-        for i = 1, math.min(4, #skills) do
+        for i = 1, math.min(3, #skills) do
             local sk = U.cleanLine(skills[i])
             if sk ~= "" and not seen[sk] then
                 seen[sk] = true
@@ -2538,26 +2478,18 @@ function TraceTip:RefreshContent(now)
     local metaH = 0
     if refText ~= "" or skillText ~= "" then
         if refText ~= "" and skillText ~= "" then
-            if (#refText + #skillText) <= 38 then
-                Tip.metaStrip.line1:SetText(
-                    "|cff62dcef" .. U.escapePipes(refText) .. "|r   |cffc8a6ff" .. U.escapePipes(skillText) .. "|r"
-                )
-                Tip.metaStrip.line2:Hide()
-                metaH = 19
-            else
-                Tip.metaStrip.line1:SetText("|cff588ca8REFS|r  |cff62dcef" .. U.escapePipes(U.truncate(refText, 40)) .. "|r")
-                Tip.metaStrip.line2:SetText("|cff7f6ba8TOOLS|r  |cffc8a6ff" .. U.escapePipes(U.truncate(skillText, 40)) .. "|r")
-                Tip.metaStrip.line2:Show()
-                metaH = 32
-            end
+            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r |cff62dcef" .. U.escapePipes(U.truncate(refText, 22)) .. "|r")
+            Tip.metaStrip.line2:SetText("|cff7f6ba8TOOLS|r |cffc8a6ff" .. U.escapePipes(U.truncate(skillText, 22)) .. "|r")
+            Tip.metaStrip.line2:Show()
+            metaH = 26
         elseif refText ~= "" then
-            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r  |cff62dcef" .. U.escapePipes(U.truncate(refText, 44)) .. "|r")
+            Tip.metaStrip.line1:SetText("|cff588ca8REFS|r |cff62dcef" .. U.escapePipes(U.truncate(refText, 24)) .. "|r")
             Tip.metaStrip.line2:Hide()
-            metaH = 19
+            metaH = 16
         else
-            Tip.metaStrip.line1:SetText("|cff7f6ba8TOOLS|r  |cffc8a6ff" .. U.escapePipes(U.truncate(skillText, 44)) .. "|r")
+            Tip.metaStrip.line1:SetText("|cff7f6ba8TOOLS|r |cffc8a6ff" .. U.escapePipes(U.truncate(skillText, 24)) .. "|r")
             Tip.metaStrip.line2:Hide()
-            metaH = 19
+            metaH = 16
         end
         Tip.metaStrip:SetHeight(metaH)
         Tip.metaStrip:Show()
@@ -2565,7 +2497,7 @@ function TraceTip:RefreshContent(now)
         Tip.metaStrip:Hide()
     end
 
-    -- 5. Bottom status bar
+    -- 5. Footer status bar
     local botSummary
     if #skills > 0 and (stateKey == "tool" or stateKey == "thinking" or stateKey == "completed") then
         botSummary = compName .. " · " .. U.cleanLine(skills[1])
@@ -2574,11 +2506,14 @@ function TraceTip:RefreshContent(now)
     else
         botSummary = compName .. " · Standby"
     end
-    Tip.footer.left:SetText(U.escapePipes(U.truncate(botSummary, 30)))
+    Tip.footer.left:SetText(U.escapePipes(U.truncate(botSummary, 18)))
 
-    -- Total auto-sized height: header(28) + promptH + cols(17) + rowsY + metaH + footer(20)
-    local totalH = 28 + promptH + 17 + rowsY + metaH + 20
-    tip:SetHeight(totalH)
+    -- Match QuestDrawer height cleanly (or grow upward cleanly if QuestDrawer is collapsed)
+    local neededH = 8 + 8 + 22 + promptH + rowsY + metaH + 18 + 6
+    local qFrame = ns.QuestDrawer and ns.QuestDrawer.frame
+    local qH = (qFrame and qFrame:IsShown() and U.safeNum(qFrame:GetHeight())) or 0
+    local finalH = math.max(neededH, qH > 32 and qH or 170)
+    tip:SetHeight(finalH)
     State.tipDirty = false
     State.tipLastRefresh = now
 end
@@ -2621,13 +2556,17 @@ function TraceTip:UpdateVisibility(now)
             TraceTip:RefreshContent(now)
         end
         TraceTip:Anchor(anchorFrame, side)
-        tip:SetAlpha(U.clamp(targetAlpha, 0, 1))
+        local alpha = U.clamp(targetAlpha, 0, 1)
+        tip:SetAlpha(alpha)
+        tip:EnableMouse(alpha > 0.15)
         if not tip:IsShown() then
             tip:Show()
         end
         State.tipVisible = true
     else
+        State.traceHovered = false
         if Tip.frame and Tip.frame:IsShown() then
+            Tip.frame:EnableMouse(false)
             Tip.frame:Hide()
             Tip.frame:SetAlpha(0)
         end
@@ -2767,8 +2706,8 @@ function Mini:OnUpdate(dt)
         if overlay then
             overlay:SetAlpha(1.0)
         end
-        -- Pause linger countdown while the user hovers the minimap graph
-        if not State.minimapHovered then
+        -- Pause linger countdown while the user hovers either the minimap graph or the Action Trace panel
+        if not State.minimapHovered and not State.traceHovered then
             State.lingerRemaining = State.lingerRemaining - dt
             if State.lingerRemaining <= 0 then
                 State.phase = "fading_out"
@@ -2978,7 +2917,24 @@ local function installHooks()
         State.layoutHooked = true
         _G.hooksecurefunc(ns.MinimapPanel, "LayoutStack", function()
             Mini:SyncToMinimapPanel()
+            if State.tipVisible then
+                State.tipDirty = true
+                TraceTip:UpdateVisibility(U.nowMono())
+            end
         end)
+    end
+    if not State.questHooked and ns.QuestDrawer and type(ns.QuestDrawer.FitReach) == "function" and type(_G.hooksecurefunc) == "function" then
+        State.questHooked = true
+        local function syncQuestHeight()
+            if State.tipVisible then
+                State.tipDirty = true
+                TraceTip:UpdateVisibility(U.nowMono())
+            end
+        end
+        _G.hooksecurefunc(ns.QuestDrawer, "FitReach", syncQuestHeight)
+        if type(ns.QuestDrawer.Refit) == "function" then
+            _G.hooksecurefunc(ns.QuestDrawer, "Refit", syncQuestHeight)
+        end
     end
 
     Mini:SyncToMinimapPanel()
