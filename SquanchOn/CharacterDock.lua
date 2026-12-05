@@ -14,7 +14,7 @@
 local _, ns = ...
 
 local Dock = {
-    BAR_HEIGHT = 22,
+    BAR_HEIGHT = 18,
     BAR_TOP_INSET = 2,
     BAR_SIDE_INSET = 3,
     STRATA = "DIALOG",
@@ -329,9 +329,26 @@ local function suppressTitlePlateFor(frame)
     end
 end
 
+local function syncLevelInfoOffset(docked)
+    if inCombat() then return end
+    local pf = _G.PaperDollFrame
+    local strip = pf and pf.TopBackgroundStripHost
+    if not strip then return end
+    local yOff = docked and -10 or -2
+    for _, info in ipairs({ _G.PaperDollLevelInfo, _G.PaperDollPetLevelInfo }) do
+        if info and info.ClearAllPoints and info.SetPoint then
+            pcall(function()
+                info:ClearAllPoints()
+                info:SetPoint("CENTER", strip, "CENTER", 0, yOff)
+            end)
+        end
+    end
+end
+
 local function syncTitlePlates(barShown)
     if not barShown then
         restoreAllTitlePlates()
+        syncLevelInfoOffset(false)
         return
     end
     local keep = {}
@@ -344,6 +361,7 @@ local function syncTitlePlates(barShown)
     if isFrameShown(prof) then keep[prof] = true; suppressTitlePlateFor(prof) end
     if isFrameShown(spells) then keep[spells] = true; suppressTitlePlateFor(spells) end
     if isFrameShown(comp) then keep[comp] = true; suppressTitlePlateFor(comp) end
+    syncLevelInfoOffset(isFrameShown(cf))
 
     for frame in pairs(State.suppressedPlates) do
         if not keep[frame] then
@@ -897,17 +915,26 @@ end
 local function layoutTabs(barW)
     local bar = State.bar
     if not bar or inCombat() then return end
-    local padX = 4
+    local padX = 3
     local gap = 2
-    local closeW = 18
-    local btnH = Dock.BAR_HEIGHT - 6
-    local compact = barW < 312
+    -- Native windows (Character/Professions/Spells) already have their own gold X button
+    -- in their top-right corner; show the bar's X only when Squancher is open standalone.
+    local showClose = not (isCharacterShown() or isProfessionsShown() or isSpellsShown())
+    local closeW = showClose and 16 or 0
+    local btnH = math.max(14, Dock.BAR_HEIGHT - 4)
+    local compact = barW < 306
 
-    bar.closeBtn:SetSize(closeW, btnH)
-    bar.closeBtn:ClearAllPoints()
-    bar.closeBtn:SetPoint("RIGHT", bar, "RIGHT", -padX, 0)
+    if showClose then
+        bar.closeBtn:SetSize(closeW, btnH)
+        bar.closeBtn:ClearAllPoints()
+        bar.closeBtn:SetPoint("RIGHT", bar, "RIGHT", -padX, 0)
+        bar.closeBtn:Show()
+    else
+        bar.closeBtn:Hide()
+    end
 
-    local availW = math.max(180, barW - (padX * 2) - closeW - (gap * #TAB_ORDER))
+    local rightEdge = barW - padX - (showClose and (closeW + gap) or 0)
+    local availW = math.max(180, rightEdge - padX - (gap * (#TAB_ORDER - 1)))
     local count = getLootItemCount()
     local x = padX
 
@@ -916,7 +943,7 @@ local function layoutTabs(barW)
         local spec = TAB_SPECS[key]
         local w
         if i == #TAB_ORDER then
-            w = math.max(36, math.floor(barW - padX - closeW - gap - x))
+            w = math.max(36, math.floor(rightEdge - x))
         else
             w = math.max(38, math.floor(availW * spec.weight + 0.5))
         end
