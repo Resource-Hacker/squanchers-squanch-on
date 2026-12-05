@@ -659,7 +659,12 @@ function ns:HasNativeVoice()
 end
 
 function ns:IsNativeVoiceSpeaking()
-    return activeTtsReq ~= nil and not activeTtsReq.done
+    if activeTtsReq ~= nil and not activeTtsReq.done then
+        return true
+    end
+    return companionSpeech.awaitingNativeStart == true
+        or companionSpeech.awaitingSegmentStart == true
+        or (companionSpeech.nativeBound == true and companionSpeech.active == true)
 end
 
 local function fireSelect(evt)
@@ -1409,12 +1414,6 @@ local function buildCompanionSegments(spec, speechPayload)
         end
     end
     if type(speechPayload) == "string" and speechPayload ~= "" then
-        if ns.VoiceText and type(ns.VoiceText.SplitSentences) == "function" then
-            local split = ns.VoiceText.SplitSentences(speechPayload)
-            if type(split) == "table" and #split > 0 then
-                return split
-            end
-        end
         return { speechPayload }
     end
     return segments
@@ -5086,7 +5085,12 @@ local function handleNativeTtsFinished(isFailed, ...)
         id = safeNum((...))
     end
 
-    local req = claimUtterance(id)
+    -- Only finish an already-claimed utterance ID on normal FINISHED so a stray
+    -- telemetry/overlap FINISHED event never pops and chops an unstarted request.
+    local req = (type(id) == "number") and ttsById[id] or nil
+    if not req and isFailed then
+        req = claimUtterance(id)
+    end
     if req and not req.done then
         finishTtsRequest(req, isFailed, isFailed and "failed" or "finished")
     end
