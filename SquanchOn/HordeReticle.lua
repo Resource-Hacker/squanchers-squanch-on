@@ -1059,7 +1059,7 @@ local function effectiveVoiceState(now)
   return voice.state
 end
 
-function module:SetVoiceState(state, ttl)
+function module:SetVoiceState(state, ttl, immediate)
   local norm = type(state) == "string" and string.lower(state) or "idle"
   if norm ~= "listening" and norm ~= "thinking" and norm ~= "speaking" and norm ~= "answered" then
     norm = "idle"
@@ -1069,6 +1069,18 @@ function module:SetVoiceState(state, ttl)
   voice.changedAt = now
   if norm == "idle" then
     voice.expiresAt = 0
+    if immediate then
+      voice.alpha = 0
+      if compassCore then
+        if compassCore.voiceHalo then compassCore.voiceHalo:Hide() end
+        if compassCore.hot then compassCore.hot:Hide() end
+        if compass.detach <= 0.001 then
+          compassCore:Hide()
+          if compassOrbit then compassOrbit:Hide() end
+        end
+      end
+      if voiceOrbit then voiceOrbit:Hide() end
+    end
   else
     voice.lastActiveState = norm
     -- Snap initial alpha high on first frame so visual chirps feel instantaneous.
@@ -1955,8 +1967,8 @@ function module:Hide()
   self:SetEnabled(false)
 end
 
-function addon:SetCompanionVoiceState(state, ttl)
-  return module:SetVoiceState(state, ttl)
+function addon:SetCompanionVoiceState(state, ttl, immediate)
+  return module:SetVoiceState(state, ttl, immediate)
 end
 
 function addon:GetCompanionVoiceState()

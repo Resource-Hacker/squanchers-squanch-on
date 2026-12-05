@@ -1307,10 +1307,10 @@ local onCompanionUpdate
 local startCompanionRetract
 
 local origSetCompanionVoiceState = ns.SetCompanionVoiceState
-function ns:SetCompanionVoiceState(state, ttl)
+function ns:SetCompanionVoiceState(state, ttl, immediate)
     local res
     if type(origSetCompanionVoiceState) == "function" then
-        res = origSetCompanionVoiceState(self, state, ttl)
+        res = origSetCompanionVoiceState(self, state, ttl, immediate)
     end
     if ns.CompanionReader and type(ns.CompanionReader.OnVoiceStateChanged) == "function" then
         pcall(ns.CompanionReader.OnVoiceStateChanged, ns.CompanionReader, state, ttl)
@@ -1318,11 +1318,11 @@ function ns:SetCompanionVoiceState(state, ttl)
     return res
 end
 
-local function setReticleVoiceState(state, ttl)
+local function setReticleVoiceState(state, ttl, immediate)
     if type(ns.SetCompanionVoiceState) == "function" then
-        pcall(ns.SetCompanionVoiceState, ns, state, ttl)
+        pcall(ns.SetCompanionVoiceState, ns, state, ttl, immediate)
     elseif ns.HordeReticle and type(ns.HordeReticle.SetVoiceState) == "function" then
-        pcall(ns.HordeReticle.SetVoiceState, ns.HordeReticle, state, ttl)
+        pcall(ns.HordeReticle.SetVoiceState, ns.HordeReticle, state, ttl, immediate)
     end
 end
 
@@ -1370,6 +1370,12 @@ local function completeNativeCompanionSpeech(invokeCallback)
         end
     end
 
+    local inCombat = (_G.UnitAffectingCombat and _G.UnitAffectingCombat("player"))
+        or (_G.InCombatLockdown and _G.InCombatLockdown())
+    if inCombat then
+        wantFollowUp = false
+    end
+
     if invokeCallback and wasNative then
         fireVoiceFinished({
             target = "squancher",
@@ -1381,7 +1387,7 @@ local function completeNativeCompanionSpeech(invokeCallback)
     if wantFollowUp then
         setReticleVoiceState("listening", 19.5)
     else
-        setReticleVoiceState("idle")
+        setReticleVoiceState("idle", nil, inCombat == true)
     end
 
     if wasNative and not wantFollowUp and pumpVoiceQueue then
@@ -1462,7 +1468,7 @@ local function speakCompanionSegment(segIndex, explicitDur)
         companionSpeech.waveAlpha = 1
     end
 
-    local payload = "OBSSPEAK:" .. (companionSpeech.voiceTag or "squancher") .. ":" .. seg
+    local payload = "OBSSPEAK:" .. (companionSpeech.voiceTag or "wow_orc_male") .. ":" .. seg
     local ok = callNativeSpeakText(companionSpeech.voiceId, payload, companionSpeech.volume, false)
     if not ok then
         req.done = true
@@ -1523,11 +1529,14 @@ onCompanionUpdate = function(self, delta)
             if model and model.SetAnimation then
                 pcall(model.SetAnimation, model, ANIM_IDLE)
             end
-            if companionSpeech.wantFollowUp then
+            local inCombat = (_G.UnitAffectingCombat and _G.UnitAffectingCombat("player"))
+                or (_G.InCombatLockdown and _G.InCombatLockdown())
+            if companionSpeech.wantFollowUp and not inCombat then
                 companionSpeech.wantFollowUp = false
                 setReticleVoiceState("listening", 19.5)
             else
-                setReticleVoiceState("idle")
+                companionSpeech.wantFollowUp = false
+                setReticleVoiceState("idle", nil, inCombat == true)
             end
         end
     end
@@ -1739,7 +1748,7 @@ local function startCompanionSpeech(frame, spec, shownCount)
         end
 
         local voiceTag = trim(tostring(spec.voice or ""))
-        if voiceTag == "" then voiceTag = "squancher" end
+        if voiceTag == "" or voiceTag == "squancher" then voiceTag = "wow_orc_male" end
 
         companionSpeech.nativeBound = true
         companionSpeech.segments = segments
@@ -5195,6 +5204,7 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
 pcall(events.RegisterEvent, events, "PLAYER_TARGET_CHANGED")
@@ -5273,6 +5283,25 @@ events:SetScript("OnEvent", function(_, event, ...)
         return
     elseif event == "VOICE_CHAT_TTS_PLAYBACK_FAILED" then
         pcall(handleNativeTtsFinished, true, ...)
+        return
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        -- Instantly dismiss communication blue + Squancher & Choices menus on combat entry.
+        setReticleVoiceState("idle", nil, true)
+        retractOptionsDrawer(true)
+        if companionFrame and (companionFrame:IsShown() or companionSpeech.closing) then
+            if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+                ns.DrawerMotion:CancelClose(companionFrame)
+            end
+            companionSpeech.closing = false
+            companionSpeech.wantFollowUp = false
+            archiveCompanionSpeechToChat(currentSpec)
+            companionFrame:Hide()
+        else
+            companionSpeech.wantFollowUp = false
+            if companionSpeech.activeReq then
+                abortActiveCompanionReq(true)
+            end
+        end
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
         ensureChatHooks()
@@ -5359,7 +5388,7 @@ _G.SlashCmdList["SQUANCHONCOMPANION"] = function(raw)
             speech = "Three clean moves from Razor Hill. Hit Wreckage Search along the Durotar coast, climb Thunder Ridge for Dark Storms, or ride north to Orgrimmar to check upgrades.",
             speaking = true,
             speakInGame = false,
-            voice = "squancher",
+            voice = "wow_orc_male",
             speakDuration = 5.0,
             options = {
                 {

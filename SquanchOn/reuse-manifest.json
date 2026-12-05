@@ -366,7 +366,7 @@
       "files": [
         {
           "path": "HordeReticle.lua",
-          "sha256": "66cb6220b0a3025c26374a8df2a8a6f664b6056b33dafdebe6dcd9bca9badc35"
+          "sha256": "2712652b052429d2e56b07ecc92c9640db2fb84d60e2fb20d76752d61235a7ce"
         },
         {
           "path": "HordeReticleData.lua",
