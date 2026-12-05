@@ -156,9 +156,13 @@ local function fitWindowPortrait(frame)
     local portrait = container and container.portrait
     if not portrait then return end
     container:ClearAllPoints()
-    local drawer=ns.SocialDrawer and ns.SocialDrawer:Owns(frame)
-    container:SetPoint("TOPLEFT", frame, "TOPLEFT", drawer and 3 or -7, drawer and -3 or 10)
-    container:SetSize(drawer and 28 or 62, drawer and 28 or 62)
+    local drawer = ns.SocialDrawer and ns.SocialDrawer:Owns(frame)
+    local mapDocked = WorldMapFrame and frame == WorldMapFrame.BorderFrame
+        and ns.MapDrawer and ns.MapDrawer:Owns(WorldMapFrame)
+        and not (WorldMapFrame.IsMaximized and WorldMapFrame:IsMaximized())
+    local tucked = drawer or mapDocked
+    container:SetPoint("TOPLEFT", frame, "TOPLEFT", tucked and 3 or -7, tucked and -3 or 10)
+    container:SetSize(tucked and 28 or 62, tucked and 28 or 62)
     container:SetFrameLevel(frame.TitleContainer:GetFrameLevel() + 1)
     portrait:ClearAllPoints()
     portrait:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -2)
@@ -176,6 +180,11 @@ local function styleWindowPortrait(skin, frame)
         fitWindowPortrait(frame)
         skin:RaisedPlate(container, "compact")
         if frame.UpdatePortrait then hooksecurefunc(frame, "UpdatePortrait", fitWindowPortrait) end
+        if WorldMapFrame and frame == WorldMapFrame.BorderFrame and WorldMapFrame.SynchronizeDisplayState then
+            hooksecurefunc(WorldMapFrame, "SynchronizeDisplayState", function()
+                fitWindowPortrait(frame)
+            end)
+        end
     end
     fitWindowPortrait(frame)
 end

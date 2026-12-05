@@ -78,8 +78,10 @@ SocialDrawer.lua
 VoiceText.lua
 CompanionDrawer.lua
 CompanionReader.lua
+MinimapThinkingGraph.lua
 QuestDrawer.lua
 MapDrawer.lua
+CompanionMapPins.lua
 MeterDrawer.lua
 Bags.lua
 OptionsWindow.lua

@@ -1642,6 +1642,9 @@ local function indexFeed(feed, isSeed)
         renderPersonDossier(State.selectedPersonKey)
         refreshSubagentTab()
     end
+    if type(Reader._notifyActivityListeners) == "function" then
+        Reader:_notifyActivityListeners()
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -2000,11 +2003,15 @@ function Reader:SetActivity(payloadOrJson)
     if type(data.steps) == "table" then
         for i, st in ipairs(data.steps) do
             if type(st) == "table" then
+                local stTitle = trim(tostring(st.title or st.label or ""))
+                local stDetail = trim(tostring(st.detail or ""))
+                local stLabel = stTitle ~= "" and stTitle or trim(tostring(st.detail or st.text or ""))
                 steps[#steps + 1] = {
-                    index = tonumber(st.index) or i,
+                    index = tonumber(st.index or st.n) or i,
                     kind = string.upper(trim(tostring(st.kind or st.stage or "STEP"))),
-                    label = trim(tostring(st.label or st.detail or st.text or "")),
-                    detail = trim(tostring(st.detail or "")),
+                    title = stTitle,
+                    label = stLabel,
+                    detail = stDetail,
                     state = trim(tostring(st.state or st.status or "Running")),
                     ms = tonumber(st.ms or st.elapsedMs or st.elapsed_ms),
                     refs = toList(st.refs),
@@ -2057,6 +2064,9 @@ function Reader:SetActivity(payloadOrJson)
             refreshSubagentTab()
         end
     end
+    if type(Reader._notifyActivityListeners) == "function" then
+        Reader:_notifyActivityListeners()
+    end
     return true
 end
 
@@ -2087,6 +2097,48 @@ function Reader:OnVoiceStateChanged(state, ttl)
             refreshSubagentTab()
         end
     end
+    if type(Reader._notifyActivityListeners) == "function" then
+        Reader:_notifyActivityListeners()
+    end
+end
+
+function Reader:_notifyActivityListeners()
+    if type(State.activityListeners) ~= "table" then return end
+    for i = 1, #State.activityListeners do
+        pcall(State.activityListeners[i])
+    end
+end
+
+function Reader:RegisterActivityListener(fn)
+    if type(fn) ~= "function" then return end
+    State.activityListeners = State.activityListeners or {}
+    for i = 1, #State.activityListeners do
+        if State.activityListeners[i] == fn then return end
+    end
+    State.activityListeners[#State.activityListeners + 1] = fn
+end
+
+function Reader:GetMinimapGraphSnapshot()
+    local stateKey, stateLabel, stateCol = computeEffectiveVisualState()
+    local compName = (State.feed and State.feed.companionName)
+        or safeStr(pcall1(_G.UnitName, "player"))
+        or "Companion"
+    return {
+        branches = State.branches,
+        articles = State.articles,
+        links = State.links,
+        activity = State.activity,
+        voiceState = State.voiceState,
+        voiceExpiresAt = State.voiceExpiresAt,
+        lingerUntil = State.lingerUntil,
+        demoActive = State.demoActive == true,
+        companionName = compName,
+        visualState = { key = stateKey, label = stateLabel, color = stateCol },
+    }
+end
+
+function Reader:GetChatButton()
+    return UI.chatBtn
 end
 
 function Reader:OnRoleplayChanged()

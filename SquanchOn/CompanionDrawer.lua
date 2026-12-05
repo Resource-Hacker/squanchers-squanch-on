@@ -761,6 +761,13 @@ local function queueLayout()
     end
 end
 
+local function queueSettledLayout()
+    queueLayout()
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0.28, queueLayout)
+    end
+end
+
 local function ensureChatHooks()
     local skin = ns.DarkSkin
     if skin then
@@ -776,10 +783,13 @@ local function ensureChatHooks()
     if not hooksInstalled.mapDrawer and ns.MapDrawer and type(ns.MapDrawer.Fit) == "function" then
         hooksInstalled.mapDrawer = true
         hooksecurefunc(ns.MapDrawer, "Fit", queueLayout)
+        if type(ns.MapDrawer.Opened) == "function" then
+            hooksecurefunc(ns.MapDrawer, "Opened", queueSettledLayout)
+        end
     end
     if not hooksInstalled.worldMap and _G.WorldMapFrame and _G.WorldMapFrame.HookScript then
         hooksInstalled.worldMap = true
-        _G.WorldMapFrame:HookScript("OnShow", queueLayout)
+        _G.WorldMapFrame:HookScript("OnShow", queueSettledLayout)
         _G.WorldMapFrame:HookScript("OnHide", queueLayout)
     end
     if not hooksInstalled.questDrawer and ns.QuestDrawer and type(ns.QuestDrawer.Layout) == "function" then
@@ -794,13 +804,30 @@ local M = {
     ICON_RESEARCH = [[Interface\GossipFrame\AvailableQuestIcon]],
     ICON_CHAT     = [[Interface\Icons\INV_Misc_Note_01]],
     leftOptionLinks = {},
+    cachedMapMetrics = nil,
+    activeOptions = {},
+    optionsListeners = {},
+    hoverListeners = {},
 }
 
+function M.notifyOptionsListeners()
+    for i = 1, #M.optionsListeners do
+        pcall(M.optionsListeners[i], M.activeOptions)
+    end
+end
+
+function M.notifyHoverListeners(idx, hovered)
+    for i = 1, #M.hoverListeners do
+        pcall(M.hoverListeners[i], idx, hovered)
+    end
+end
+
 -- Exact left-side mirror of MapDrawer.lua:
---   reachH   = vertical span from Chat Box top up to the open Map's top
---              (CharacterFrame DrawerTop when the Map is closed).
+--   reachH   = vertical span from Chat Box top up to the open Map's painted top rim
+--              (aligned pixel-for-pixel with WorldMapFrame.BorderFrame's dialog border).
 --   meetMapW = horizontal span from Chat Box right edge to the Map's left edge
---              so the options wing meets the Map cleanly with zero overlap.
+--              so the options wing meets the Map with the exact same clean rim seam
+--              as Squancher|Choices and Map|Quests (zero overlap, zero jump).
 function M.resolveMirrorMetrics(chatFrame, frame)
     local uiParent = _G.UIParent
     local uiScale = (uiParent and uiParent.GetEffectiveScale and safeNum(uiParent:GetEffectiveScale())) or 1
@@ -819,15 +846,33 @@ function M.resolveMirrorMetrics(chatFrame, frame)
         end
     end
 
+    -- Painted straight gold bar outset of DarkSkin compact/dialog panels:
+    -- offset (5) - atlas gold start (4.5) = 0.5 local units outside the frame.
+    local RIM_OUTSET = 0.5
     local targetTopUI, mapLeftUI = nil, nil
     local map = _G.WorldMapFrame
     local mapOwned = map ~= nil and ns.MapDrawer ~= nil and type(ns.MapDrawer.Owns) == "function" and ns.MapDrawer:Owns(map)
     local mapMaximized = map ~= nil and ((map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true))
     if map and mapOwned and map:IsShown() and not mapMaximized then
-        local mScale = (map.GetEffectiveScale and safeNum(map:GetEffectiveScale())) or uiScale
-        local mt, ml = safeNum(map:GetTop()), safeNum(map:GetLeft())
-        if mt then targetTopUI = mt * mScale / uiScale end
-        if ml then mapLeftUI = ml * mScale / uiScale end
+        local mapOwner = map.BorderFrame or map
+        local mScale = (mapOwner.GetEffectiveScale and safeNum(mapOwner:GetEffectiveScale())) or uiScale
+        local mt, ml = safeNum(mapOwner:GetTop()), safeNum(mapOwner:GetLeft())
+        if mt and ml and mt > 0 and ml > 0 then
+            -- Match Squancher/Choices painted top gold bar to WorldMapFrame.BorderFrame painted top gold bar.
+            local mapPaintedTopUI = (mt + RIM_OUTSET) * mScale / uiScale
+            targetTopUI = mapPaintedTopUI - (RIM_OUTSET * fScale / uiScale)
+            -- Kiss Choices painted right gold bar cleanly against WorldMapFrame.BorderFrame painted left gold bar (zero overlap).
+            local mapPaintedLeftUI = (ml - RIM_OUTSET) * mScale / uiScale
+            mapLeftUI = mapPaintedLeftUI - (RIM_OUTSET * fScale / uiScale)
+            if not (ns.MapDrawer and ns.MapDrawer.finalHeight) then
+                M.cachedMapMetrics = { topUI = targetTopUI, leftUI = mapLeftUI }
+            end
+        end
+    end
+
+    if (not targetTopUI or not mapLeftUI) and M.cachedMapMetrics then
+        targetTopUI = targetTopUI or M.cachedMapMetrics.topUI
+        mapLeftUI = mapLeftUI or M.cachedMapMetrics.leftUI
     end
 
     if not targetTopUI and _G.CharacterFrame and ns.LayoutWindows and type(ns.LayoutWindows.DrawerTop) == "function"
@@ -856,12 +901,10 @@ function M.resolveMirrorMetrics(chatFrame, frame)
             local mpLeftUI = ml * mpScale / uiScale
             local mpTopUI = mt * mpScale / uiScale
             local tall = math.max(120, targetTopUI - mpTopUI)
+            -- Windowed WorldMapFrame (without quest log) uses fixed 702x535 aspect;
+            -- ignore uninitialized/maximized GetSize() before first windowed open so
+            -- Choices width never jumps when the player opens the Map.
             local mw, mh = 702, 535
-            if map and type(map.GetSize) == "function" then
-                local w, h = map:GetSize()
-                w, h = safeNum(w), safeNum(h)
-                if w and h and w > 100 and h > 100 then mw, mh = w, h end
-            end
             local mapScale = math.max(0.1, math.min((mpLeftUI - 12) / mw, tall / mh))
             mapLeftUI = mpLeftUI - (mw * mapScale)
         end
@@ -874,8 +917,8 @@ function M.resolveMirrorMetrics(chatFrame, frame)
 
     local meetMapW = nil
     if mapLeftUI and chatRightUI then
-        local gapUI = mapLeftUI - chatRightUI - 4
-        if gapUI >= 180 then
+        local gapUI = mapLeftUI - chatRightUI
+        if gapUI >= 160 then
             meetMapW = gapUI * uiToFrame
         end
     end
@@ -1108,14 +1151,47 @@ function M.formatCompanionMarkdown(rawText, options)
     return out
 end
 
-function M.setOptionHoverPair(idx, hovered)
+function M.tintSmallBorder(rim, active)
+    if not rim then return end
+    local textures = rim.unitInnerTextures
+    if type(textures) ~= "table" then return end
+    if active then
+        local r, g, b = rimRGB()
+        for _, tex in pairs(textures) do
+            if tex and tex.SetVertexColor then
+                tex:SetVertexColor(clamp(r * 1.15, 0, 1), clamp(g * 1.12, 0, 1), clamp(b * 1.05, 0, 1), 1)
+            end
+        end
+    else
+        local ic = ns.DarkSkin and ns.DarkSkin.innerBorderColor
+        local ir, ig, ib = (ic and ic[1]) or 0.70, (ic and ic[2]) or 0.532, (ic and ic[3]) or 0.294
+        for _, tex in pairs(textures) do
+            if tex and tex.SetVertexColor then
+                tex:SetVertexColor(ir, ig, ib, 1)
+            end
+        end
+    end
+end
+
+function M.setOptionHoverPair(idx, hovered, fromExternal)
     local card = optionCards[idx]
-    if card and card.hover then
-        if hovered then card.hover:Show() else card.hover:Hide() end
+    if card then
+        if card.hover then
+            if hovered then card.hover:Show() else card.hover:Hide() end
+        end
+        M.tintSmallBorder(card.rim, hovered)
+        M.tintSmallBorder(card.iconBox and card.iconBox.rim, hovered)
+        M.tintSmallBorder(card.tagFrame and card.tagFrame.rim, hovered)
     end
     local linkRow = M.leftOptionLinks[idx]
-    if linkRow and linkRow.hover then
-        if hovered then linkRow.hover:Show() else linkRow.hover:Hide() end
+    if linkRow then
+        if linkRow.hover then
+            if hovered then linkRow.hover:Show() else linkRow.hover:Hide() end
+        end
+        M.tintSmallBorder(linkRow.rim, hovered)
+    end
+    if not fromExternal then
+        M.notifyHoverListeners(idx, hovered == true)
     end
 end
 
@@ -1762,9 +1838,9 @@ local function styleCompanionTheme()
             card.meta:SetFont(bodyFont, 9, "")
             card.meta:SetTextColor(0.46, 0.84, 1.0, 0.92)
         end
-        card.tagBg:SetColorTexture(rimR, rimG, rimB, 0.16)
+        card.tagBg:SetColorTexture(0.035, 0.035, 0.042, 0.94)
         card.tagText:SetFont(bodyFont, 8, "")
-        card.tagText:SetTextColor(clamp(rimR * 1.08, 0, 1), clamp(rimG * 1.12, 0, 1), clamp(rimB * 1.18, 0, 1), 0.95)
+        card.tagText:SetTextColor(clamp(rimR * 1.08, 0, 1), clamp(rimG * 1.12, 0, 1), clamp(rimB * 1.18, 0, 1), 0.98)
     end
 end
 
@@ -1838,17 +1914,25 @@ end
 function M.createLeftOptionLink(parent, idx)
     local row = CreateFrame("Button", nil, parent)
     row:EnableMouse(true)
-    row:RegisterForClicks("LeftButtonUp")
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row.optionIndex = idx
 
     local bg = row:CreateTexture(nil, "BACKGROUND")
-    bg:SetColorTexture(0.03, 0.03, 0.035, 0.55)
-    bg:SetAllPoints(row)
+    bg:SetColorTexture(0.028, 0.028, 0.035, 0.78)
+    local skin = ns.DarkSkin
+    if skin and skin.SmallBox then
+        local rim = skin:SmallBox(row)
+        bg:ClearAllPoints()
+        bg:SetAllPoints(rim)
+        row.rim = rim
+    else
+        bg:SetAllPoints(row)
+    end
     row.bg = bg
 
     local hover = row:CreateTexture(nil, "ARTWORK")
     hover:SetColorTexture(1, 0.80, 0.42, 0.14)
-    hover:SetAllPoints(row)
+    hover:SetAllPoints(bg)
     hover:Hide()
     row.hover = hover
 
@@ -1891,7 +1975,13 @@ function M.createLeftOptionLink(parent, idx)
         companionSpeech.mouseOver = false
         M.setOptionHoverPair(self.optionIndex, false)
     end)
-    row:SetScript("OnClick", function(self)
+    row:SetScript("OnClick", function(self, mouseBtn)
+        if mouseBtn == "RightButton" then
+            if ns.CompanionMapPins and type(ns.CompanionMapPins.PreviewOptionOnMap) == "function" then
+                ns.CompanionMapPins:PreviewOptionOnMap(self.optionIndex)
+            end
+            return
+        end
         local card = optionCards[self.optionIndex]
         if card and card.optionData then
             onOptionClicked(card)
@@ -1904,7 +1994,7 @@ end
 local function createOptionCard(parent, idx)
     local card = CreateFrame("Button", nil, parent)
     card:EnableMouse(true)
-    card:RegisterForClicks("LeftButtonUp")
+    card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     card.optionIndex = idx
 
     local face = card:CreateTexture(nil, "BACKGROUND")
@@ -1956,16 +2046,28 @@ local function createOptionCard(parent, idx)
     badge:SetText("[" .. tostring(idx) .. "]")
     card.badge = badge
 
-    local tagBg = card:CreateTexture(nil, "ARTWORK", nil, 1)
-    tagBg:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -9)
-    tagBg:SetHeight(15)
+    local tagFrame = CreateFrame("Frame", nil, card)
+    tagFrame:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -8)
+    tagFrame:SetHeight(17)
+    tagFrame:SetWidth(54)
+    local tagBg = tagFrame:CreateTexture(nil, "BACKGROUND")
+    tagBg:SetColorTexture(0.035, 0.035, 0.042, 0.94)
+    if skin and skin.SmallBox then
+        local trimRim = skin:SmallBox(tagFrame)
+        tagBg:ClearAllPoints()
+        tagBg:SetAllPoints(trimRim)
+        tagFrame.rim = trimRim
+    else
+        tagBg:SetAllPoints(tagFrame)
+    end
+    card.tagFrame = tagFrame
     card.tagBg = tagBg
 
-    local tagText = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local tagText = tagFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     tagText:SetShadowColor(0, 0, 0, 1)
     tagText:SetShadowOffset(1, -1)
     tagText:SetJustifyH("CENTER")
-    tagText:SetPoint("CENTER", tagBg, "CENTER", 0, 0)
+    tagText:SetPoint("CENTER", tagFrame, "CENTER", 0, 0)
     card.tagText = tagText
 
     local label = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -2004,7 +2106,15 @@ local function createOptionCard(parent, idx)
         companionSpeech.mouseOver = false
         M.setOptionHoverPair(self.optionIndex, false)
     end)
-    card:SetScript("OnClick", onOptionClicked)
+    card:SetScript("OnClick", function(self, mouseBtn)
+        if mouseBtn == "RightButton" then
+            if ns.CompanionMapPins and type(ns.CompanionMapPins.PreviewOptionOnMap) == "function" then
+                ns.CompanionMapPins:PreviewOptionOnMap(self.optionIndex)
+            end
+            return
+        end
+        onOptionClicked(self)
+    end)
     card:Hide()
     return card
 end
@@ -2069,6 +2179,19 @@ local function ensureCompanionFrame()
     local portraitFrame = CreateFrame("Frame", nil, frame)
     portraitFrame:SetSize(PORTRAIT_SIZE, PORTRAIT_SIZE)
     portraitFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -12)
+    portraitFrame:EnableMouse(true)
+    portraitFrame:SetScript("OnEnter", function(self)
+        companionSpeech.mouseOver = true
+        if ns.MinimapThinkingGraph and type(ns.MinimapThinkingGraph.ShowTraceTooltip) == "function" then
+            ns.MinimapThinkingGraph:ShowTraceTooltip(self, "portrait")
+        end
+    end)
+    portraitFrame:SetScript("OnLeave", function(self)
+        companionSpeech.mouseOver = false
+        if ns.MinimapThinkingGraph and type(ns.MinimapThinkingGraph.HideTraceTooltip) == "function" then
+            ns.MinimapThinkingGraph:HideTraceTooltip(self)
+        end
+    end)
     frame.portraitFrame = portraitFrame
 
     local portraitBg = portraitFrame:CreateTexture(nil, "BACKGROUND")
@@ -2304,6 +2427,8 @@ local function ensureCompanionFrame()
         end
         self:SetAlpha(1)
         setModelAlpha(1)
+        M.activeOptions = {}
+        M.notifyOptionsListeners()
         if voiceFrame and voiceFrame:IsShown() then
             layoutVoiceBar()
         end
@@ -2509,16 +2634,17 @@ layoutCompanionDrawer = function()
 
     -- Option cards live inside the right-side companionOptionsFrame wing (exact mirror of WorldMapFrame).
     local optFrame = companionOptionsFrame
+    local exposedOptions = {}
     if optFrame then
         if shownCount > 0 then
             -- Extend cleanly right to meet the open Map's left edge with zero overlap
             local optW
-            if meetMapW and meetMapW >= 220 then
-                optW = math.floor(clamp(meetMapW, 240, math.max(420, width * 1.45)))
+            if meetMapW and meetMapW >= 160 then
+                optW = math.floor(math.min(meetMapW, math.max(460, width * 1.65)))
             else
                 optW = math.floor(clamp(width * 0.96, 280, 420))
             end
-            local innerW = math.max(200, optW - 24)
+            local innerW = math.max(140, optW - 24)
 
             local optTitle = M.sanitizeDisplayText(tostring(currentSpec.title or "Choices"))
             if optTitle == "" or string.lower(optTitle) == string.lower(speaker) then
@@ -2562,19 +2688,28 @@ layoutCompanionDrawer = function()
                     local rightPad = 12
                     if tag ~= "" then
                         card.tagText:SetText(tag)
-                        local tw = math.ceil(card.tagText:GetStringWidth() or 28) + 12
-                        card.tagBg:SetWidth(tw)
-                        card.tagBg:Show()
+                        local tw = math.ceil(card.tagText:GetStringWidth() or 28) + 14
+                        if card.tagFrame then
+                            card.tagFrame:SetWidth(tw)
+                            card.tagFrame:Show()
+                        else
+                            card.tagBg:SetWidth(tw)
+                            card.tagBg:Show()
+                        end
                         card.tagText:Show()
                         rightPad = tw + 16
                     else
-                        card.tagBg:Hide()
+                        if card.tagFrame then
+                            card.tagFrame:Hide()
+                        else
+                            card.tagBg:Hide()
+                        end
                         card.tagText:Hide()
                     end
 
                     -- Inline [1] + WoW link starting right beside the 24x24 icon so it stays crisp on 1 line
                     local labelLeft = textLeftCard
-                    local labelW = math.max(90, innerW - labelLeft - rightPad - 6)
+                    local labelW = math.max(80, innerW - labelLeft - rightPad - 6)
                     card.label:ClearAllPoints()
                     card.label:SetPoint("TOPLEFT", card, "TOPLEFT", labelLeft, -9)
                     card.label:SetWidth(labelW)
@@ -2582,7 +2717,7 @@ layoutCompanionDrawer = function()
                     local labelH = math.max(14, math.ceil(card.label:GetStringHeight() or 14))
 
                     -- Strictly constrain detail width inside [textLeftCard .. innerW - 12]
-                    local detailW = math.max(100, innerW - textLeftCard - 12)
+                    local detailW = math.max(90, innerW - textLeftCard - 12)
                     local detailTop = 9 + labelH + 5
                     local detailH = 0
                     if item.detail ~= "" then
@@ -2624,6 +2759,17 @@ layoutCompanionDrawer = function()
                     card.hover:Hide()
                     card:Show()
                     oy = oy + cardH + cardGap
+
+                    exposedOptions[i] = {
+                        index = i,
+                        id = displayId,
+                        label = item.label,
+                        detail = item.detail,
+                        kind = M.optionKindOf(opt),
+                        tag = tag,
+                        waypoint = type(opt.waypoint) == "table" and opt.waypoint or nil,
+                        raw = opt,
+                    }
                 else
                     card.optionData = nil
                     card:Hide()
@@ -2650,6 +2796,9 @@ layoutCompanionDrawer = function()
             end
         end
     end
+
+    M.activeOptions = exposedOptions
+    M.notifyOptionsListeners()
 
     -- Keep voice bar cleanly stacked above if shown
     if voiceFrame and voiceFrame:IsShown() then
@@ -2746,6 +2895,8 @@ function ns:ShowCompanionPanel(specOrJson)
             retractOptionsDrawer(false)
         end
     end
+
+    M.notifyOptionsListeners()
 
     if voiceFrame and voiceFrame:IsShown() then
         layoutVoiceBar()
@@ -5082,6 +5233,52 @@ end)
 
 Drawer.PumpVoiceQueue = pumpVoiceQueue
 
+function Drawer:IsShown()
+    return companionFrame ~= nil and companionFrame:IsShown() == true
+end
+
+function Drawer:GetActiveOptions()
+    if not self:IsShown() then return {} end
+    return M.activeOptions
+end
+
+function Drawer:SetExternalHover(idx, active)
+    M.setOptionHoverPair(idx, active == true, true)
+end
+
+function Drawer:InvokeOption(idx)
+    local card = optionCards[idx]
+    if card and card.optionData then
+        onOptionClicked(card)
+        return true
+    end
+    return false
+end
+
+function Drawer:RegisterOptionsListener(fn)
+    if type(fn) ~= "function" then return end
+    for i = 1, #M.optionsListeners do
+        if M.optionsListeners[i] == fn then return end
+    end
+    M.optionsListeners[#M.optionsListeners + 1] = fn
+end
+
+function Drawer:RegisterHoverListener(fn)
+    if type(fn) ~= "function" then return end
+    for i = 1, #M.hoverListeners do
+        if M.hoverListeners[i] == fn then return end
+    end
+    M.hoverListeners[#M.hoverListeners + 1] = fn
+end
+
+function Drawer:ResolveMapID(zoneOrId)
+    return resolveFallbackMap(zoneOrId)
+end
+
+function Drawer:GetPortraitFrame()
+    return companionFrame and companionFrame.portraitFrame or nil
+end
+
 -- ---------------------------------------------------------------------------
 -- Slash commands: /sqcompanion and /sqvoice
 -- ---------------------------------------------------------------------------
@@ -5096,29 +5293,37 @@ _G.SlashCmdList["SQUANCHONCOMPANION"] = function(raw)
     elseif cmd == "test" or cmd == "demo" then
         ns:ShowCompanionPanel({
             id = "demo-panel",
-            title = "Next Destination",
+            title = "What's the play?",
             speaker = (_G.UnitName and safeStr(_G.UnitName("player"))) or "Companion",
-            speech = "Two strong routes stand out from here. The Crossroads has fresh quests waiting, or we can check Wailing Caverns pre-quests before heading out.",
+            speech = "Three clean moves from Razor Hill. Hit Wreckage Search along the Durotar coast, climb Thunder Ridge for Dark Storms, or ride north to Orgrimmar to check upgrades.",
             speaking = true,
-            speakInGame = true,
+            speakInGame = false,
             voice = "squancher",
             speakDuration = 5.0,
             options = {
                 {
                     id = 1,
-                    label = "The Crossroads (The Barrens)",
-                    detail = "Lv 12-18 · Dense quest hub · 51.5, 30.3",
+                    label = "Wreckage Search",
+                    detail = "Finish **From The Wreckage** along the Durotar coast and grab the gnomish tools.",
                     kind = "waypoint",
                     tag = "Waypoint",
-                    waypoint = { zone = "The Barrens", x = 51.5, y = 30.3, label = "The Crossroads" },
+                    waypoint = { zone = "Durotar", x = 63.3, y = 57.4, label = "Wreckage Search" },
                 },
                 {
                     id = 2,
-                    label = "Compare dungeon quests instead",
-                    detail = "Review available Wailing Caverns pre-quests before traveling",
-                    kind = "prompt",
-                    tag = "Research",
-                    prompt = "Compare available Wailing Caverns pre-quests for my level.",
+                    label = "Dark Storms",
+                    detail = "March up Thunder Ridge and claim **Fizzle's Claw** before the Burning Blade wakes up.",
+                    kind = "waypoint",
+                    tag = "Waypoint",
+                    waypoint = { zone = "Durotar", x = 41.2, y = 26.8, label = "Dark Storms" },
+                },
+                {
+                    id = 3,
+                    label = "Orgrimmar",
+                    detail = "Head north to Orgrimmar and check **Nazgrel** and the trainers for upgrades.",
+                    kind = "waypoint",
+                    tag = "Waypoint",
+                    waypoint = { zone = "Orgrimmar", x = 50.0, y = 50.0, label = "Orgrimmar" },
                 },
             },
         })

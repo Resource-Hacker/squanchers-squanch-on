@@ -17,6 +17,21 @@
   `/sqreader`, `/sqpeople`): unified dark-obsidian tabbed book with Reader,
   interactive Character Knowledge Graph with live thinking beams and Action
   Trace timeline, People & Allies Ledger, and Subagent Inspector.
+- Minimap Thinking Graph & Live Action Trace Tooltip
+  (`MinimapThinkingGraph.lua`, `/sqtrace`): morphs the Minimap into Squancher's
+  live radial Knowledge Graph with shooting thinking comets while thinking or
+  speaking, paired with a dark-obsidian Action Trace tooltip on hover (Minimap,
+  trace pip, or portrait) and auto-shown live during turns.
+- World Map Companion Integration (`CompanionMapPins.lua`,
+  `NativeWindowBorders.lua`, `CompanionDrawer.lua`): flush four-panel alignment
+  across `Squancher | Choices | WorldMapFrame | Quests` with the docked map
+  book tucked inside the header bar, authentic `DarkSkin:SmallBox` inner unit
+  frame borders on waypoint boxes and left option links, taint-free numbered
+  forged-gold map pins with continent projection, animated hover route beacons,
+  rich tooltips, and 3-way highlight/click sync.
+- Free-cursor Horde Reticle (`HordeReticle.lua`, `Core.lua`): when mouselook is
+  released (such as with the World Map open), all reticle layers smoothly track
+  the free cursor above panels and snap back to screen center on mouselook.
 - Stability & camera fixes: resolved the `CompanionDrawer.lua` forward
   declaration for `startCompanionRetract` eliminating update-loop Lua errors;
   hardened dead/ghost target handling in `Camera.lua` so `TargetFocusEnemy`

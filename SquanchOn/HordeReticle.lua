@@ -523,6 +523,8 @@ local function makeFrame(id, index)
   if id == "Mouseover Glow" or id == "Mouseover Dot" then layer = "HIGH" end
   frame:SetFrameStrata(layer)
   frame:SetFrameLevel(group:GetFrameLevel() + index * 4)
+  frame.baseStrata = layer
+  frame.baseLevel = frame:GetFrameLevel()
   frame:EnableMouse(false)
   frame:SetAlpha(d.alpha or 1)
   frame:Hide()
@@ -580,6 +582,8 @@ local function makeSwissArmyLayers()
   interactCrest:SetPoint("CENTER", base, "CENTER", 0, 0)
   interactCrest:SetFrameStrata("MEDIUM")
   interactCrest:SetFrameLevel((targetFrame and targetFrame:GetFrameLevel() or base:GetFrameLevel()) + 2)
+  interactCrest.baseStrata = "MEDIUM"
+  interactCrest.baseLevel = interactCrest:GetFrameLevel()
   interactCrest:SetAlpha(0.92)
   interactCrest:EnableMouse(false)
   local accTex = interactCrest:CreateTexture(nil, "ARTWORK")
@@ -599,6 +603,8 @@ local function makeSwissArmyLayers()
   compassCore:SetPoint("CENTER", base, "CENTER", 0, 0)
   compassCore:SetFrameStrata("MEDIUM")
   compassCore:SetFrameLevel((targetFrame and targetFrame:GetFrameLevel() or base:GetFrameLevel()) + 3)
+  compassCore.baseStrata = "MEDIUM"
+  compassCore.baseLevel = compassCore:GetFrameLevel()
   compassCore:EnableMouse(false)
 
   local voiceHalo = compassCore:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -637,6 +643,8 @@ local function makeSwissArmyLayers()
   compassOrbit:SetFrameStrata("HIGH")
   local glowFrame = module.frames["Mouseover Glow"]
   compassOrbit:SetFrameLevel((glowFrame and glowFrame:GetFrameLevel() or base:GetFrameLevel() + 30) + 1)
+  compassOrbit.baseStrata = "HIGH"
+  compassOrbit.baseLevel = compassOrbit:GetFrameLevel()
   compassOrbit:EnableMouse(false)
 
   local halo = compassOrbit:CreateTexture(nil, "BACKGROUND")
@@ -673,6 +681,8 @@ local function makeSwissArmyLayers()
   voiceOrbit:SetPoint("CENTER", base, "CENTER", 0, 0)
   voiceOrbit:SetFrameStrata("HIGH")
   voiceOrbit:SetFrameLevel(math.max(1, compassOrbit:GetFrameLevel() - 1))
+  voiceOrbit.baseStrata = "HIGH"
+  voiceOrbit.baseLevel = voiceOrbit:GetFrameLevel()
   voiceOrbit:EnableMouse(false)
 
   local vHalo = voiceOrbit:CreateTexture(nil, "BACKGROUND")
@@ -704,6 +714,8 @@ local function makeSwissArmyLayers()
   morphCore:SetFrameStrata("HIGH")
   local dotFrame = module.frames["Mouseover Dot"]
   morphCore:SetFrameLevel((dotFrame and dotFrame:GetFrameLevel() or base:GetFrameLevel() + 40) + 1)
+  morphCore.baseStrata = "HIGH"
+  morphCore.baseLevel = morphCore:GetFrameLevel()
   morphCore:EnableMouse(false)
   morphCore.parts = {}
   for i = 1, 5 do
@@ -1590,15 +1602,70 @@ local function renderMorphCore(now)
   morphCore:Show()
 end
 
+local STRATA_RANK = { BACKGROUND = 1, LOW = 1, MEDIUM = 2, HIGH = 3, DIALOG = 4, TOOLTIP = 5 }
+local cursorFollowStrataApplied = false
+
+function module:IsCursorFollowing()
+  if self.test or self.testMode then return false end
+  if addon.IsNativeLockCentered and addon:IsNativeLockCentered() then return false end
+  if _G.IsMouselooking and _G.IsMouselooking() then return false end
+  return true
+end
+
+local function applyLayerStrata(frame, lifted)
+  if not (frame and frame.baseStrata) then return end
+  if lifted then
+    local rank = STRATA_RANK[frame.baseStrata] or 2
+    frame:SetFrameStrata("DIALOG")
+    frame:SetFrameLevel(rank * 60 + (frame.baseLevel or 1))
+  else
+    frame:SetFrameStrata(frame.baseStrata)
+    frame:SetFrameLevel(frame.baseLevel or 1)
+  end
+end
+
+local function syncCursorFollowStrata(lifted)
+  if cursorFollowStrataApplied == lifted then return end
+  cursorFollowStrataApplied = lifted
+  for id, frame in pairs(module.frames) do
+    if id ~= "Pet Tracker" then
+      applyLayerStrata(frame, lifted)
+    end
+  end
+  applyLayerStrata(interactCrest, lifted)
+  applyLayerStrata(compassCore, lifted)
+  applyLayerStrata(compassOrbit, lifted)
+  applyLayerStrata(voiceOrbit, lifted)
+  applyLayerStrata(morphCore, lifted)
+  if not lifted and addon.UpdateAimPoint then
+    addon:UpdateAimPoint()
+  end
+end
+
 local function render(now, elapsed)
   local x, y = GetCursorPosition()
-  if addon.IsNativeLockCentered and addon:IsNativeLockCentered() and _G.GetCursorCenterPosition then
+  local followCursor = module:IsCursorFollowing()
+  if not followCursor and addon.IsNativeLockCentered and addon:IsNativeLockCentered() and _G.GetCursorCenterPosition then
     x, y = GetCursorCenterPosition()
   end
   local scale = UIParent:GetEffectiveScale()
   mouseAnchor:ClearAllPoints()
   if (module.test or module.testMode) and _G.GetCursorCenterPosition then x, y = GetCursorCenterPosition() end
   mouseAnchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+
+  syncCursorFollowStrata(followCursor)
+  if followCursor and group then
+    local ox, oy = module:DiamondOffset()
+    local gScale = group:GetEffectiveScale()
+    if gScale and gScale > 0 then
+      local gx, gy = (x - ox) / gScale, (y - oy) / gScale
+      if module.aimX ~= gx or module.aimY ~= gy or module.aimRelativePoint ~= "BOTTOMLEFT" then
+        group:ClearAllPoints()
+        group:SetPoint("CENTER", UIParent, "BOTTOMLEFT", gx, gy)
+        module.aimX, module.aimY, module.aimRelativePoint = gx, gy, "BOTTOMLEFT"
+      end
+    end
+  end
 
   local ctx = module.mouseoverContext
   local inRange = module.mouseoverInRange
