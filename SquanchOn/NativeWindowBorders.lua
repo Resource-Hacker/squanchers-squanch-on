@@ -158,11 +158,19 @@ local function fitWindowPortrait(frame)
     container:ClearAllPoints()
     local drawer = (ns.SocialDrawer and ns.SocialDrawer:Owns(frame))
         or (ns.TargetDrawer and ns.TargetDrawer:Owns(frame))
+    local charDocked = ns.CharacterDock ~= nil and (
+        frame == CharacterFrame or frame == ProfessionsFrame or frame == ProfessionsBookFrame
+        or frame == TradeSkillFrame or frame == CraftFrame
+        or frame == PlayerSpellsFrame or frame == SpellBookFrame
+    )
     local mapDocked = WorldMapFrame and frame == WorldMapFrame.BorderFrame
         and ns.MapDrawer and ns.MapDrawer:Owns(WorldMapFrame)
         and not (WorldMapFrame.IsMaximized and WorldMapFrame:IsMaximized())
-    local tucked = drawer or mapDocked
-    if mapDocked then
+    local tucked = drawer or mapDocked or charDocked
+    if charDocked then
+        container:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -2)
+        container:SetSize(20, 20)
+    elseif mapDocked then
         container:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
         container:SetSize(26, 26)
     else

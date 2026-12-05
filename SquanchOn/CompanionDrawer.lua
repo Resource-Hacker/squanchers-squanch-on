@@ -3097,6 +3097,19 @@ layoutCompanionDrawer = function()
         end
     end
     local textLeft = 12 + PORTRAIT_SIZE + 10
+    local dockTopInset = (ns.CharacterDock and ((ns.CharacterDock.BAR_HEIGHT or 22) + (ns.CharacterDock.BAR_TOP_INSET or 2) + 4)) or 0
+    if frame.portraitFrame then
+        frame.portraitFrame:ClearAllPoints()
+        frame.portraitFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -(12 + dockTopInset))
+    end
+    if frame.speakerName then
+        frame.speakerName:ClearAllPoints()
+        frame.speakerName:SetPoint("TOPLEFT", frame, "TOPLEFT", textLeft, -(14 + dockTopInset))
+    end
+    if frame.speakerSubtitle then
+        frame.speakerSubtitle:ClearAllPoints()
+        frame.speakerSubtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", textLeft, -(32 + dockTopInset))
+    end
 
     -- Collect sanitized, deduplicated options (never render empty/garbage code rows)
     local rawOptions = type(currentSpec.options) == "table" and currentSpec.options or {}
@@ -3174,7 +3187,7 @@ layoutCompanionDrawer = function()
             frame.speakerSubtitle:Show()
         end
 
-        local headerDivY = 12 + PORTRAIT_SIZE + 10
+        local headerDivY = 12 + dockTopInset + PORTRAIT_SIZE + 10
         frame.headerDivider:ClearAllPoints()
         frame.headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -headerDivY)
         frame.headerDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -headerDivY)
@@ -3263,7 +3276,7 @@ layoutCompanionDrawer = function()
             frame.speakerSubtitle:Show()
         end
 
-        local headerDivY = 12 + PORTRAIT_SIZE + 10
+        local headerDivY = 12 + dockTopInset + PORTRAIT_SIZE + 10
         frame.headerDivider:ClearAllPoints()
         frame.headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -headerDivY)
         frame.headerDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -headerDivY)
@@ -5684,7 +5697,7 @@ layoutVoiceBar = function()
     if companionFrame and companionFrame:IsShown() then
         target = companionFrame
         if ns.CharacterDock and type(ns.CharacterDock.IsShown) == "function" and ns.CharacterDock:IsShown() then
-            gapY = (ns.CharacterDock.BAR_HEIGHT or 24) + 2
+            gapY = VOICE_GAP_PLAIN
         else
             local hasPlate = companionFrame.titlePlate and companionFrame.titlePlate:IsShown()
             gapY = hasPlate and VOICE_GAP_TITLEPLATE or VOICE_GAP_PLAIN

@@ -14,7 +14,9 @@
 local _, ns = ...
 
 local Dock = {
-    BAR_HEIGHT = 24,
+    BAR_HEIGHT = 22,
+    BAR_TOP_INSET = 2,
+    BAR_SIDE_INSET = 3,
     STRATA = "DIALOG",
     BAR_LEVEL = 540,
     COMPANION_LEVEL = 534,
@@ -970,25 +972,12 @@ local function ensureBar()
     bar:Hide()
 
     local bg = bar:CreateTexture(nil, "BACKGROUND", nil, -6)
-    bg:SetColorTexture(0.028, 0.032, 0.044, 0.96)
-    local skin = ns.DarkSkin
-    if skin and skin.SmallBox then
-        local rim = skin:SmallBox(bar)
-        bg:ClearAllPoints()
-        bg:SetAllPoints(rim)
-        bar.rim = rim
-    else
-        bg:SetAllPoints(bar)
-    end
+    bg:SetColorTexture(0.025, 0.028, 0.038, 0.94)
+    bg:SetAllPoints(bar)
     bar.bg = bg
 
+    local skin = ns.DarkSkin
     local rr, rg, rb = rimRGB()
-    local topAccent = bar:CreateTexture(nil, "ARTWORK")
-    topAccent:SetHeight(1)
-    topAccent:SetPoint("TOPLEFT", bg, "TOPLEFT", 1, 0)
-    topAccent:SetPoint("TOPRIGHT", bg, "TOPRIGHT", -1, 0)
-    topAccent:SetColorTexture(rr, rg, rb, 0.55)
-    bar.topAccent = topAccent
 
     local botRule = bar:CreateTexture(nil, "ARTWORK")
     if skin and skin.SmallRule then
@@ -1402,15 +1391,16 @@ function Dock:PositionBar(rect)
     rect = rect or self:GetLeftPaneRect(State.activeLeft == "character")
     if not rect then return false end
 
-    local barW = clamp(rect.width or 350, 260, 460)
-    local overlap = 2
+    local sideInset = self.BAR_SIDE_INSET or 3
+    local topInset = self.BAR_TOP_INSET or 2
+    local barW = clamp((rect.width or 350) - (sideInset * 2), 240, 460)
     local uiH = (_G.UIParent and _G.UIParent.GetHeight and safeNum(_G.UIParent:GetHeight())) or 720
-    local barBottom = clamp((rect.top or 560) - overlap, 0, math.max(0, uiH - self.BAR_HEIGHT - 2))
+    local barBottom = clamp((rect.top or 560) - topInset - self.BAR_HEIGHT, 0, math.max(0, uiH - self.BAR_HEIGHT - 2))
 
     bar:SetFrameStrata(self.STRATA)
     bar:SetFrameLevel(self.BAR_LEVEL)
     bar:ClearAllPoints()
-    bar:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", rect.left or 20, barBottom)
+    bar:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", (rect.left or 20) + sideInset, barBottom)
     bar:SetSize(barW, self.BAR_HEIGHT)
     layoutTabs(barW)
     return true
