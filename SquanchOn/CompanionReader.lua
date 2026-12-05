@@ -6061,10 +6061,7 @@ ensureWindow = function()
     -- Single matching raised TitlePlate on top rim ("Knowledge") for Reader/Graph/People/Subagent
     -- (hidden on Map tab where WorldMapFrame's own "Map" plate owns the top rim).
     if skin and type(skin.TitlePlate) == "function" then
-        local titleSource = frame:CreateFontString(nil, "ARTWORK")
-        titleSource:SetText("Knowledge")
-        frame.titleSource = titleSource
-        frame.titlePlate = skin:TitlePlate(frame, titleSource, nil)
+        frame.titlePlate = skin:TitlePlate(frame, nil, "Knowledge")
     end
 
     -- Classic Interior Header Bar (38 high: fits cleanly inside WorldMapFrame's top black strip)
