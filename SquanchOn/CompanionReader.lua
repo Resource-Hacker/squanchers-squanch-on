@@ -494,6 +494,7 @@ local refreshSubagentTab
 local refreshHeaderStatus
 local refreshChatButtonVisual
 local selectTab
+local ensureWindow
 
 -- ---------------------------------------------------------------------------
 -- Fallback Knowledge Seed (works cleanly standalone without any bridge)
@@ -2010,11 +2011,16 @@ end
 function Reader:EchoUserPromptToChat(turnId, prompt, source)
     if State.demoActive then return false end
     local src = string.lower(trim(tostring(source or "")))
-    if src == "proactive_chat" or src == "proactive" or src == "demo" then
+    if src:find("proactive", 1, true) or src:find("idle_scheme", 1, true)
+        or src == "demo" or src == "system" or src == "background" then
         return false
     end
     local clean = trim(tostring(prompt or ""):gsub("[\r\n]+", " "):gsub("%s+", " "))
     if clean == "" then return false end
+    local lowerClean = string.lower(clean)
+    if lowerClean:sub(1, 10) == "[proactive" or lowerClean:sub(1, 7) == "[system" then
+        return false
+    end
     local now = nowMono()
     local tid = trim(tostring(turnId or ""))
     local key = (tid ~= "" and ("id:" .. tid)) or ("txt:" .. string.lower(clean))
@@ -6019,7 +6025,7 @@ function Reader:CloseWithMotion()
     return true
 end
 
-local function ensureWindow()
+ensureWindow = function()
     if UI.frame then return UI.frame end
 
     local frame = CreateFrame("Frame", WINDOW_NAME, _G.UIParent)
