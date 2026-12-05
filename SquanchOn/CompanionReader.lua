@@ -2152,12 +2152,13 @@ function Reader:SetActivity(payloadOrJson)
     end
 
     local now = nowMono()
+    local sameTurn = (prev.turnId ~= nil and newTurnId ~= nil and prev.turnId == newTurnId)
     State.activity = {
         turnId = newTurnId,
         status = status,
         phase = phase,
-        prompt = trim(tostring(data.prompt or prev.prompt or "")),
-        trigger = trim(tostring(data.trigger or data.source or prev.trigger or "")),
+        prompt = trim(tostring(data.prompt or (sameTurn and prev.prompt) or "")),
+        trigger = trim(tostring(data.trigger or data.source or (sameTurn and prev.trigger) or "")),
         latencyMs = tonumber(data.latencyMs or data.latency_ms),
         reply = trim(tostring(data.reply or data.speech or "")),
         sentChat = toList(data.sentChat or data.sent_chat),
@@ -2229,11 +2230,70 @@ function Reader:OnVoiceStateChanged(state, ttl)
     else
         local dur = tonumber(ttl) or (norm == "speaking" and 30 or norm == "thinking" and 24 or 20)
         State.voiceExpiresAt = now + clamp(dur, 1, 120)
-        local curAct = string.lower(tostring(State.activity and State.activity.status or "idle"))
-        if norm == "listening" and curAct == "speaking" then
-            -- Speech finished and follow-up listening opened: drop stale SPEAKING
-            -- so HUD cleanly shows LISTENING instead of staying stuck on SPEAKING.
-            self:_settleActiveActivity("completed")
+        local actObj = State.activity
+        local curAct = string.lower(tostring(actObj and actObj.status or "idle"))
+        local curTrig = string.lower(trim(tostring(actObj and actObj.trigger or "")))
+        local curPrompt = trim(tostring(actObj and actObj.prompt or ""))
+        local isOldProactive = curTrig:sub(1, 9) == "proactive" or string.lower(curPrompt):sub(1, 10) == "[proactive"
+        local actAge = (actObj and type(actObj.updatedAt) == "number" and actObj.updatedAt > 0) and (now - actObj.updatedAt) or 999
+        if norm == "listening" then
+            -- New voice activation: archive any prior turn and clear stale/proactive
+            -- activity so Action Trace never displays an earlier proactive turn.
+            if actObj and (curAct == "speaking" or curAct == "completed" or curAct == "done" or curAct == "error" or curAct == "idle" or isOldProactive or actAge > 8) then
+                if curAct == "speaking" then
+                    self:_settleActiveActivity("completed")
+                elseif actObj.turnId then
+                    archiveTurn(actObj)
+                end
+                State.activity = {
+                    turnId = nil,
+                    status = "listening",
+                    phase = "LISTENING",
+                    prompt = "",
+                    trigger = "voice",
+                    latencyMs = nil,
+                    reply = "",
+                    sentChat = {},
+                    activeRefs = {},
+                    activePeople = {},
+                    activeSkills = {},
+                    activeOp = "listening",
+                    suppliedRefs = {},
+                    steps = {},
+                    updatedAt = now,
+                }
+                State.activityExpiresAt = State.voiceExpiresAt
+            end
+        elseif norm == "thinking" then
+            -- Preserve an already-arrived fresh voice activity packet, otherwise clear
+            -- stale/proactive state so Action Trace never replays an older proactive turn.
+            local hasFreshVoiceTurn = (not isOldProactive)
+                and (curAct == "thinking" or curAct == "running" or curAct == "tool")
+                and actAge < 10
+                and (curPrompt ~= "" or (type(actObj and actObj.steps) == "table" and #actObj.steps > 0))
+            if not hasFreshVoiceTurn then
+                if actObj and actObj.turnId then
+                    archiveTurn(actObj)
+                end
+                State.activity = {
+                    turnId = nil,
+                    status = "thinking",
+                    phase = "THINKING",
+                    prompt = "",
+                    trigger = "voice",
+                    latencyMs = nil,
+                    reply = "",
+                    sentChat = {},
+                    activeRefs = {},
+                    activePeople = {},
+                    activeSkills = {},
+                    activeOp = "recall",
+                    suppliedRefs = {},
+                    steps = {},
+                    updatedAt = now,
+                }
+                State.activityExpiresAt = State.voiceExpiresAt
+            end
         elseif norm == "speaking" and curAct == "speaking" then
             State.activityExpiresAt = State.voiceExpiresAt
         end

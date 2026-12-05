@@ -2314,7 +2314,7 @@ function TraceTip:RefreshContent(now)
 
     local act = type(snap.activity) == "table" and snap.activity or nil
     local useCached = false
-    if (not act or (type(act.steps) ~= "table" or #act.steps == 0) and U.trim(act.prompt) == "") and State.lastActivity then
+    if not isLive and (not act or (type(act.steps) ~= "table" or #act.steps == 0) and U.trim(act.prompt) == "") and State.lastActivity then
         act = State.lastActivity
         useCached = true
     end
@@ -2369,6 +2369,9 @@ function TraceTip:RefreshContent(now)
     elseif stateKey == "listening" then
         promptDisplay = "Listening for voice cue..."
         Tip.promptBox.text:SetTextColor(0.56, 0.84, 0.98, 1)
+    elseif stateKey == "thinking" or stateKey == "tool" then
+        promptDisplay = "Thinking on voice request..."
+        Tip.promptBox.text:SetTextColor(0.76, 0.64, 0.98, 1)
     else
         promptDisplay = "No turn recorded yet · /sqtrace demo"
         Tip.promptBox.text:SetTextColor(0.60, 0.72, 0.84, 0.95)
