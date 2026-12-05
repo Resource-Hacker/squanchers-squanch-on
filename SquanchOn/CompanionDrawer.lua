@@ -689,7 +689,7 @@ local companionOptionsFrame = nil
 local voiceFrame = nil
 local layoutQueued = false
 local layoutDeferred = false
-local hooksInstalled = { layoutChat = false, chatPanel = false }
+local hooksInstalled = { layoutChat = false, chatPanel = false, mapDrawer = false, worldMap = false, questDrawer = false }
 local layoutCompanionDrawer
 local layoutVoiceBar
 local pumpVoiceQueue
@@ -763,15 +763,123 @@ end
 
 local function ensureChatHooks()
     local skin = ns.DarkSkin
-    if not skin then return end
-    if not hooksInstalled.layoutChat and type(skin.LayoutChat) == "function" then
-        hooksInstalled.layoutChat = true
-        hooksecurefunc(skin, "LayoutChat", queueLayout)
+    if skin then
+        if not hooksInstalled.layoutChat and type(skin.LayoutChat) == "function" then
+            hooksInstalled.layoutChat = true
+            hooksecurefunc(skin, "LayoutChat", queueLayout)
+        end
+        if not hooksInstalled.chatPanel and skin.chatPanel then
+            hooksInstalled.chatPanel = true
+            skin.chatPanel:HookScript("OnSizeChanged", queueLayout)
+        end
     end
-    if not hooksInstalled.chatPanel and skin.chatPanel then
-        hooksInstalled.chatPanel = true
-        skin.chatPanel:HookScript("OnSizeChanged", queueLayout)
+    if not hooksInstalled.mapDrawer and ns.MapDrawer and type(ns.MapDrawer.Fit) == "function" then
+        hooksInstalled.mapDrawer = true
+        hooksecurefunc(ns.MapDrawer, "Fit", queueLayout)
     end
+    if not hooksInstalled.worldMap and _G.WorldMapFrame and _G.WorldMapFrame.HookScript then
+        hooksInstalled.worldMap = true
+        _G.WorldMapFrame:HookScript("OnShow", queueLayout)
+        _G.WorldMapFrame:HookScript("OnHide", queueLayout)
+    end
+    if not hooksInstalled.questDrawer and ns.QuestDrawer and type(ns.QuestDrawer.Layout) == "function" then
+        hooksInstalled.questDrawer = true
+        hooksecurefunc(ns.QuestDrawer, "Layout", queueLayout)
+    end
+end
+
+-- Grouped helper table keeps CompanionDrawer.lua well under Lua 5.1's 200 file-local limit.
+local M = {
+    ICON_WAYPOINT = [[Interface\Icons\INV_Misc_Map_01]],
+    ICON_RESEARCH = [[Interface\GossipFrame\AvailableQuestIcon]],
+    ICON_CHAT     = [[Interface\Icons\INV_Misc_Note_01]],
+    leftOptionLinks = {},
+}
+
+-- Exact left-side mirror of MapDrawer.lua:
+--   reachH   = vertical span from Chat Box top up to the open Map's top
+--              (CharacterFrame DrawerTop when the Map is closed).
+--   meetMapW = horizontal span from Chat Box right edge to the Map's left edge
+--              so the options wing meets the Map cleanly with zero overlap.
+function M.resolveMirrorMetrics(chatFrame, frame)
+    local uiParent = _G.UIParent
+    local uiScale = (uiParent and uiParent.GetEffectiveScale and safeNum(uiParent:GetEffectiveScale())) or 1
+    local fScale = (frame and frame.GetEffectiveScale and safeNum(frame:GetEffectiveScale())) or uiScale
+    if uiScale <= 0 then uiScale = 1 end
+    if fScale <= 0 then fScale = uiScale end
+    local uiToFrame = uiScale / fScale
+
+    local chatTopUI, chatRightUI = nil, nil
+    if chatFrame and not isRestricted(chatFrame) then
+        local cScale = (chatFrame.GetEffectiveScale and safeNum(chatFrame:GetEffectiveScale())) or uiScale
+        local ct, cr = safeNum(chatFrame:GetTop()), safeNum(chatFrame:GetRight())
+        if ct and cr then
+            chatTopUI = ct * cScale / uiScale
+            chatRightUI = cr * cScale / uiScale
+        end
+    end
+
+    local targetTopUI, mapLeftUI = nil, nil
+    local map = _G.WorldMapFrame
+    local mapOwned = map ~= nil and ns.MapDrawer ~= nil and type(ns.MapDrawer.Owns) == "function" and ns.MapDrawer:Owns(map)
+    local mapMaximized = map ~= nil and ((map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true))
+    if map and mapOwned and map:IsShown() and not mapMaximized then
+        local mScale = (map.GetEffectiveScale and safeNum(map:GetEffectiveScale())) or uiScale
+        local mt, ml = safeNum(map:GetTop()), safeNum(map:GetLeft())
+        if mt then targetTopUI = mt * mScale / uiScale end
+        if ml then mapLeftUI = ml * mScale / uiScale end
+    end
+
+    if not targetTopUI and _G.CharacterFrame and ns.LayoutWindows and type(ns.LayoutWindows.DrawerTop) == "function"
+        and ns.LayoutEditor and type(ns.LayoutEditor.Metrics) == "function" then
+        local okTop, topPx = pcall(ns.LayoutWindows.DrawerTop, ns.LayoutWindows, _G.CharacterFrame)
+        local okM, _, ph, _, uy = pcall(ns.LayoutEditor.Metrics, ns.LayoutEditor)
+        topPx, ph, uy = safeNum(topPx), safeNum(ph), safeNum(uy)
+        if okTop and okM and topPx and ph and uy and uy > 0 then
+            targetTopUI = (ph - topPx) / uy
+        end
+    end
+
+    -- Fallback: if QuestDrawer is already shown and taller, mirror its top
+    if not targetTopUI and ns.QuestDrawer and ns.QuestDrawer.frame and ns.QuestDrawer.frame:IsShown() then
+        local qf = ns.QuestDrawer.frame
+        local qt = safeNum(qf:GetTop())
+        local qScale = (qf.GetEffectiveScale and safeNum(qf:GetEffectiveScale())) or uiScale
+        if qt then targetTopUI = qt * qScale / uiScale end
+    end
+
+    if not mapLeftUI and ns.MinimapPanel and ns.MinimapPanel.frame and targetTopUI then
+        local mp = ns.MinimapPanel.frame
+        local ml, mr, mt = safeNum(mp:GetLeft()), safeNum(mp:GetRight()), safeNum(mp:GetTop())
+        if ml and mr and mt then
+            local mpScale = (mp.GetEffectiveScale and safeNum(mp:GetEffectiveScale())) or uiScale
+            local mpLeftUI = ml * mpScale / uiScale
+            local mpTopUI = mt * mpScale / uiScale
+            local tall = math.max(120, targetTopUI - mpTopUI)
+            local mw, mh = 702, 535
+            if map and type(map.GetSize) == "function" then
+                local w, h = map:GetSize()
+                w, h = safeNum(w), safeNum(h)
+                if w and h and w > 100 and h > 100 then mw, mh = w, h end
+            end
+            local mapScale = math.max(0.1, math.min((mpLeftUI - 12) / mw, tall / mh))
+            mapLeftUI = mpLeftUI - (mw * mapScale)
+        end
+    end
+
+    local reachH = nil
+    if targetTopUI and chatTopUI and targetTopUI > chatTopUI + 90 then
+        reachH = (targetTopUI - chatTopUI) * uiToFrame
+    end
+
+    local meetMapW = nil
+    if mapLeftUI and chatRightUI then
+        local gapUI = mapLeftUI - chatRightUI - 4
+        if gapUI >= 180 then
+            meetMapW = gapUI * uiToFrame
+        end
+    end
+    return reachH, meetMapW
 end
 
 -- ---------------------------------------------------------------------------
@@ -874,6 +982,142 @@ local lastSpec = nil
 local promptLockUntil = 0
 local optionCards = {}
 local suppressOnShowRefresh = false
+
+function M.sanitizeDisplayText(raw)
+    if type(raw) ~= "string" then return "" end
+    local s = raw:gsub("\r\n", "\n"):gsub("\r", "\n")
+    -- Truncate accidental model JSON/code spills such as "}},{detail:" or "}}],summary:"
+    local spill = s:find("}%s*,?%s*{")
+        or s:find("}%s*%]%s*,?%s*[%w_]+%s*:")
+        or s:find("{{")
+        or s:find("}}")
+        or s:find("[%s,%[{]detail%s*:")
+        or s:find("^detail%s*:")
+        or s:find("[%s,%[{]summary%s*:")
+        or s:find("[%s,%[{]waypoint%s*:")
+    if spill then
+        s = s:sub(1, spill - 1)
+    end
+    s = s:gsub("^[%s{}%[%],;\"']+", ""):gsub("[%s{}%[%],;\"']+$", "")
+    local wordChars = 0
+    for _ in s:gmatch("[%w]") do wordChars = wordChars + 1 end
+    if wordChars < 2 then return "" end
+    return s
+end
+
+function M.optionKindOf(opt)
+    if type(opt) ~= "table" then return "prompt" end
+    local k = trim(tostring(opt.kind or "")):lower()
+    if k == "waypoint" or k == "prompt" or k == "chat" then return k end
+    if type(opt.waypoint) == "table" then return "waypoint" end
+    if opt.chat ~= nil then return "chat" end
+    return "prompt"
+end
+
+function M.wowLinkStyleForOption(opt)
+    local kind = M.optionKindOf(opt)
+    if kind == "waypoint" then
+        return "|cffffd100", M.ICON_WAYPOINT, "Waypoint"
+    elseif kind == "chat" then
+        return "|cff7cff8c", M.ICON_CHAT, "Say"
+    end
+    return "|cff71d5ff", M.ICON_RESEARCH, "Ask"
+end
+
+function M.formatWaypointMeta(wp)
+    if type(wp) ~= "table" then return "" end
+    local zone = M.sanitizeDisplayText(tostring(wp.zone or ""))
+    local x, y = tonumber(wp.x), tonumber(wp.y)
+    local coords = (x and y) and string.format("%.1f, %.1f", x, y) or ""
+    if zone ~= "" and coords ~= "" then
+        return zone .. "  ·  " .. coords
+    elseif zone ~= "" then
+        return zone
+    elseif coords ~= "" then
+        return coords
+    end
+    return ""
+end
+
+function M.highlightCaseInsensitive(text, needle, replacement)
+    if type(text) ~= "string" or type(needle) ~= "string" or #needle < 3 then return text end
+    local lowerText = string.lower(text)
+    local lowerNeedle = string.lower(needle)
+    local s, e = string.find(lowerText, lowerNeedle, 1, true)
+    if not s then return text end
+    local before = text:sub(1, s - 1)
+    if before:sub(-1) == "[" then return text end
+    return before .. replacement .. text:sub(e + 1)
+end
+
+-- Convert Squancher's prose/markdown into rich dark-fantasy Warcraft text
+-- with authentic WoW bracketed link aesthetics matching the right-hand options.
+function M.formatCompanionMarkdown(rawText, options)
+    local cleaned = M.sanitizeDisplayText(rawText)
+    if cleaned == "" then return "" end
+
+    local lines = {}
+    for line in (cleaned .. "\n"):gmatch("([^\n]*)\n") do
+        local t = trim(line)
+        if t == "" then
+            if #lines > 0 and lines[#lines] ~= "" then
+                lines[#lines + 1] = ""
+            end
+        else
+            local h = t:match("^#+%s+(.+)$")
+            if h then
+                t = "|cffffd100" .. h .. "|r"
+            else
+                local bullet = t:match("^[%-%*]%s+(.+)$")
+                if bullet then
+                    t = "|TInterface\\COMMON\\Indicator-Yellow:9:9:0:0|t " .. bullet
+                end
+            end
+            t = t:gsub("%*%*(.-)%*%*", "|cffffd873%1|r")
+            t = t:gsub("%*([^%*]+)%*", "|cffe8d5ad%1|r")
+            t = t:gsub("`([^`]+)`", "|cff71d5ff%1|r")
+            t = t:gsub("%((%d+%.?%d*,%s*%d+%.?%d*)%)", "|cff70d6ff(%1)|r")
+            lines[#lines + 1] = t
+        end
+    end
+    while #lines > 0 and lines[#lines] == "" do
+        table.remove(lines)
+    end
+    local out = table.concat(lines, "\n")
+
+    if type(options) == "table" then
+        for i = 1, MAX_OPTIONS do
+            local opt = options[i]
+            if type(opt) == "table" then
+                local label = M.sanitizeDisplayText(tostring(opt.label or ""))
+                local color = M.wowLinkStyleForOption(opt)
+                if #label >= 4 then
+                    local linked = color .. "[" .. label .. "]|r"
+                    local nextOut = M.highlightCaseInsensitive(out, label, linked)
+                    if nextOut == out and type(opt.waypoint) == "table" then
+                        local zone = M.sanitizeDisplayText(tostring(opt.waypoint.zone or ""))
+                        if #zone >= 4 then
+                            nextOut = M.highlightCaseInsensitive(out, zone, "|cff70d6ff[" .. zone .. "]|r")
+                        end
+                    end
+                    out = nextOut
+                end
+            end
+        end
+    end
+    return out
+end
+
+function M.setOptionHoverPair(idx, hovered)
+    local card = optionCards[idx]
+    if card and card.hover then
+        if hovered then card.hover:Show() else card.hover:Hide() end
+    end
+    local linkRow = M.leftOptionLinks[idx]
+    if linkRow and linkRow.hover then
+        if hovered then linkRow.hover:Show() else linkRow.hover:Hide() end
+    end
+end
 
 local companionSpeech = {
     active = false,
@@ -1241,14 +1485,16 @@ end
 
 local function resolveDialogueText(spec)
     if type(spec) ~= "table" then return "" end
-    local speech = trim(tostring(spec.speech or ""))
+    local display = M.sanitizeDisplayText(tostring(spec.display or ""))
+    if display ~= "" then return display end
+    local speech = M.sanitizeDisplayText(tostring(spec.speech or ""))
     if speech ~= "" then return speech end
-    local summary = trim(tostring(spec.summary or ""))
+    local summary = M.sanitizeDisplayText(tostring(spec.summary or ""))
     if summary ~= "" then return summary end
     if type(spec.speechSegments) == "table" and #spec.speechSegments > 0 then
         local parts = {}
         for _, seg in ipairs(spec.speechSegments) do
-            local s = trim(tostring(seg or ""))
+            local s = M.sanitizeDisplayText(tostring(seg or ""))
             if s ~= "" then parts[#parts + 1] = s end
         end
         return table.concat(parts, " ")
@@ -1437,11 +1683,19 @@ local function styleCompanionTheme()
     local bR, bG, bB = bodyRGB()
     local bodyFont = bodyFontPath()
 
-    companionFrame.speakerName:SetFont(headingFont(10))
+    companionFrame.speakerName:SetFont(headingFont(11))
     companionFrame.speakerName:SetTextColor(rimR, rimG, rimB, 1)
 
-    companionFrame.speechText:SetFont(bodyFont, 9, "")
+    if companionFrame.speakerSubtitle then
+        companionFrame.speakerSubtitle:SetFont(bodyFont, 9, "")
+        companionFrame.speakerSubtitle:SetTextColor(bR * 0.68, bG * 0.68, bB * 0.65, 0.92)
+    end
+
+    companionFrame.speechText:SetFont(bodyFont, 10, "")
     companionFrame.speechText:SetTextColor(bR, bG, bB, 1)
+    if companionFrame.speechText.SetSpacing then
+        companionFrame.speechText:SetSpacing(3)
+    end
 
     if companionFrame.portraitWaveBars then
         for _, barTex in ipairs(companionFrame.portraitWaveBars) do
@@ -1449,6 +1703,21 @@ local function styleCompanionTheme()
         end
     end
     styleHeaderDivider(companionFrame.headerDivider, rimR, rimG, rimB)
+    styleHeaderDivider(companionFrame.linksDivider, rimR, rimG, rimB)
+
+    if companionFrame.linksTitle then
+        companionFrame.linksTitle:SetFont(headingFont(8))
+        companionFrame.linksTitle:SetTextColor(rimR, rimG, rimB, 0.88)
+    end
+
+    for _, row in ipairs(M.leftOptionLinks) do
+        row.badge:SetFont(headingFont(9))
+        row.badge:SetTextColor(rimR, rimG, rimB, 0.95)
+        row.linkText:SetFont(bodyFont, 10, "")
+        row.linkText:SetTextColor(bR, bG, bB, 1)
+        row.metaText:SetFont(bodyFont, 8, "")
+        row.metaText:SetTextColor(bR * 0.65, bG * 0.68, bB * 0.72, 0.9)
+    end
 
     companionFrame.footer:SetFont(bodyFont, 9, "")
     if companionFrame.thinking then
@@ -1458,8 +1727,8 @@ local function styleCompanionTheme()
     end
     if companionOptionsFrame then
         if companionOptionsFrame.headerLabel then
-            companionOptionsFrame.headerLabel:SetFont(headingFont(9))
-            companionOptionsFrame.headerLabel:SetTextColor(rimR, rimG, rimB, 0.92)
+            companionOptionsFrame.headerLabel:SetFont(bodyFont, 9, "")
+            companionOptionsFrame.headerLabel:SetTextColor(bR * 0.72, bG * 0.70, bB * 0.66, 0.92)
         end
         if companionOptionsFrame.headerDivider then
             styleHeaderDivider(companionOptionsFrame.headerDivider, rimR, rimG, rimB)
@@ -1477,16 +1746,23 @@ local function styleCompanionTheme()
     for _, card in ipairs(optionCards) do
         card.badge:SetFont(headingFont(9))
         card.badge:SetTextColor(rimR, rimG, rimB, 0.95)
-        card.label:SetFont(bodyFont, 10, "")
+        card.label:SetFont(bodyFont, 11, "")
         card.label:SetTextColor(
             clamp(bR * 0.6 + rimR * 0.48, 0, 1),
             clamp(bG * 0.55 + rimG * 0.45, 0, 1),
             clamp(bB * 0.48 + rimB * 0.36, 0, 1),
             1
         )
-        card.detail:SetFont(bodyFont, 9, "")
-        card.detail:SetTextColor(bR * 0.72, bG * 0.72, bB * 0.70, 0.95)
-        card.tagBg:SetColorTexture(rimR, rimG, rimB, 0.14)
+        card.detail:SetFont(bodyFont, 10, "")
+        card.detail:SetTextColor(bR * 0.80, bG * 0.79, bB * 0.76, 0.96)
+        if card.detail.SetSpacing then
+            card.detail:SetSpacing(2)
+        end
+        if card.meta then
+            card.meta:SetFont(bodyFont, 9, "")
+            card.meta:SetTextColor(0.46, 0.84, 1.0, 0.92)
+        end
+        card.tagBg:SetColorTexture(rimR, rimG, rimB, 0.16)
         card.tagText:SetFont(bodyFont, 8, "")
         card.tagText:SetTextColor(clamp(rimR * 1.08, 0, 1), clamp(rimG * 1.12, 0, 1), clamp(rimB * 1.18, 0, 1), 0.95)
     end
@@ -1559,6 +1835,72 @@ local function onOptionClicked(card)
     })
 end
 
+function M.createLeftOptionLink(parent, idx)
+    local row = CreateFrame("Button", nil, parent)
+    row:EnableMouse(true)
+    row:RegisterForClicks("LeftButtonUp")
+    row.optionIndex = idx
+
+    local bg = row:CreateTexture(nil, "BACKGROUND")
+    bg:SetColorTexture(0.03, 0.03, 0.035, 0.55)
+    bg:SetAllPoints(row)
+    row.bg = bg
+
+    local hover = row:CreateTexture(nil, "ARTWORK")
+    hover:SetColorTexture(1, 0.80, 0.42, 0.14)
+    hover:SetAllPoints(row)
+    hover:Hide()
+    row.hover = hover
+
+    local badge = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    badge:SetShadowColor(0, 0, 0, 1)
+    badge:SetShadowOffset(1, -1)
+    badge:SetJustifyH("LEFT")
+    badge:SetPoint("LEFT", row, "LEFT", 6, 0)
+    badge:SetWidth(20)
+    badge:SetText("[" .. tostring(idx) .. "]")
+    row.badge = badge
+
+    local icon = row:CreateTexture(nil, "OVERLAY")
+    icon:SetSize(14, 14)
+    icon:SetPoint("LEFT", row, "LEFT", 28, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.icon = icon
+
+    local metaText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    metaText:SetShadowColor(0, 0, 0, 1)
+    metaText:SetShadowOffset(1, -1)
+    metaText:SetJustifyH("RIGHT")
+    metaText:SetWordWrap(false)
+    metaText:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+    row.metaText = metaText
+
+    local linkText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    linkText:SetShadowColor(0, 0, 0, 1)
+    linkText:SetShadowOffset(1, -1)
+    linkText:SetJustifyH("LEFT")
+    linkText:SetWordWrap(false)
+    linkText:SetPoint("LEFT", row, "LEFT", 46, 0)
+    row.linkText = linkText
+
+    row:SetScript("OnEnter", function(self)
+        companionSpeech.mouseOver = true
+        M.setOptionHoverPair(self.optionIndex, true)
+    end)
+    row:SetScript("OnLeave", function(self)
+        companionSpeech.mouseOver = false
+        M.setOptionHoverPair(self.optionIndex, false)
+    end)
+    row:SetScript("OnClick", function(self)
+        local card = optionCards[self.optionIndex]
+        if card and card.optionData then
+            onOptionClicked(card)
+        end
+    end)
+    row:Hide()
+    return row
+end
+
 local function createOptionCard(parent, idx)
     local card = CreateFrame("Button", nil, parent)
     card:EnableMouse(true)
@@ -1566,7 +1908,7 @@ local function createOptionCard(parent, idx)
     card.optionIndex = idx
 
     local face = card:CreateTexture(nil, "BACKGROUND")
-    face:SetColorTexture(0.03, 0.03, 0.03, 0.85)
+    face:SetColorTexture(0.03, 0.03, 0.035, 0.88)
     card.face = face
 
     local skin = ns.DarkSkin
@@ -1580,23 +1922,43 @@ local function createOptionCard(parent, idx)
     end
 
     local hover = card:CreateTexture(nil, "ARTWORK")
-    hover:SetColorTexture(1, 0.78, 0.42, 0.08)
+    hover:SetColorTexture(1, 0.78, 0.42, 0.11)
     hover:SetAllPoints(face)
     hover:Hide()
     card.hover = hover
+
+    local iconBox = CreateFrame("Frame", nil, card)
+    iconBox:SetSize(24, 24)
+    iconBox:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -10)
+    local iconBg = iconBox:CreateTexture(nil, "BACKGROUND")
+    iconBg:SetColorTexture(0.02, 0.02, 0.025, 0.95)
+    if skin and skin.SmallBox then
+        local irim = skin:SmallBox(iconBox)
+        iconBg:ClearAllPoints()
+        iconBg:SetAllPoints(irim)
+        iconBox.rim = irim
+    else
+        iconBg:SetAllPoints(iconBox)
+    end
+    local iconTex = iconBox:CreateTexture(nil, "ARTWORK")
+    iconTex:SetPoint("TOPLEFT", iconBox, "TOPLEFT", 2, -2)
+    iconTex:SetPoint("BOTTOMRIGHT", iconBox, "BOTTOMRIGHT", -2, 2)
+    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    card.iconBox = iconBox
+    card.iconTex = iconTex
 
     local badge = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     badge:SetShadowColor(0, 0, 0, 1)
     badge:SetShadowOffset(1, -1)
     badge:SetJustifyH("LEFT")
-    badge:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -7)
+    badge:SetPoint("TOPLEFT", card, "TOPLEFT", 40, -10)
     badge:SetWidth(22)
     badge:SetText("[" .. tostring(idx) .. "]")
     card.badge = badge
 
     local tagBg = card:CreateTexture(nil, "ARTWORK", nil, 1)
-    tagBg:SetPoint("TOPRIGHT", card, "TOPRIGHT", -7, -6)
-    tagBg:SetHeight(14)
+    tagBg:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -9)
+    tagBg:SetHeight(15)
     card.tagBg = tagBg
 
     local tagText = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1612,7 +1974,8 @@ local function createOptionCard(parent, idx)
     label:SetJustifyH("LEFT")
     label:SetJustifyV("TOP")
     label:SetWordWrap(true)
-    label:SetPoint("TOPLEFT", card, "TOPLEFT", 32, -6)
+    if label.SetNonSpaceWrap then label:SetNonSpaceWrap(true) end
+    label:SetPoint("TOPLEFT", card, "TOPLEFT", 64, -9)
     card.label = label
 
     local detail = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1621,11 +1984,26 @@ local function createOptionCard(parent, idx)
     detail:SetJustifyH("LEFT")
     detail:SetJustifyV("TOP")
     detail:SetWordWrap(true)
-    detail:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -2)
+    if detail.SetNonSpaceWrap then detail:SetNonSpaceWrap(true) end
+    detail:SetPoint("TOPLEFT", card, "TOPLEFT", 40, -28)
     card.detail = detail
 
-    card:SetScript("OnEnter", function(self) self.hover:Show() end)
-    card:SetScript("OnLeave", function(self) self.hover:Hide() end)
+    local meta = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    meta:SetShadowColor(0, 0, 0, 0.95)
+    meta:SetShadowOffset(1, -1)
+    meta:SetJustifyH("LEFT")
+    meta:SetJustifyV("TOP")
+    meta:SetWordWrap(false)
+    card.meta = meta
+
+    card:SetScript("OnEnter", function(self)
+        companionSpeech.mouseOver = true
+        M.setOptionHoverPair(self.optionIndex, true)
+    end)
+    card:SetScript("OnLeave", function(self)
+        companionSpeech.mouseOver = false
+        M.setOptionHoverPair(self.optionIndex, false)
+    end)
     card:SetScript("OnClick", onOptionClicked)
     card:Hide()
     return card
@@ -1734,14 +2112,23 @@ local function ensureCompanionFrame()
     waveBadge:Hide()
     frame.waveBadge = waveBadge
 
-    -- Speaker name + full wrapping spoken dialogue text
+    -- Speaker name, subtle role/zone subtitle, + full wrapping Markdown dialogue text
     local speakerName = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     speakerName:SetShadowColor(0, 0, 0, 1)
     speakerName:SetShadowOffset(1, -1)
     speakerName:SetJustifyH("LEFT")
     speakerName:SetWordWrap(false)
-    speakerName:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + PORTRAIT_SIZE + 10, -12)
+    speakerName:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + PORTRAIT_SIZE + 10, -14)
     frame.speakerName = speakerName
+
+    local speakerSubtitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    speakerSubtitle:SetShadowColor(0, 0, 0, 1)
+    speakerSubtitle:SetShadowOffset(1, -1)
+    speakerSubtitle:SetJustifyH("LEFT")
+    speakerSubtitle:SetWordWrap(false)
+    speakerSubtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + PORTRAIT_SIZE + 10, -32)
+    speakerSubtitle:Hide()
+    frame.speakerSubtitle = speakerSubtitle
 
     local speechText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     speechText:SetShadowColor(0, 0, 0, 1)
@@ -1749,11 +2136,12 @@ local function ensureCompanionFrame()
     speechText:SetJustifyH("LEFT")
     speechText:SetJustifyV("TOP")
     speechText:SetWordWrap(true)
+    if speechText.SetNonSpaceWrap then speechText:SetNonSpaceWrap(true) end
     speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + PORTRAIT_SIZE + 10, -29)
     frame.speechText = speechText
     frame.summary = speechText
 
-    -- Hairline fading gold divider between header band and option cards
+    -- Hairline fading gold divider between header band and Markdown body
     local divider = CreateFrame("Frame", nil, frame)
     divider:SetHeight(1)
     divider.left = divider:CreateTexture(nil, "ARTWORK")
@@ -1767,6 +2155,32 @@ local function ensureCompanionFrame()
     divider:Hide()
     frame.headerDivider = divider
 
+    -- Hairline gold divider + WoW-linked option summary inside Squancher's tall left drawer
+    local linksDivider = CreateFrame("Frame", nil, frame)
+    linksDivider:SetHeight(1)
+    linksDivider.left = linksDivider:CreateTexture(nil, "ARTWORK")
+    linksDivider.right = linksDivider:CreateTexture(nil, "ARTWORK")
+    if linksDivider.left.SetTexture then linksDivider.left:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    if linksDivider.right.SetTexture then linksDivider.right:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    linksDivider.left:SetPoint("TOPLEFT")
+    linksDivider.left:SetPoint("BOTTOMRIGHT", linksDivider, "BOTTOM")
+    linksDivider.right:SetPoint("TOPRIGHT")
+    linksDivider.right:SetPoint("BOTTOMLEFT", linksDivider, "BOTTOM")
+    linksDivider:Hide()
+    frame.linksDivider = linksDivider
+
+    local linksTitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    linksTitle:SetShadowColor(0, 0, 0, 1)
+    linksTitle:SetShadowOffset(1, -1)
+    linksTitle:SetJustifyH("LEFT")
+    linksTitle:SetText("ON THE TABLE  >")
+    linksTitle:Hide()
+    frame.linksTitle = linksTitle
+
+    for i = 1, MAX_OPTIONS do
+        M.leftOptionLinks[i] = M.createLeftOptionLink(frame, i)
+    end
+
     local footer = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     footer:SetShadowColor(0, 0, 0, 1)
     footer:SetShadowOffset(1, -1)
@@ -1777,8 +2191,8 @@ local function ensureCompanionFrame()
     footer:Hide()
     frame.footer = footer
 
-    -- Side-wing options drawer: unfolds gracefully out of the RIGHT edge of
-    -- Squancher's speech bubble when propositions/choices are offered.
+    -- Side-wing options & output drawer: exact left-side mirror of WorldMapFrame,
+    -- sliding RIGHT out of Squancher's drawer to meet the open Map edge-to-edge.
     local optFrame = CreateFrame("Frame", "SquancherCompanionOptionsDrawer", _G.UIParent)
     optFrame:SetFrameStrata("MEDIUM")
     optFrame:SetFrameLevel(math.max(1, (frame:GetFrameLevel() or 2) - 1))
@@ -1797,13 +2211,21 @@ local function ensureCompanionFrame()
     end
     optFrame.fill = optFill
 
+    local optTitleSource = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    optTitleSource:SetText("Choices")
+    optFrame.titleSource = optTitleSource
+    if skin and skin.TitlePlate then
+        optFrame.titlePlate = skin:TitlePlate(optFrame, optTitleSource)
+    end
+
     local optHeader = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     optHeader:SetShadowColor(0, 0, 0, 1)
     optHeader:SetShadowOffset(1, -1)
     optHeader:SetJustifyH("LEFT")
-    optHeader:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 10, -9)
-    optHeader:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -10, -9)
-    optHeader:SetText("Options")
+    optHeader:SetWordWrap(false)
+    optHeader:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -12)
+    optHeader:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -12)
+    optHeader:SetText("Select a play or speak its number")
     optFrame.headerLabel = optHeader
 
     local optDiv = CreateFrame("Frame", nil, optFrame)
@@ -1908,139 +2330,319 @@ layoutCompanionDrawer = function()
     local anchor, width = placeAboveTarget(frame, target, 0)
     local textLeft = 12 + PORTRAIT_SIZE + 10
 
-    -- Speaker name + spoken dialogue text beside the 62x62 portrait
-    local speaker = trim(tostring(currentSpec.speaker or ""))
+    -- Collect sanitized, deduplicated options (never render empty/garbage code rows)
+    local rawOptions = type(currentSpec.options) == "table" and currentSpec.options or {}
+    local cleanOptions = {}
+    local seenOptionKeys = {}
+    for i = 1, #rawOptions do
+        if #cleanOptions >= MAX_OPTIONS then break end
+        local opt = rawOptions[i]
+        if type(opt) == "table" then
+            local cleanLabel = M.sanitizeDisplayText(tostring(opt.label or ""))
+            if cleanLabel ~= "" then
+                local dedupeKey = string.lower(cleanLabel)
+                if not seenOptionKeys[dedupeKey] then
+                    seenOptionKeys[dedupeKey] = true
+                    cleanOptions[#cleanOptions + 1] = {
+                        raw = opt,
+                        label = cleanLabel,
+                        detail = M.sanitizeDisplayText(tostring(opt.detail or "")),
+                    }
+                end
+            end
+        end
+    end
+    local shownCount = #cleanOptions
+
+    local speaker = M.sanitizeDisplayText(tostring(currentSpec.speaker or ""))
     if speaker == "" then
         speaker = (_G.UnitName and safeStr(_G.UnitName("player"))) or "Companion"
     end
-    frame.speakerName:SetWidth(math.max(90, width - textLeft - 32))
+    frame.speakerName:SetWidth(math.max(90, width - textLeft - 34))
     frame.speakerName:SetText(speaker)
-    local speakerH = math.max(13, math.ceil(frame.speakerName:GetStringHeight() or 13))
+    local speakerH = math.max(14, math.ceil(frame.speakerName:GetStringHeight() or 14))
 
-    local speechTopOffset = math.max(15, speakerH) + 3
-    frame.speechText:ClearAllPoints()
-    frame.speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", textLeft, -(12 + speechTopOffset))
-
-    local dialogueText = resolveDialogueText(currentSpec)
-    local textH = 0
-    if dialogueText ~= "" then
-        frame.speechText:SetWidth(math.max(110, width - textLeft - 14))
-        frame.speechText:SetText(dialogueText)
-        frame.speechText:Show()
-        textH = math.max(12, math.ceil(frame.speechText:GetStringHeight() or 12))
-    else
-        frame.speechText:SetText("")
-        frame.speechText:Hide()
+    local rawDialogue = resolveDialogueText(currentSpec)
+    local flatOptionTables = {}
+    for i = 1, shownCount do
+        flatOptionTables[i] = {
+            label = cleanOptions[i].label,
+            kind = cleanOptions[i].raw.kind,
+            waypoint = cleanOptions[i].raw.waypoint,
+            chat = cleanOptions[i].raw.chat,
+        }
     end
+    local richDialogue = M.formatCompanionMarkdown(rawDialogue, flatOptionTables)
 
-    -- Speech bubble stays sleek and compact above chat; options slide out to its right.
-    local headerH = math.max(64, math.max(speakerH + textH + 8, speechTopOffset + textH + 4))
-    local screenH = (_G.UIParent and _G.UIParent:GetHeight()) or 720
-    local speechH = clamp(12 + headerH + 10, 86, math.max(200, screenH * 0.42))
-    frame.headerDivider:Hide()
-    frame.footer:Hide()
-    frame:SetHeight(speechH)
-
-    -- Option cards live inside the right-side companionOptionsFrame wing.
-    local options = type(currentSpec.options) == "table" and currentSpec.options or {}
-    local shownCount = 0
-    for i = 1, MAX_OPTIONS do
-        if type(options[i]) == "table" then
-            shownCount = shownCount + 1
+    local divH = 1
+    if _G.PixelUtil and _G.PixelUtil.GetPixelToUIUnitFactor and frame.GetEffectiveScale then
+        local okPx, px = pcall(_G.PixelUtil.GetPixelToUIUnitFactor)
+        local scale = safeNum(frame:GetEffectiveScale())
+        if okPx and safeNum(px) and scale and scale > 0 then
+            divH = px / scale
         end
     end
 
+    local screenH = (_G.UIParent and _G.UIParent:GetHeight()) or 720
+    local reachH, meetMapW = M.resolveMirrorMetrics(target, frame)
+    local speechH
+
+    if shownCount > 0 then
+        -- Expanded left-side mirror of QuestDrawer:
+        -- Bottom sits flush on Chat Box top; Top aligns pixel-for-pixel with open Map top!
+        local zoneName = (_G.GetZoneText and safeStr(_G.GetZoneText())) or ""
+        local subText = (zoneName ~= "" and (zoneName .. "  ·  Living Companion")) or "Living Companion"
+        if frame.speakerSubtitle then
+            frame.speakerSubtitle:SetWidth(math.max(90, width - textLeft - 34))
+            frame.speakerSubtitle:SetText(subText)
+            frame.speakerSubtitle:Show()
+        end
+
+        local headerDivY = 12 + PORTRAIT_SIZE + 10
+        frame.headerDivider:ClearAllPoints()
+        frame.headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -headerDivY)
+        frame.headerDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -headerDivY)
+        frame.headerDivider:SetHeight(divH)
+        frame.headerDivider:Show()
+
+        -- Full-width beautified Markdown speech body below portrait header
+        local bodyTop = headerDivY + 12
+        local bodyW = math.max(160, width - 28)
+        frame.speechText:ClearAllPoints()
+        frame.speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -bodyTop)
+        frame.speechText:SetWidth(bodyW)
+        local textH = 0
+        if richDialogue ~= "" then
+            frame.speechText:SetText(richDialogue)
+            frame.speechText:Show()
+            textH = math.max(14, math.ceil(frame.speechText:GetStringHeight() or 14))
+        else
+            frame.speechText:SetText("")
+            frame.speechText:Hide()
+        end
+
+        -- Interactive WoW-linked option summary section at the bottom of the left drawer
+        local linkRowH = 22
+        local linkGap = 4
+        local linksBlockH = 12 + 14 + 6 + shownCount * (linkRowH + linkGap) + 8
+        local naturalExpandedH = bodyTop + textH + 18 + linksBlockH
+        local minMirrorH = reachH or math.max(300, screenH * 0.44)
+        speechH = clamp(math.max(naturalExpandedH, minMirrorH), 220, math.max(360, screenH * 0.72))
+
+        frame:SetHeight(speechH)
+        frame.footer:Hide()
+
+        -- Anchor WoW-linked option summary cleanly at bottom of Squancher's drawer
+        local linksTopFromBottom = linksBlockH - 6
+        frame.linksDivider:ClearAllPoints()
+        frame.linksDivider:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, linksTopFromBottom)
+        frame.linksDivider:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -12, linksTopFromBottom)
+        frame.linksDivider:SetHeight(divH)
+        frame.linksDivider:Show()
+
+        frame.linksTitle:ClearAllPoints()
+        frame.linksTitle:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, linksTopFromBottom - 18)
+        frame.linksTitle:SetWidth(bodyW)
+        frame.linksTitle:Show()
+
+        local rowW = math.max(140, width - 24)
+        local topRowBottomY = linksTopFromBottom - 24 - linkRowH
+        for i = 1, MAX_OPTIONS do
+            local row = M.leftOptionLinks[i]
+            if i <= shownCount then
+                local item = cleanOptions[i]
+                local opt = item.raw
+                local color, iconPath = M.wowLinkStyleForOption(opt)
+                local displayId = opt.id ~= nil and opt.id or i
+                row.optionIndex = i
+                row.badge:SetText("[" .. tostring(displayId) .. "]")
+                row.icon:SetTexture(iconPath)
+                local meta = M.formatWaypointMeta(opt.waypoint)
+                if meta == "" then
+                    local tag = M.sanitizeDisplayText(tostring(opt.tag or ""))
+                    meta = tag ~= "" and tag or (defaultTagForKind(M.optionKindOf(opt)) or "")
+                end
+                row.metaText:SetText(meta)
+                local metaW = meta ~= "" and (math.ceil(row.metaText:GetStringWidth() or 40) + 12) or 8
+                local linkW = math.max(70, rowW - 46 - metaW - 6)
+                row.linkText:SetWidth(linkW)
+                row.linkText:SetText(color .. "[" .. item.label .. "]|r")
+
+                row:ClearAllPoints()
+                row:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, topRowBottomY - (i - 1) * (linkRowH + linkGap))
+                row:SetSize(rowW, linkRowH)
+                row.hover:Hide()
+                row:Show()
+            else
+                row:Hide()
+            end
+        end
+    else
+        -- Sleek compact Talking-Head bar above Chat Box when no options are active
+        if frame.speakerSubtitle then frame.speakerSubtitle:Hide() end
+        frame.headerDivider:Hide()
+        frame.linksDivider:Hide()
+        frame.linksTitle:Hide()
+        for i = 1, MAX_OPTIONS do
+            if M.leftOptionLinks[i] then M.leftOptionLinks[i]:Hide() end
+        end
+
+        local speechTopOffset = math.max(15, speakerH) + 3
+        frame.speechText:ClearAllPoints()
+        frame.speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", textLeft, -(12 + speechTopOffset))
+        local textH = 0
+        if richDialogue ~= "" then
+            frame.speechText:SetWidth(math.max(110, width - textLeft - 14))
+            frame.speechText:SetText(richDialogue)
+            frame.speechText:Show()
+            textH = math.max(12, math.ceil(frame.speechText:GetStringHeight() or 12))
+        else
+            frame.speechText:SetText("")
+            frame.speechText:Hide()
+        end
+
+        local headerH = math.max(64, math.max(speakerH + textH + 8, speechTopOffset + textH + 4))
+        speechH = clamp(12 + headerH + 10, 86, math.max(200, screenH * 0.42))
+        frame.footer:Hide()
+        frame:SetHeight(speechH)
+    end
+
+    -- Option cards live inside the right-side companionOptionsFrame wing (exact mirror of WorldMapFrame).
     local optFrame = companionOptionsFrame
     if optFrame then
         if shownCount > 0 then
-            local optW = clamp(math.floor(width * 0.84), 248, 330)
-            local innerW = math.max(180, optW - 20)
-            local optTitle = trim(tostring(currentSpec.title or "Choices"))
+            -- Extend cleanly right to meet the open Map's left edge with zero overlap
+            local optW
+            if meetMapW and meetMapW >= 220 then
+                optW = math.floor(clamp(meetMapW, 240, math.max(420, width * 1.45)))
+            else
+                optW = math.floor(clamp(width * 0.96, 280, 420))
+            end
+            local innerW = math.max(200, optW - 24)
+
+            local optTitle = M.sanitizeDisplayText(tostring(currentSpec.title or "Choices"))
             if optTitle == "" or string.lower(optTitle) == string.lower(speaker) then
                 optTitle = "Choices"
             end
             if #optTitle > 34 then optTitle = string.sub(optTitle, 1, 31) .. "..." end
+            if frame.titleSource then
+                frame.titleSource:SetText(speaker)
+            end
+            if optFrame.titleSource then
+                optFrame.titleSource:SetText(optTitle)
+            end
             optFrame.headerLabel:SetWidth(innerW)
-            optFrame.headerLabel:SetText(optTitle)
+            optFrame.headerLabel:SetText("Click a choice or speak its number")
             local hdrH = math.max(12, math.ceil(optFrame.headerLabel:GetStringHeight() or 12))
 
-            local divY = 9 + hdrH + 5
-            local divH = 1
-            if _G.PixelUtil and _G.PixelUtil.GetPixelToUIUnitFactor and optFrame.GetEffectiveScale then
-                local okPx, px = pcall(_G.PixelUtil.GetPixelToUIUnitFactor)
-                local scale = safeNum(optFrame:GetEffectiveScale())
-                if okPx and safeNum(px) and scale and scale > 0 then
-                    divH = px / scale
-                end
-            end
+            local divY = 12 + hdrH + 8
             optFrame.headerDivider:ClearAllPoints()
-            optFrame.headerDivider:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 10, -divY)
-            optFrame.headerDivider:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -10, -divY)
+            optFrame.headerDivider:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -divY)
+            optFrame.headerDivider:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -12, -divY)
             optFrame.headerDivider:SetHeight(divH)
             optFrame.headerDivider:Show()
 
-            local oy = divY + 7
-            local cardSlot = 0
+            local oy = divY + 12
+            local cardGap = 8
+            local textLeftCard = 40
             for i = 1, MAX_OPTIONS do
                 local card = optionCards[i]
-                if type(options[i]) == "table" then
-                    cardSlot = cardSlot + 1
-                    local opt = options[i]
+                if i <= shownCount then
+                    local item = cleanOptions[i]
+                    local opt = item.raw
+                    local color, iconPath, fallbackTag = M.wowLinkStyleForOption(opt)
+                    local displayId = opt.id ~= nil and opt.id or i
                     card.optionData = opt
-                    card.optionIndex = cardSlot
-                    card.badge:SetText("[" .. tostring(opt.id ~= nil and opt.id or cardSlot) .. "]")
+                    card.optionIndex = i
+                    card.iconTex:SetTexture(iconPath)
+                    card.badge:Hide()
 
-                    local tag = opt.tag
-                    if tag == nil then tag = defaultTagForKind(opt.kind) end
-                    tag = trim(tostring(tag or ""))
-                    local rightPad = 8
+                    local tag = M.sanitizeDisplayText(tostring(opt.tag or ""))
+                    if tag == "" then tag = fallbackTag end
+                    local rightPad = 12
                     if tag ~= "" then
                         card.tagText:SetText(tag)
-                        local tw = math.ceil(card.tagText:GetStringWidth() or 24) + 10
+                        local tw = math.ceil(card.tagText:GetStringWidth() or 28) + 12
                         card.tagBg:SetWidth(tw)
                         card.tagBg:Show()
                         card.tagText:Show()
-                        rightPad = tw + 14
+                        rightPad = tw + 16
                     else
                         card.tagBg:Hide()
                         card.tagText:Hide()
                     end
 
-                    local labelW = math.max(80, innerW - 32 - rightPad)
+                    -- Inline [1] + WoW link starting right beside the 24x24 icon so it stays crisp on 1 line
+                    local labelLeft = textLeftCard
+                    local labelW = math.max(90, innerW - labelLeft - rightPad - 6)
+                    card.label:ClearAllPoints()
+                    card.label:SetPoint("TOPLEFT", card, "TOPLEFT", labelLeft, -9)
                     card.label:SetWidth(labelW)
-                    card.label:SetText(trim(tostring(opt.label or ("Option " .. cardSlot))))
-                    local labelH = math.max(12, math.ceil(card.label:GetStringHeight() or 12))
+                    card.label:SetText("|cffd4af37[" .. tostring(displayId) .. "]|r " .. color .. "[" .. item.label .. "]|r")
+                    local labelH = math.max(14, math.ceil(card.label:GetStringHeight() or 14))
 
-                    local detailText = trim(tostring(opt.detail or ""))
+                    -- Strictly constrain detail width inside [textLeftCard .. innerW - 12]
+                    local detailW = math.max(100, innerW - textLeftCard - 12)
+                    local detailTop = 9 + labelH + 5
                     local detailH = 0
-                    if detailText ~= "" then
-                        card.detail:SetWidth(math.max(80, innerW - 18))
-                        card.detail:SetText(detailText)
+                    if item.detail ~= "" then
+                        card.detail:ClearAllPoints()
+                        card.detail:SetPoint("TOPLEFT", card, "TOPLEFT", textLeftCard, -detailTop)
+                        card.detail:SetWidth(detailW)
+                        card.detail:SetText(M.formatCompanionMarkdown(item.detail, nil))
                         card.detail:Show()
-                        detailH = math.max(11, math.ceil(card.detail:GetStringHeight() or 11))
+                        detailH = math.max(13, math.ceil(card.detail:GetStringHeight() or 13))
                     else
                         card.detail:SetText("")
                         card.detail:Hide()
                     end
 
-                    local cardH = math.max(28, 6 + labelH + (detailH > 0 and (2 + detailH) or 0) + 6)
+                    -- Clean waypoint destination / coordinates footer inside card
+                    local metaStr = M.formatWaypointMeta(opt.waypoint)
+                    local metaH = 0
+                    if metaStr ~= "" then
+                        local metaTop = detailTop + (detailH > 0 and (detailH + 5) or 0)
+                        card.meta:ClearAllPoints()
+                        card.meta:SetPoint("TOPLEFT", card, "TOPLEFT", textLeftCard, -metaTop)
+                        card.meta:SetWidth(detailW)
+                        card.meta:SetText("|T" .. M.ICON_WAYPOINT .. ":11:11:0:0|t " .. metaStr)
+                        card.meta:Show()
+                        metaH = 13
+                    else
+                        card.meta:SetText("")
+                        card.meta:Hide()
+                    end
+
+                    local contentH = 9 + labelH
+                        + (detailH > 0 and (5 + detailH) or 0)
+                        + (metaH > 0 and (5 + metaH) or 0)
+                        + 10
+                    local cardH = math.max(46, contentH)
                     card:ClearAllPoints()
-                    card:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 10, -oy)
+                    card:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 12, -oy)
                     card:SetSize(innerW, cardH)
                     card.hover:Hide()
                     card:Show()
-                    oy = oy + cardH + 5
+                    oy = oy + cardH + cardGap
                 else
                     card.optionData = nil
                     card:Hide()
                 end
             end
 
+            -- If total cards are taller than the map-aligned reach, grow BOTH drawers together cleanly
+            local neededH = oy + 26
+            if neededH > speechH then
+                speechH = clamp(neededH, speechH, math.max(400, screenH * 0.78))
+                frame:SetHeight(speechH)
+            end
+
+            optFrame.footer:SetWidth(innerW)
             optFrame.footer:Show()
-            local optH = clamp(oy + 20, math.min(speechH, 86), math.max(240, screenH * 0.58))
+            -- Exact same BOTTOM (Chat Box top) and TOP (Map top) as Squancher's drawer!
             optFrame:ClearAllPoints()
-            optFrame:SetPoint("TOPLEFT", frame, "TOPRIGHT", 6, 0)
-            optFrame:SetSize(optW, optH)
+            optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, 0)
+            optFrame:SetSize(optW, speechH)
         else
             for i = 1, MAX_OPTIONS do
                 optionCards[i].optionData = nil
@@ -2117,7 +2719,8 @@ function ns:ShowCompanionPanel(specOrJson)
         end
     end
 
-    -- Glide options wing gracefully out of the right edge of Squancher's speech bubble
+    -- Mirror MapDrawer:Opened() — after Squancher's drawer pulls up to Map top,
+    -- slide the right-side options & output drawer smoothly out to meet the Map.
     if companionOptionsFrame then
         if shownCount > 0 then
             companionOptionsFrame:SetAlpha(1)
@@ -2127,13 +2730,15 @@ function ns:ShowCompanionPanel(specOrJson)
                 end
                 companionOptionsFrame:Show()
                 if ns.DrawerMotion and ns.DrawerMotion.Open then
+                    local delay = wasShown and 0.04
+                        or ((ns.DrawerMotion.Unfold and ns.DrawerMotion:Unfold()) or 0.16)
                     ns.DrawerMotion:Open(
                         companionOptionsFrame,
                         frame,
                         companionOptionsFrame,
                         "compact",
                         "right",
-                        wasShown and 0.04 or 0.14
+                        delay
                     )
                 end
             end
