@@ -35,12 +35,42 @@ local CONST = {
     FADE_OUT_S = 0.45,
     DEMO_DURATION_S = 6.0,
 
-    MAX_BRANCHES = 6,
-    MAX_SATELLITES = 14,
-    MAX_CROSS_LINKS = 16,
-    MAX_COMETS = 6,
+    MAX_BRANCHES = 8,
+    MAX_SATELLITES = 20,
+    MAX_CROSS_LINKS = 24,
+    MAX_COMETS = 8,
     MAX_PULSE_RINGS = 3,
-    ORBIT_SEGMENTS = 24,
+    SHELL_SEGMENTS = 24,
+
+    CAM_DIST = 2.65,
+    ROUTE_SWEEP_S = 0.55,
+    ROUTE_SEG1_END = 0.48,
+    ARRIVAL_BLOOM_S = 0.65,
+
+    CORE_PLASMA_RGB = { 0.78, 0.95, 1.00 },
+    CORE_EMBER_RGB  = { 0.98, 0.42, 0.20 },
+    SHELL_AQUA_RGB  = { 0.78, 1.00, 0.94 },
+
+    OP_ACCENTS = {
+        search   = { 0.40, 0.91, 0.98 },
+        tool     = { 0.77, 0.71, 0.99 },
+        speaking = { 0.98, 0.75, 0.14 },
+        done     = { 0.43, 0.91, 0.72 },
+        error    = { 0.98, 0.44, 0.52 },
+    },
+
+    DEFAULT_SKILLS = {
+        { id = "wow.state",           label = "Character State",    aliases = { "state", "snapshot", "world snapshot" } },
+        { id = "wow.panel",           label = "Option Panel",       aliases = { "choices", "panel", "options" } },
+        { id = "wow.waypoint",        label = "3D Waypoint",        aliases = { "waypoint", "pin" } },
+        { id = "wow.chat",            label = "In-World Chat",      aliases = { "chat", "say", "party" } },
+        { id = "observations.recall", label = "Memory Recall",      aliases = { "recall", "memory" } },
+        { id = "observations.retain", label = "Memory Retain",      aliases = { "retain", "remember" } },
+        { id = "mcp.call",            label = "World Lookup (MCP)", aliases = { "mcp", "lookup", "search" } },
+        { id = "mcp.inspect",         label = "MCP Inspect",        aliases = { "inspect" } },
+        { id = "vault.read",          label = "Read Dossier",       aliases = { "dossier", "read" } },
+        { id = "vault.search",        label = "Search Knowledge",   aliases = { "knowledge search" } },
+    },
 
     TIP_WIDTH = 320,
     TIP_MAX_ROWS = 8,
@@ -441,6 +471,17 @@ function U.drawEdge(prim, anchor, x1, y1, x2, y2, thickness, r, g, b, a, additiv
     tex:Show()
 end
 
+function U.setEdgeLayer(prim, layer, subLevel)
+    if prim and prim.obj and prim.obj.SetDrawLayer then
+        local sub = subLevel or 0
+        if prim.layer ~= layer or prim.subLevel ~= sub then
+            prim.obj:SetDrawLayer(layer, sub)
+            prim.layer = layer
+            prim.subLevel = sub
+        end
+    end
+end
+
 function U.hideEdge(prim)
     if prim and prim.obj then
         prim.obj:Hide()
@@ -493,23 +534,38 @@ Graph = {
     overlay = nil,
     pip = nil,
     canvas = nil,
+    nodeLayer = nil,
+    fxLayer = nil,
     size = CONST.DEFAULT_MAP_SIZE,
+    sphereR = 56,
     centerOffsetY = -1.5,
 
     nodes = {},
+    nodeById = {},
     nodeByKey = {},
+    aliasToId = {},
     edges = {},
     nodeSprites = {},
     edgePrims = {},
+    beamPrims = {},
     orbitPrims = {},
     comets = {},
     pulseRings = {},
 
+    -- Chronological Action Trace route sweep timestamps (cleared per turn / listening reset)
+    routeStartAt = {},
+    lastRouteTurnId = nil,
+    lastRouteStateKey = nil,
+
     -- Reusable per-frame scratch tables (zero GC churn)
-    activeNodeSet = {},
-    activeEdgeSet = {},
-    activeTargets = {},
-    satNodes = {},
+    depthOrder = {},
+    activeRoutes = {},
+    activeRouteKeys = {},
+    activeNodeIgnite = {},
+    activeNodeAccent = {},
+    activeNodeArrivalAt = {},
+    activeTrunkBeams = {},
+    activeTrunkOrder = {},
 }
 
 Tip = {
@@ -642,6 +698,11 @@ local function buildEffectiveSnapshot(now)
     local vsKey = Demo.activity and Demo.activity.status or Demo.voiceState or "thinking"
     local r, g, b = U.stateColor(vsKey, nil)
     return {
+        graph = base.graph,
+        feed = base.feed,
+        skills = base.skills,
+        people = base.people,
+        generatedAt = base.generatedAt,
         branches = (type(base.branches) == "table" and #base.branches > 0) and base.branches or CONST.FALLBACK_BRANCHES,
         articles = (type(base.articles) == "table" and #base.articles > 0) and base.articles or nil,
         links = (type(base.links) == "table" and #base.links > 0) and base.links or CONST.FALLBACK_LINKS,
@@ -695,6 +756,20 @@ local function pickDemoRefs()
     local snap = fetchUpstreamSnapshot()
     local refs = {}
     local seenBranch = {}
+    local feedGraph = snap and ((type(snap.graph) == "table" and snap.graph)
+        or (type(snap.feed) == "table" and type(snap.feed.graph) == "table" and snap.feed.graph)) or nil
+    if feedGraph and type(feedGraph.nodes) == "table" then
+        for i = 1, #feedGraph.nodes do
+            local n = feedGraph.nodes[i]
+            if type(n) == "table" and n.kind == "article" and n.id and #refs < 4 then
+                local bKey = n.branch or n.parent or ""
+                if not seenBranch[bKey] then
+                    seenBranch[bKey] = true
+                    refs[#refs + 1] = n.id
+                end
+            end
+        end
+    end
     local branches = (snap and type(snap.branches) == "table" and #snap.branches > 0) and snap.branches or CONST.FALLBACK_BRANCHES
     for i = 1, #branches do
         local br = branches[i]
@@ -911,6 +986,8 @@ function Demo.start()
     Demo.refs = pickDemoRefs()
     State.dismissedTurnKey = nil
     State.turnStartAt = now
+    U.wipeTable(Graph.routeStartAt)
+    Graph.lastRouteTurnId = Demo.turnId
     applyDemoStage(1, now)
     Mini:OnSnapshotChanged()
 end
@@ -966,261 +1043,755 @@ end
 -- Part A: Minimap Live Thinking Knowledge Graph UI & Layout
 -- ---------------------------------------------------------------------------
 
-local function computeGraphSignature(branches, links, size)
-    local parts = { tostring(math.floor((size or CONST.DEFAULT_MAP_SIZE) + 0.5)) }
+local GOLDEN_ANGLE = 2.399963229728653
+
+local function fibonacciSphereDir(index, total)
+    local n = math.max(1, total)
+    local y = 1.0 - ((index - 0.5) / n) * 2.0
+    local r = math.sqrt(math.max(0, 1.0 - y * y))
+    local theta = (index - 1) * GOLDEN_ANGLE
+    return math.cos(theta) * r, y, math.sin(theta) * r
+end
+
+local function fibonacciConePoint(ux, uy, uz, index, total, shellR)
+    -- Orthonormal tangent basis (t1, t2) around unit axis (ux, uy, uz)
+    local rx, ry, rz = 0, 1, 0
+    if math.abs(uy) > 0.88 then
+        rx, ry, rz = 1, 0, 0
+    end
+    local t1x = ry * uz - rz * uy
+    local t1y = rz * ux - rx * uz
+    local t1z = rx * uy - ry * ux
+    local t1Len = math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z)
+    if t1Len < 1e-6 then t1Len = 1 end
+    t1x, t1y, t1z = t1x / t1Len, t1y / t1Len, t1z / t1Len
+
+    local t2x = uy * t1z - uz * t1y
+    local t2y = uz * t1x - ux * t1z
+    local t2z = ux * t1y - uy * t1x
+
+    local frac = (total <= 1) and 0.35 or ((index - 0.5) / total)
+    local spread = 0.24 + 0.34 * math.sqrt(frac)
+    local angle = (index - 1) * GOLDEN_ANGLE
+    local cosS, sinS = math.cos(spread), math.sin(spread)
+    local cosA, sinA = math.cos(angle), math.sin(angle)
+
+    local dx = ux * cosS + (t1x * cosA + t2x * sinA) * sinS
+    local dy = uy * cosS + (t1y * cosA + t2y * sinA) * sinS
+    local dz = uz * cosS + (t1z * cosA + t2z * sinA) * sinS
+    local dLen = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if dLen < 1e-6 then dLen = 1 end
+    local rad = shellR or 0.95
+    return (dx / dLen) * rad, (dy / dLen) * rad, (dz / dLen) * rad
+end
+
+local function computeCrossArcMidpoint(a, b)
+    local ax, ay, az = a.x or 0, a.y or 0, a.z or 0
+    local bx, by, bz = b.x or 0, b.y or 0, b.z or 0
+    local rA = math.sqrt(ax * ax + ay * ay + az * az)
+    local rB = math.sqrt(bx * bx + by * by + bz * bz)
+    local targetR = math.max(0.72, math.max(rA, rB) * 1.04)
+
+    local mx, my, mz = (ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5
+    local mLen = math.sqrt(mx * mx + my * my + mz * mz)
+    if mLen < 0.08 then
+        -- Nearly antipodal: lift along a deterministic orthogonal direction
+        mx, my, mz = -ay, ax, 0.35
+        mLen = math.sqrt(mx * mx + my * my + mz * mz)
+        if mLen < 1e-6 then
+            mx, my, mz, mLen = 0, 1, 0, 1
+        end
+    end
+    local s = targetR / mLen
+    return mx * s, my * s, mz * s
+end
+
+local function extractGraphData(snap)
+    if type(snap) ~= "table" then return nil end
+    if type(snap.graph) == "table" and type(snap.graph.nodes) == "table" and #snap.graph.nodes > 0 then
+        return snap.graph
+    end
+    if type(snap.feed) == "table" and type(snap.feed.graph) == "table"
+        and type(snap.feed.graph.nodes) == "table" and #snap.feed.graph.nodes > 0 then
+        return snap.feed.graph
+    end
+    return nil
+end
+
+local function extractBranchRGB(br)
+    local r = U.safeNum(br.r)
+    local g = U.safeNum(br.g)
+    local b = U.safeNum(br.b)
+    if not (r and g and b) and type(br.color) == "table" then
+        r = U.safeNum(br.color[1] or br.color.r)
+        g = U.safeNum(br.color[2] or br.color.g)
+        b = U.safeNum(br.color[3] or br.color.b)
+    end
+    return r or 0.42, g or 0.78, b or 0.96
+end
+
+local function computeGraphSignature(snap, feedGraph, size)
+    local sizeKey = tostring(math.floor((size or CONST.DEFAULT_MAP_SIZE) + 0.5))
+    if feedGraph then
+        local nodes = feedGraph.nodes
+        local edges = type(feedGraph.edges) == "table" and feedGraph.edges or {}
+        local firstId = nodes[1] and tostring(nodes[1].id or "") or ""
+        local lastId = nodes[#nodes] and tostring(nodes[#nodes].id or "") or ""
+        local genAt = type(snap) == "table" and tostring(snap.generatedAt or (snap.feed and snap.feed.generatedAt) or "") or ""
+        return table.concat({ "G3D", sizeKey, tostring(#nodes), tostring(#edges), firstId, lastId, genAt }, "|")
+    end
+    local branches = (type(snap) == "table" and type(snap.branches) == "table" and #snap.branches > 0)
+        and snap.branches or CONST.FALLBACK_BRANCHES
+    local links = (type(snap) == "table" and type(snap.links) == "table" and #snap.links > 0)
+        and snap.links or ((branches == CONST.FALLBACK_BRANCHES) and CONST.FALLBACK_LINKS or {})
+    local skills = type(snap) == "table" and (snap.skills or (snap.feed and snap.feed.skills)) or nil
+    local people = type(snap) == "table" and (snap.people or (snap.feed and snap.feed.people)) or nil
+    local parts = { "F3D", sizeKey }
     local bCount = math.min(#branches, CONST.MAX_BRANCHES)
     for i = 1, bCount do
         local br = branches[i]
         parts[#parts + 1] = tostring(br.id or i) .. ":" .. tostring(type(br.articles) == "table" and #br.articles or 0)
     end
+    parts[#parts + 1] = "S" .. tostring(type(skills) == "table" and #skills or 0)
+    parts[#parts + 1] = "P" .. tostring(type(people) == "table" and #people or 0)
     parts[#parts + 1] = "L" .. tostring(type(links) == "table" and #links or 0)
     return table.concat(parts, "|")
 end
 
+local function addAlias(rawKey, nodeId, preferOverride)
+    local k = string.lower(U.trim(rawKey))
+    if k == "" then return end
+    if preferOverride or not Graph.aliasToId[k] then
+        Graph.aliasToId[k] = nodeId
+    end
+    local norm = k:gsub("[_%-%.]+", " "):gsub("%s+", " ")
+    norm = U.trim(norm)
+    if norm ~= "" and norm ~= k and not Graph.aliasToId[norm] then
+        Graph.aliasToId[norm] = nodeId
+    end
+end
+
 local function registerNodeLookup(node)
-    if not node then return end
-    if node.id then
-        Graph.nodeByKey[node.id] = node
-        Graph.nodeByKey[string.lower(tostring(node.id))] = node
+    if not node or not node.id then return end
+    local id = tostring(node.id)
+    Graph.nodeById[id] = node
+    Graph.nodeByKey[id] = node
+    Graph.nodeByKey[string.lower(id)] = node
+
+    addAlias(id, id, true)
+    local prefixStripped = id:match("^[%a]+:(.+)$")
+    if prefixStripped and prefixStripped ~= "" then
+        addAlias(prefixStripped, id, false)
+    end
+    if node.label and node.label ~= "" then
+        addAlias(node.label, id, false)
     end
     if node.ref and node.ref ~= "" then
         Graph.nodeByKey[node.ref] = node
-        Graph.nodeByKey[string.lower(tostring(node.ref))] = node
-        local short = string.lower(U.shortRefName(node.ref))
-        if short ~= "" and not Graph.nodeByKey[short] then
-            Graph.nodeByKey[short] = node
+        addAlias(node.ref, id, false)
+        addAlias(U.shortRefName(node.ref), id, false)
+    end
+    if node.depth and node.depth >= 2 then
+        local shortId = U.shortRefName(id)
+        if shortId ~= "" then
+            addAlias(shortId, id, false)
         end
     end
-    if node.id and node.kind == "sat" then
-        local shortId = string.lower(U.shortRefName(node.id))
-        if shortId ~= "" and not Graph.nodeByKey[shortId] then
-            Graph.nodeByKey[shortId] = node
+    if type(node.aliases) == "table" then
+        for i = 1, #node.aliases do
+            addAlias(node.aliases[i], id, false)
         end
     end
 end
 
-local function rebuildMiniGraphLayout(snap)
-    local branches = (type(snap) == "table" and type(snap.branches) == "table" and #snap.branches > 0)
-        and snap.branches or CONST.FALLBACK_BRANCHES
-    local links = (type(snap) == "table" and type(snap.links) == "table" and #snap.links > 0)
-        and snap.links or ((branches == CONST.FALLBACK_BRANCHES) and CONST.FALLBACK_LINKS or {})
-
-    local size = Graph.size or CONST.DEFAULT_MAP_SIZE
-    local sig = computeGraphSignature(branches, links, size)
-    if sig == State.graphSignature and #Graph.nodes > 0 then
-        return
+local function resolveTargetNode(rawKey)
+    local trimmed = U.trim(rawKey)
+    if trimmed == "" then return nil end
+    local direct = Graph.nodeById[trimmed] or Graph.nodeByKey[trimmed]
+    if direct and direct.id ~= "__core__" then
+        return direct
     end
-    State.graphSignature = sig
+    local low = string.lower(trimmed)
+    local mappedId = Graph.aliasToId[low]
+        or Graph.aliasToId["skill:" .. low]
+        or Graph.aliasToId["person:" .. low]
+        or Graph.aliasToId["branch:" .. low]
+    if not mappedId then
+        local stripped = low:gsub("%.md$", "")
+        local short = string.lower(U.shortRefName(stripped))
+        mappedId = Graph.aliasToId[stripped] or Graph.aliasToId[short]
+        if not mappedId and short ~= "" then
+            local shortNorm = U.trim(short:gsub("[_%-%.]+", " "):gsub("%s+", " "))
+            mappedId = Graph.aliasToId[shortNorm]
+        end
+    end
+    if not mappedId then
+        local norm = U.trim(low:gsub("[_%-%.]+", " "):gsub("%s+", " "))
+        mappedId = Graph.aliasToId[norm]
+    end
+    local node = mappedId and Graph.nodeById[mappedId] or nil
+    if node and node.id ~= "__core__" then
+        return node
+    end
+    return nil
+end
 
-    U.wipeTable(Graph.nodes)
-    U.wipeTable(Graph.nodeByKey)
-    U.wipeTable(Graph.edges)
-    U.wipeTable(Graph.satNodes)
+local function minimapNodeSize(kind, depth, rawRadius)
+    if kind == "core" or depth == 0 then
+        return 14.5
+    end
+    local r = U.safeNum(rawRadius)
+    if kind == "branch" or depth == 1 then
+        if r then
+            if r <= 2.2 then
+                return U.clamp(7.8 * r, 6.4, 9.4)
+            end
+            return U.clamp(r * 0.62, 6.4, 9.4)
+        end
+        return 7.8
+    end
+    local base = (kind == "skill" or kind == "person") and 5.0 or 4.6
+    if r then
+        if r <= 2.2 then
+            return U.clamp(base * r, 3.6, 6.0)
+        end
+        return U.clamp(r * 0.56, 3.6, 6.0)
+    end
+    return base
+end
 
-    local half = size * 0.5
-    local availHalfH = math.max(36, (size - CONST.HUD_TOP_H - CONST.HUD_BOT_H) * 0.5)
-    local innerR = math.min(half * 0.36, availHalfH * 0.48)
-    local outerR = math.min(half * 0.72, availHalfH - 7)
-    local rr, rg, rb = U.rimRGB()
+local function loadMiniGraphFromSpec(feedGraph, snap)
+    local rawNodes = feedGraph.nodes
+    local rawEdges = type(feedGraph.edges) == "table" and feedGraph.edges or {}
+    local hasCore = false
+    local missingPosIdx = 0
+    local totalRaw = math.max(1, #rawNodes)
 
-    -- Center Core Node
+    for i = 1, #rawNodes do
+        local rn = rawNodes[i]
+        if type(rn) == "table" and rn.id then
+            local id = tostring(rn.id)
+            local kind = string.lower(U.trim(rn.kind or ""))
+            if id == "__core__" or kind == "core" then
+                kind = "core"
+                hasCore = true
+            elseif kind == "" then
+                kind = (rn.depth == 1) and "branch" or "article"
+            end
+            local depth = U.safeNum(rn.depth)
+            if not depth then
+                depth = (kind == "core") and 0 or ((kind == "branch") and 1 or 2)
+            end
+
+            local x, y, z = U.safeNum(rn.x), U.safeNum(rn.y), U.safeNum(rn.z)
+            if kind == "core" then
+                x, y, z = 0, 0, 0
+            elseif not (x and y and z) then
+                missingPosIdx = missingPosIdx + 1
+                local dx, dy, dz = fibonacciSphereDir(missingPosIdx, totalRaw)
+                local rad = (depth == 1) and 0.54 or 0.94
+                x, y, z = dx * rad, dy * rad, dz * rad
+            else
+                local len = math.sqrt(x * x + y * y + z * z)
+                if len > 1.04 then
+                    local inv = 1.0 / len
+                    x, y, z = x * inv, y * inv, z * inv
+                end
+            end
+
+            local cr, cg, cb = U.safeNum(rn.r), U.safeNum(rn.g), U.safeNum(rn.b)
+            if kind == "core" then
+                cr = cr or CONST.CORE_PLASMA_RGB[1]
+                cg = cg or CONST.CORE_PLASMA_RGB[2]
+                cb = cb or CONST.CORE_PLASMA_RGB[3]
+            else
+                cr, cg, cb = cr or 0.44, cg or 0.80, cb or 0.96
+            end
+
+            local parentId = rn.parent or rn.parentId
+            if kind ~= "core" and (not parentId or parentId == "") then
+                if depth == 1 then
+                    parentId = "__core__"
+                elseif rn.branch and rn.branch ~= "" then
+                    parentId = "branch:" .. tostring(rn.branch)
+                end
+            end
+
+            local node = {
+                id = id,
+                ref = rn.ref or ((kind == "article") and id or nil),
+                label = U.cleanLine(rn.label) ~= "" and U.cleanLine(rn.label) or U.shortRefName(id),
+                kind = kind,
+                branch = rn.branch,
+                depth = depth,
+                x = x,
+                y = y,
+                z = z,
+                r = cr,
+                g = cg,
+                b = cb,
+                size = minimapNodeSize(kind, depth, rn.radius),
+                parentId = parentId,
+                aliases = type(rn.aliases) == "table" and rn.aliases or nil,
+            }
+            Graph.nodes[#Graph.nodes + 1] = node
+            registerNodeLookup(node)
+        end
+    end
+
+    if not hasCore then
+        local compName = (type(snap) == "table" and U.trim(snap.companionName)) or State.lastCompanionName or "Squancher"
+        local core = {
+            id = "__core__",
+            label = compName,
+            kind = "core",
+            depth = 0,
+            x = 0,
+            y = 0,
+            z = 0,
+            r = CONST.CORE_PLASMA_RGB[1],
+            g = CONST.CORE_PLASMA_RGB[2],
+            b = CONST.CORE_PLASMA_RGB[3],
+            size = 14.5,
+            parentId = nil,
+            aliases = { "core", string.lower(compName) },
+        }
+        table.insert(Graph.nodes, 1, core)
+        registerNodeLookup(core)
+    end
+
+    -- Edges from feed.graph
+    local seenEdge = {}
+    local crossCount = 0
+    for i = 1, #rawEdges do
+        local re = rawEdges[i]
+        if type(re) == "table" then
+            local aKey = re.a or re.source or re.from
+            local bKey = re.b or re.target or re.to
+            local na = aKey and (Graph.nodeById[aKey] or Graph.nodeByKey[aKey]) or nil
+            local nb = bKey and (Graph.nodeById[bKey] or Graph.nodeByKey[bKey]) or nil
+            if na and nb and na ~= nb then
+                local ek = string.lower(U.trim(re.kind or "taxonomy"))
+                if ek == "cross" then
+                    if crossCount < CONST.MAX_CROSS_LINKS and na.kind ~= "core" and nb.kind ~= "core" then
+                        local k1 = (na.id < nb.id) and (na.id .. "~" .. nb.id) or (nb.id .. "~" .. na.id)
+                        if not seenEdge[k1] then
+                            seenEdge[k1] = true
+                            crossCount = crossCount + 1
+                            local mx, my, mz = computeCrossArcMidpoint(na, nb)
+                            Graph.edges[#Graph.edges + 1] = {
+                                from = na.id,
+                                to = nb.id,
+                                kind = "cross",
+                                subkind = "cross",
+                                r = 0.42,
+                                g = 0.74,
+                                b = 0.90,
+                                mx = mx,
+                                my = my,
+                                mz = mz,
+                            }
+                        end
+                    end
+                else
+                    local fromNode, toNode = na, nb
+                    if (nb.depth or 2) < (na.depth or 2) then
+                        fromNode, toNode = nb, na
+                    end
+                    local kTax = fromNode.id .. "->" .. toNode.id
+                    if not seenEdge[kTax] then
+                        seenEdge[kTax] = true
+                        Graph.edges[#Graph.edges + 1] = {
+                            from = fromNode.id,
+                            to = toNode.id,
+                            kind = "taxonomy",
+                            subkind = (fromNode.kind == "core") and "core_branch" or "branch_leaf",
+                            r = toNode.r,
+                            g = toNode.g,
+                            b = toNode.b,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    -- Ensure every non-core node with a parentId has its taxonomy spoke connected
+    for i = 1, #Graph.nodes do
+        local node = Graph.nodes[i]
+        if node.kind ~= "core" and node.parentId then
+            local parent = Graph.nodeById[node.parentId]
+            if parent and parent ~= node then
+                local kTax = parent.id .. "->" .. node.id
+                if not seenEdge[kTax] then
+                    seenEdge[kTax] = true
+                    Graph.edges[#Graph.edges + 1] = {
+                        from = parent.id,
+                        to = node.id,
+                        kind = "taxonomy",
+                        subkind = (parent.kind == "core") and "core_branch" or "branch_leaf",
+                        r = node.r,
+                        g = node.g,
+                        b = node.b,
+                    }
+                end
+            end
+        end
+    end
+end
+
+local function buildMiniGraphFromFeed(snap)
+    local rawBranches = (type(snap) == "table" and type(snap.branches) == "table" and #snap.branches > 0)
+        and snap.branches or CONST.FALLBACK_BRANCHES
+    local rawLinks = (type(snap) == "table" and type(snap.links) == "table" and #snap.links > 0)
+        and snap.links or ((rawBranches == CONST.FALLBACK_BRANCHES) and CONST.FALLBACK_LINKS or {})
+    local rawSkills = (type(snap) == "table" and (
+        (type(snap.skills) == "table" and #snap.skills > 0 and snap.skills)
+        or (type(snap.feed) == "table" and type(snap.feed.skills) == "table" and #snap.feed.skills > 0 and snap.feed.skills)
+    )) or CONST.DEFAULT_SKILLS
+    local rawPeople = (type(snap) == "table" and (
+        (type(snap.people) == "table" and #snap.people > 0 and snap.people)
+        or (type(snap.feed) == "table" and type(snap.feed.people) == "table" and #snap.feed.people > 0 and snap.feed.people)
+    )) or {}
+
+    local compName = (type(snap) == "table" and U.trim(snap.companionName)) or State.lastCompanionName or "Squancher"
+
+    -- Core node at origin
     local core = {
         id = "__core__",
+        label = compName,
         kind = "core",
+        depth = 0,
         x = 0,
         y = 0,
-        r = rr,
-        g = rg,
-        b = rb,
-        size = 15,
+        z = 0,
+        r = CONST.CORE_PLASMA_RGB[1],
+        g = CONST.CORE_PLASMA_RGB[2],
+        b = CONST.CORE_PLASMA_RGB[3],
+        size = 14.5,
+        parentId = nil,
+        aliases = { "core", string.lower(compName) },
     }
     Graph.nodes[#Graph.nodes + 1] = core
-    Graph.nodeByKey["__core__"] = core
+    registerNodeLookup(core)
 
-    local numBranches = math.min(#branches, CONST.MAX_BRANCHES)
+    -- Collect branches and guarantee branch:skills (and branch:people when people exist)
+    local branchList = {}
+    local hasSkillsBranch = false
+    local hasPeopleBranch = false
+    for i = 1, math.min(#rawBranches, CONST.MAX_BRANCHES) do
+        local br = rawBranches[i]
+        if type(br) == "table" then
+            local bid = tostring(br.id or i)
+            if bid == "skills" then hasSkillsBranch = true end
+            if bid == "people" then hasPeopleBranch = true end
+            branchList[#branchList + 1] = br
+        end
+    end
+    if not hasSkillsBranch then
+        branchList[#branchList + 1] = { id = "skills", label = "Skills", r = 0.72, g = 0.52, b = 1.00, articles = {} }
+    end
+    if not hasPeopleBranch and #rawPeople > 0 then
+        branchList[#branchList + 1] = { id = "people", label = "People & Allies", r = 0.44, g = 0.70, b = 0.98, articles = {} }
+    end
+
+    -- Place branch hubs evenly on a 3D Fibonacci sphere shell (radius 0.54)
+    local numBranches = #branchList
     local branchEntries = {}
+    local entryByBranchId = {}
     for i = 1, numBranches do
-        local br = branches[i]
-        local angle = (math.pi * 0.5) - ((i - 1) / numBranches) * (math.pi * 2)
-        local bx = math.cos(angle) * innerR
-        local by = math.sin(angle) * innerR
-        local brR = U.safeNum(br.r) or 0.42
-        local brG = U.safeNum(br.g) or 0.76
-        local brB = U.safeNum(br.b) or 0.96
-        local hubId = "branch:" .. tostring(br.id or i)
+        local br = branchList[i]
+        local bid = tostring(br.id or i)
+        local ux, uy, uz = fibonacciSphereDir(i, numBranches)
+        local brR, brG, brB = extractBranchRGB(br)
+        local hubId = "branch:" .. bid
         local hub = {
             id = hubId,
-            branchId = br.id,
+            branch = bid,
             kind = "branch",
-            label = br.label or tostring(br.id or i),
-            x = bx,
-            y = by,
+            depth = 1,
+            label = U.cleanLine(br.label) ~= "" and U.cleanLine(br.label) or bid,
+            x = ux * 0.54,
+            y = uy * 0.54,
+            z = uz * 0.54,
+            ux = ux,
+            uy = uy,
+            uz = uz,
             r = brR,
             g = brG,
             b = brB,
-            size = 8.5,
+            size = 7.8,
             parentId = "__core__",
-            angle = angle,
+            aliases = { bid, br.label },
         }
         Graph.nodes[#Graph.nodes + 1] = hub
         registerNodeLookup(hub)
         Graph.edges[#Graph.edges + 1] = {
             from = "__core__",
             to = hubId,
-            kind = "core_branch",
+            kind = "taxonomy",
+            subkind = "core_branch",
             r = brR,
             g = brG,
             b = brB,
         }
-        branchEntries[i] = {
+        local entry = {
             hub = hub,
             source = br,
-            picked = {},
+            leaves = {},
             cursor = 1,
         }
+        branchEntries[i] = entry
+        entryByBranchId[bid] = entry
     end
 
-    -- Distribute up to MAX_SATELLITES evenly across branches via round-robin
-    local totalSats = 0
+    -- Gather article leaves via round-robin across non-skills branches
+    local totalArts = 0
     local progressed = true
-    while totalSats < CONST.MAX_SATELLITES and progressed do
+    while totalArts < CONST.MAX_SATELLITES and progressed do
         progressed = false
         for i = 1, numBranches do
-            if totalSats >= CONST.MAX_SATELLITES then break end
+            if totalArts >= CONST.MAX_SATELLITES then break end
             local entry = branchEntries[i]
-            local arts = type(entry.source.articles) == "table" and entry.source.articles or nil
-            if arts and entry.cursor <= #arts then
-                entry.picked[#entry.picked + 1] = arts[entry.cursor]
-                entry.cursor = entry.cursor + 1
-                totalSats = totalSats + 1
-                progressed = true
-            end
-        end
-    end
-
-    -- Fallback: if branches had no nested .articles array, bucket snap.articles by branch
-    if totalSats == 0 and type(snap) == "table" and type(snap.articles) == "table" then
-        local byBranch = {}
-        for i = 1, numBranches do
-            local bid = branchEntries[i].hub.branchId
-            if bid then byBranch[bid] = branchEntries[i] end
-        end
-        for i = 1, #snap.articles do
-            if totalSats >= CONST.MAX_SATELLITES then break end
-            local art = snap.articles[i]
-            if type(art) == "table" then
-                local entry = (art.branch and byBranch[art.branch]) or branchEntries[((totalSats) % numBranches) + 1]
-                if entry then
-                    entry.picked[#entry.picked + 1] = art
-                    totalSats = totalSats + 1
+            if entry.hub.branch ~= "skills" then
+                local arts = type(entry.source.articles) == "table" and entry.source.articles or nil
+                if arts and entry.cursor <= #arts then
+                    local art = arts[entry.cursor]
+                    entry.cursor = entry.cursor + 1
+                    if type(art) == "table" then
+                        local aid = tostring(art.id or art.ref or (entry.hub.id .. ":art:" .. entry.cursor))
+                        entry.leaves[#entry.leaves + 1] = {
+                            id = aid,
+                            ref = art.ref or art.id,
+                            label = U.cleanLine(art.title) ~= "" and U.cleanLine(art.title) or U.shortRefName(aid),
+                            kind = "article",
+                            aliases = { U.shortRefName(aid), art.title },
+                        }
+                        totalArts = totalArts + 1
+                        progressed = true
+                    end
                 end
             end
         end
     end
 
-    -- Place satellite nodes along outer constellation ring
-    local sectorSpan = (math.pi * 2 / math.max(1, numBranches)) * 0.76
-    for i = 1, numBranches do
-        local entry = branchEntries[i]
-        local hub = entry.hub
-        local count = #entry.picked
-        for j = 1, count do
-            local art = entry.picked[j]
-            local frac = (count == 1) and 0.5 or ((j - 1) / (count - 1))
-            local angle = hub.angle + (frac - 0.5) * sectorSpan
-            local stagger = (count >= 3 and (j % 2 == 0)) and 0.93 or 1.0
-            local rad = outerR * stagger
-            local satId = tostring(art.id or art.ref or (hub.id .. ":sat:" .. j))
-            local sat = {
-                id = satId,
-                ref = art.ref or art.id,
-                kind = "sat",
-                label = art.title or U.shortRefName(satId),
-                x = math.cos(angle) * rad,
-                y = math.sin(angle) * rad,
-                r = hub.r,
-                g = hub.g,
-                b = hub.b,
-                size = 6.2,
-                parentId = hub.id,
-            }
-            Graph.nodes[#Graph.nodes + 1] = sat
-            Graph.satNodes[#Graph.satNodes + 1] = sat
-            registerNodeLookup(sat)
-            Graph.edges[#Graph.edges + 1] = {
-                from = hub.id,
-                to = sat.id,
-                kind = "branch_sat",
-                r = hub.r,
-                g = hub.g,
-                b = hub.b,
-            }
+    -- Fallback: bucket top-level snap.articles if branches carried no nested .articles
+    if totalArts == 0 and type(snap) == "table" and type(snap.articles) == "table" then
+        for i = 1, #snap.articles do
+            if totalArts >= CONST.MAX_SATELLITES then break end
+            local art = snap.articles[i]
+            if type(art) == "table" then
+                local entry = (art.branch and entryByBranchId[art.branch]) or branchEntries[(totalArts % numBranches) + 1]
+                if entry then
+                    local aid = tostring(art.id or art.ref or (entry.hub.id .. ":art:" .. i))
+                    entry.leaves[#entry.leaves + 1] = {
+                        id = aid,
+                        ref = art.ref or art.id,
+                        label = U.cleanLine(art.title) ~= "" and U.cleanLine(art.title) or U.shortRefName(aid),
+                        kind = "article",
+                        aliases = { U.shortRefName(aid), art.title },
+                    }
+                    totalArts = totalArts + 1
+                end
+            end
         end
     end
 
-    -- Subtle cross-link threads between visible satellites
-    local crossCount = 0
-    for i = 1, #links do
-        if crossCount >= CONST.MAX_CROSS_LINKS then break end
-        local lnk = links[i]
-        if type(lnk) == "table" then
-            local s = lnk.source and (Graph.nodeByKey[lnk.source] or Graph.nodeByKey[string.lower(tostring(lnk.source))])
-            local t = lnk.target and (Graph.nodeByKey[lnk.target] or Graph.nodeByKey[string.lower(tostring(lnk.target))])
-            if s and t and s ~= t and s.kind == "sat" and t.kind == "sat" then
-                crossCount = crossCount + 1
-                Graph.edges[#Graph.edges + 1] = {
-                    from = s.id,
-                    to = t.id,
-                    kind = "cross",
-                    r = 0.36,
-                    g = 0.58,
-                    b = 0.84,
+    -- Attach equipped skills under branch:skills
+    local skillsEntry = entryByBranchId["skills"]
+    if skillsEntry and type(rawSkills) == "table" then
+        local seenSkill = {}
+        for i = 1, math.min(#rawSkills, 12) do
+            local sk = rawSkills[i]
+            local skId = (type(sk) == "table" and U.trim(sk.id or sk.name)) or U.trim(sk)
+            if skId ~= "" and not seenSkill[skId] then
+                seenSkill[skId] = true
+                local skLabel = (type(sk) == "table" and U.cleanLine(sk.label)) or skId
+                local aliases = { skId, skLabel }
+                if type(sk) == "table" and type(sk.aliases) == "table" then
+                    for j = 1, #sk.aliases do
+                        aliases[#aliases + 1] = sk.aliases[j]
+                    end
+                end
+                skillsEntry.leaves[#skillsEntry.leaves + 1] = {
+                    id = "skill:" .. skId,
+                    label = skLabel ~= "" and skLabel or skId,
+                    kind = "skill",
+                    aliases = aliases,
                 }
             end
         end
     end
 
-    -- Refresh static orbital guide rings
-    if Graph.canvas then
-        local segs = CONST.ORBIT_SEGMENTS
-        local lineIdx = 0
-        local rings = { innerR, outerR }
-        local alphas = { 0.12, 0.08 }
-        for rIdx = 1, 2 do
-            local rad = rings[rIdx]
-            local alpha = alphas[rIdx]
-            for s = 0, segs - 1 do
-                local a1 = (s / segs) * math.pi * 2
-                local a2 = ((s + 1) / segs) * math.pi * 2
-                lineIdx = lineIdx + 1
-                local prim = Graph.orbitPrims[lineIdx]
-                if not prim then
-                    prim = U.createEdge(Graph.canvas, "BACKGROUND", 3)
-                    Graph.orbitPrims[lineIdx] = prim
-                end
-                U.drawEdge(
-                    prim, Graph.canvas,
-                    math.cos(a1) * rad, math.sin(a1) * rad + Graph.centerOffsetY,
-                    math.cos(a2) * rad, math.sin(a2) * rad + Graph.centerOffsetY,
-                    0.9, 0.30, 0.54, 0.80, alpha, false
-                )
+    -- Attach top people under branch:people
+    local peopleEntry = entryByBranchId["people"]
+    if peopleEntry and type(rawPeople) == "table" and #rawPeople > 0 then
+        local seenPerson = {}
+        local added = 0
+        for i = 1, #rawPeople do
+            if added >= 8 then break end
+            local p = rawPeople[i]
+            local name = (type(p) == "table" and U.cleanLine(p.name)) or U.cleanLine(p)
+            if name ~= "" and not seenPerson[string.lower(name)] then
+                seenPerson[string.lower(name)] = true
+                added = added + 1
+                peopleEntry.leaves[#peopleEntry.leaves + 1] = {
+                    id = "person:" .. name,
+                    label = name,
+                    kind = "person",
+                    aliases = { name },
+                }
             end
         end
-        for k = lineIdx + 1, #Graph.orbitPrims do
-            U.hideEdge(Graph.orbitPrims[k])
+    end
+
+    -- Project each branch's leaves onto a 3D spherical cone around its branch hub
+    for i = 1, numBranches do
+        local entry = branchEntries[i]
+        local hub = entry.hub
+        local count = #entry.leaves
+        for j = 1, count do
+            local item = entry.leaves[j]
+            local shellR = (j % 2 == 0) and 0.91 or 0.98
+            local lx, ly, lz = fibonacciConePoint(hub.ux, hub.uy, hub.uz, j, count, shellR)
+            local leaf = {
+                id = item.id,
+                ref = item.ref,
+                label = item.label,
+                kind = item.kind,
+                branch = hub.branch,
+                depth = 2,
+                x = lx,
+                y = ly,
+                z = lz,
+                r = hub.r,
+                g = hub.g,
+                b = hub.b,
+                size = minimapNodeSize(item.kind, 2, nil),
+                parentId = hub.id,
+                aliases = item.aliases,
+            }
+            Graph.nodes[#Graph.nodes + 1] = leaf
+            registerNodeLookup(leaf)
+            Graph.edges[#Graph.edges + 1] = {
+                from = hub.id,
+                to = leaf.id,
+                kind = "taxonomy",
+                subkind = "branch_leaf",
+                r = hub.r,
+                g = hub.g,
+                b = hub.b,
+            }
         end
+    end
+
+    -- Cross-links as 3D spherical arcs between non-core nodes
+    local crossCount = 0
+    local seenCross = {}
+    for i = 1, #rawLinks do
+        if crossCount >= CONST.MAX_CROSS_LINKS then break end
+        local lnk = rawLinks[i]
+        if type(lnk) == "table" then
+            local s = resolveTargetNode(lnk.source or lnk.a or lnk.from)
+            local t = resolveTargetNode(lnk.target or lnk.b or lnk.to)
+            if s and t and s ~= t and s.depth >= 2 and t.depth >= 2 then
+                local ck = (s.id < t.id) and (s.id .. "~" .. t.id) or (t.id .. "~" .. s.id)
+                if not seenCross[ck] then
+                    seenCross[ck] = true
+                    crossCount = crossCount + 1
+                    local mx, my, mz = computeCrossArcMidpoint(s, t)
+                    Graph.edges[#Graph.edges + 1] = {
+                        from = s.id,
+                        to = t.id,
+                        kind = "cross",
+                        subkind = "cross",
+                        r = 0.42,
+                        g = 0.74,
+                        b = 0.90,
+                        mx = mx,
+                        my = my,
+                        mz = mz,
+                    }
+                end
+            end
+        end
+    end
+end
+
+local function rebuildMiniGraphLayout(snap)
+    local size = Graph.size or CONST.DEFAULT_MAP_SIZE
+    local half = size * 0.5
+    local availHalfH = math.max(36, (size - CONST.HUD_TOP_H - CONST.HUD_BOT_H) * 0.5)
+    Graph.sphereR = math.max(28, (math.min(half, availHalfH) - 7.5) / 1.08)
+
+    local feedGraph = extractGraphData(snap)
+    local sig = computeGraphSignature(snap, feedGraph, size)
+    if sig == State.graphSignature and #Graph.nodes > 0 then
+        return
+    end
+    State.graphSignature = sig
+
+    U.wipeTable(Graph.nodes)
+    U.wipeTable(Graph.nodeById)
+    U.wipeTable(Graph.nodeByKey)
+    U.wipeTable(Graph.aliasToId)
+    U.wipeTable(Graph.edges)
+    U.wipeTable(Graph.depthOrder)
+
+    if feedGraph then
+        loadMiniGraphFromSpec(feedGraph, snap)
+    else
+        buildMiniGraphFromFeed(snap)
+    end
+end
+
+local function acquireEdgePrim(idx)
+    local prim = Graph.edgePrims[idx]
+    if prim then return prim end
+    prim = U.createEdge(Graph.canvas, "ARTWORK", -3)
+    Graph.edgePrims[idx] = prim
+    return prim
+end
+
+local function acquireBeamPrim(idx)
+    local prim = Graph.beamPrims[idx]
+    if prim then return prim end
+    prim = U.createEdge(Graph.canvas, "OVERLAY", 2)
+    Graph.beamPrims[idx] = prim
+    return prim
+end
+
+local function acquireOrbitPrim(idx)
+    local prim = Graph.orbitPrims[idx]
+    if prim then return prim end
+    prim = U.createEdge(Graph.canvas, "BACKGROUND", 3)
+    Graph.orbitPrims[idx] = prim
+    return prim
+end
+
+local function setSpriteDepthBand(sp, band)
+    if sp.band == band then return end
+    sp.band = band
+    local layer = (band >= 4) and "OVERLAY" or "ARTWORK"
+    local baseSub = ((band % 4) * 4) - 8
+    if sp.glow.SetDrawLayer then
+        sp.glow:SetDrawLayer(layer, baseSub)
+        sp.halo:SetDrawLayer(layer, baseSub + 1)
+        sp.orb:SetDrawLayer(layer, baseSub + 2)
+        sp.crystal:SetDrawLayer(layer, baseSub + 3)
     end
 end
 
 local function acquireNodeSprite(idx)
     local sp = Graph.nodeSprites[idx]
     if sp then return sp end
-    local canvas = Graph.canvas
+    local host = Graph.nodeLayer or Graph.canvas
     sp = {
-        glow = canvas:CreateTexture(nil, "ARTWORK", nil, 0),
-        halo = canvas:CreateTexture(nil, "ARTWORK", nil, 1),
-        orb = canvas:CreateTexture(nil, "ARTWORK", nil, 3),
-        crystal = canvas:CreateTexture(nil, "OVERLAY", nil, 1),
+        band = nil,
+        glow = host:CreateTexture(nil, "ARTWORK", nil, 0),
+        halo = host:CreateTexture(nil, "ARTWORK", nil, 1),
+        orb = host:CreateTexture(nil, "ARTWORK", nil, 2),
+        crystal = host:CreateTexture(nil, "ARTWORK", nil, 3),
     }
     sp.glow:SetTexture(CONST.TEX_GLOW)
     if sp.glow.SetBlendMode then sp.glow:SetBlendMode("ADD") end
@@ -1239,23 +1810,23 @@ end
 local function acquireComet(idx)
     local c = Graph.comets[idx]
     if c then return c end
-    local canvas = Graph.canvas
+    local host = Graph.fxLayer or Graph.canvas
     c = {
-        halo = canvas:CreateTexture(nil, "OVERLAY", nil, 2),
-        tail = canvas:CreateTexture(nil, "OVERLAY", nil, 3),
-        head = canvas:CreateTexture(nil, "OVERLAY", nil, 4),
+        halo = host:CreateTexture(nil, "OVERLAY", nil, 2),
+        tail = host:CreateTexture(nil, "OVERLAY", nil, 3),
+        head = host:CreateTexture(nil, "OVERLAY", nil, 4),
     }
     c.halo:SetTexture(CONST.TEX_GLOW)
     if c.halo.SetBlendMode then c.halo:SetBlendMode("ADD") end
-    c.halo:SetSize(18, 18)
+    c.halo:SetSize(16, 16)
 
     c.tail:SetTexture(CONST.TEX_CIRCLE)
     if c.tail.SetBlendMode then c.tail:SetBlendMode("ADD") end
-    c.tail:SetSize(3.6, 3.6)
+    c.tail:SetSize(3.2, 3.2)
 
     c.head:SetTexture(CONST.TEX_CIRCLE)
     if c.head.SetBlendMode then c.head:SetBlendMode("ADD") end
-    c.head:SetSize(5.4, 5.4)
+    c.head:SetSize(4.8, 4.8)
 
     Graph.comets[idx] = c
     return c
@@ -1264,11 +1835,11 @@ end
 local function acquirePulseRing(idx)
     local ring = Graph.pulseRings[idx]
     if ring then return ring end
-    local canvas = Graph.canvas
-    local tex = canvas:CreateTexture(nil, "ARTWORK", nil, 2)
+    local host = Graph.fxLayer or Graph.canvas
+    local tex = host:CreateTexture(nil, "ARTWORK", nil, 2)
     tex:SetTexture(CONST.TEX_CIRCLE)
     if tex.SetBlendMode then tex:SetBlendMode("ADD") end
-    tex:SetPoint("CENTER", canvas, "CENTER", 0, Graph.centerOffsetY)
+    tex:SetPoint("CENTER", host, "CENTER", 0, Graph.centerOffsetY)
     tex:Hide()
     Graph.pulseRings[idx] = tex
     return tex
@@ -1305,13 +1876,29 @@ local function ensureMinimapOverlay()
     bg:SetColorTexture(0.020, 0.039, 0.071, 0.94)
     overlay.bg = bg
 
-    -- Inner canvas frame (holds radial glow, rings, edges, nodes, comets)
+    -- Inner canvas frame (holds radial glow, glass shell, edges, progressive beams)
     local canvas = CreateFrame("Frame", nil, overlay)
     canvas:SetAllPoints(overlay)
     canvas:EnableMouse(false)
     canvas:SetClipsChildren(true)
     canvas:SetFrameLevel(overlay:GetFrameLevel() + 1)
     Graph.canvas = canvas
+
+    -- Depth-sorted node sprite layer (cleanly above resting edges & beams, below comets/HUD)
+    local nodeLayer = CreateFrame("Frame", nil, overlay)
+    nodeLayer:SetAllPoints(overlay)
+    nodeLayer:EnableMouse(false)
+    nodeLayer:SetClipsChildren(true)
+    nodeLayer:SetFrameLevel(overlay:GetFrameLevel() + 3)
+    Graph.nodeLayer = nodeLayer
+
+    -- Foreground FX layer (pulse rings + real-route comets)
+    local fxLayer = CreateFrame("Frame", nil, overlay)
+    fxLayer:SetAllPoints(overlay)
+    fxLayer:EnableMouse(false)
+    fxLayer:SetClipsChildren(true)
+    fxLayer:SetFrameLevel(overlay:GetFrameLevel() + 4)
+    Graph.fxLayer = fxLayer
 
     local centerGlow = canvas:CreateTexture(nil, "BACKGROUND", nil, 2)
     centerGlow:SetTexture(CONST.TEX_GLOW)
@@ -1516,6 +2103,12 @@ function Mini:SyncToMinimapPanel()
     if Graph.canvas then
         Graph.canvas:SetFrameLevel(overlay:GetFrameLevel() + 1)
     end
+    if Graph.nodeLayer then
+        Graph.nodeLayer:SetFrameLevel(overlay:GetFrameLevel() + 3)
+    end
+    if Graph.fxLayer then
+        Graph.fxLayer:SetFrameLevel(overlay:GetFrameLevel() + 4)
+    end
     if overlay.topBar then
         overlay.topBar:SetFrameLevel(overlay:GetFrameLevel() + 6)
     end
@@ -1628,36 +2221,774 @@ function Mini:RefreshHudText()
     end
 end
 
-local function sampleCometPath(core, hub, target, t)
-    if hub and hub ~= core then
-        if t < 0.44 then
-            local u = t / 0.44
-            return core.x + (hub.x - core.x) * u, core.y + (hub.y - core.y) * u
-        end
-        local u = (t - 0.44) / 0.56
-        return hub.x + (target.x - hub.x) * u, hub.y + (target.y - hub.y) * u
-    end
-    return core.x + (target.x - core.x) * t, core.y + (target.y - core.y) * t
+local function rotate3D(x, y, z, cosY, sinY, cosP, sinP)
+    local x1 = x * cosY + z * sinY
+    local z1 = -x * sinY + z * cosY
+    local y2 = y * cosP - z1 * sinP
+    local z2 = y * sinP + z1 * cosP
+    return x1, y2, z2
 end
 
-local function markActiveRef(rawRef, activeNodeSet, activeEdgeSet, activeTargets)
-    local key = U.trim(rawRef)
-    if key == "" then return end
-    local node = Graph.nodeByKey[key]
-        or Graph.nodeByKey[string.lower(key)]
-        or Graph.nodeByKey[string.lower(U.shortRefName(key))]
-    if node and node.id ~= "__core__" then
-        if not activeNodeSet[node.id] then
-            activeNodeSet[node.id] = true
-            activeTargets[#activeTargets + 1] = node
-        end
-        if node.parentId then
-            activeNodeSet[node.parentId] = true
-            activeEdgeSet["__core__->" .. node.parentId] = true
-            activeEdgeSet[node.parentId .. "->" .. node.id] = true
+local function projectRotated(rx, ry, rz, sphereR, camDist)
+    local persp = camDist / math.max(0.5, camDist - rz)
+    local sx = rx * sphereR * persp
+    local sy = ry * sphereR * persp
+    local depthFade = 0.28 + 0.72 * U.clamp((rz + 1.0) * 0.5, 0, 1)
+    return sx, sy, persp, depthFade
+end
+
+local function sortNodesByDepth(a, b)
+    local za = a.zRot or 0
+    local zb = b.zRot or 0
+    if za ~= zb then
+        return za < zb
+    end
+    return tostring(a.id) < tostring(b.id)
+end
+
+local function stepAccentRGB(st, stateKey)
+    local stState = string.lower(U.trim(st and st.state or ""))
+    local kind = string.lower(U.trim(st and st.kind or ""))
+    if stState == "error" or stState == "failed" or kind == "error" then
+        local c = CONST.OP_ACCENTS.error
+        return c[1], c[2], c[3]
+    elseif stState == "speaking" or stState == "delivering" or kind == "speak" or kind == "speech" or kind == "speaking" then
+        local c = CONST.OP_ACCENTS.speaking
+        return c[1], c[2], c[3]
+    elseif kind == "search" or kind == "read" or kind == "knowledge" or kind == "recall" or kind == "packet" or kind == "lookup" then
+        local c = CONST.OP_ACCENTS.search
+        return c[1], c[2], c[3]
+    elseif kind == "tool" or kind == "action" or kind == "memory" or kind == "think" or kind == "context" or kind == "turn" then
+        local c = CONST.OP_ACCENTS.tool
+        return c[1], c[2], c[3]
+    elseif kind == "reply" or kind == "outcome" or kind == "done" or kind == "completed" then
+        local c = CONST.OP_ACCENTS.done
+        return c[1], c[2], c[3]
+    end
+    if stateKey == "error" then
+        local c = CONST.OP_ACCENTS.error
+        return c[1], c[2], c[3]
+    elseif stateKey == "speaking" then
+        local c = CONST.OP_ACCENTS.speaking
+        return c[1], c[2], c[3]
+    elseif stateKey == "completed" or stateKey == "done" then
+        local c = CONST.OP_ACCENTS.done
+        return c[1], c[2], c[3]
+    end
+    local c = CONST.OP_ACCENTS.tool
+    return c[1], c[2], c[3]
+end
+
+local function resolveStepFallbackTarget(st)
+    local titleClean = U.cleanLine(st.title)
+    if titleClean ~= "" then
+        local direct = resolveTargetNode(titleClean)
+        if direct then return direct end
+    end
+    local labelClean = U.cleanLine(st.label)
+    if labelClean ~= "" then
+        local directLbl = resolveTargetNode(labelClean)
+        if directLbl then return directLbl end
+    end
+
+    local kind = string.lower(U.trim(st.kind))
+    local textLow = string.lower(titleClean .. " " .. labelClean)
+
+    -- Smart title/label keyword mapping to exact skill or branch nodes
+    if textLow:find("choice", 1, true) or textLow:find("panel", 1, true) then
+        local n = resolveTargetNode("skill:wow.panel")
+        if n then return n end
+    end
+    if textLow:find("waypoint", 1, true) or textLow:find("pin", 1, true) then
+        local n = resolveTargetNode("skill:wow.waypoint")
+        if n then return n end
+    end
+    if textLow:find("chat", 1, true) or textLow:find("whisper", 1, true) then
+        local n = resolveTargetNode("skill:wow.chat")
+        if n then return n end
+    end
+    if textLow:find("snapshot", 1, true) or textLow:find("world state", 1, true) or textLow:find("character state", 1, true) then
+        local n = resolveTargetNode("skill:wow.state")
+        if n then return n end
+    end
+    if textLow:find("recall", 1, true) or textLow:find("memory", 1, true) then
+        local n = resolveTargetNode("skill:observations.recall")
+        if n then return n end
+    end
+    if textLow:find("retain", 1, true) or textLow:find("remember", 1, true) then
+        local n = resolveTargetNode("skill:observations.retain")
+        if n then return n end
+    end
+    if textLow:find("mcp", 1, true) or textLow:find("lookup", 1, true) then
+        local n = resolveTargetNode("skill:mcp.call")
+        if n then return n end
+    end
+    if textLow:find("dossier", 1, true) then
+        local n = resolveTargetNode("skill:vault.read")
+        if n then return n end
+    end
+    if textLow:find("knowledge", 1, true) or textLow:find("lore", 1, true) then
+        return "ACTIVE_REFS"
+    end
+
+    -- Smart kind fallback mapping
+    if kind == "memory" then
+        return resolveTargetNode("skill:observations.recall")
+    elseif kind == "search" or kind == "lookup" then
+        return resolveTargetNode("skill:mcp.call") or resolveTargetNode("skill:vault.search")
+    elseif kind == "context" then
+        return resolveTargetNode("skill:wow.state")
+    elseif kind == "knowledge" or kind == "recall" or kind == "packet" or kind == "read" then
+        return "ACTIVE_REFS"
+    elseif kind == "tool" or kind == "action" then
+        return resolveTargetNode("branch:skills")
+    end
+    return nil
+end
+
+local function recordNodeActivation(nodeId, ignite, arrivalAt, r, g, b)
+    if ignite <= 0 then return end
+    local prev = Graph.activeNodeIgnite[nodeId] or 0
+    if ignite >= prev then
+        Graph.activeNodeIgnite[nodeId] = ignite
+        local acc = Graph.activeNodeAccent[nodeId]
+        if not acc then
+            Graph.activeNodeAccent[nodeId] = { r, g, b }
         else
-            activeEdgeSet["__core__->" .. node.id] = true
+            acc[1], acc[2], acc[3] = r, g, b
         end
+    end
+    local prevArr = Graph.activeNodeArrivalAt[nodeId]
+    if not prevArr or arrivalAt > prevArr then
+        Graph.activeNodeArrivalAt[nodeId] = arrivalAt
+    end
+end
+
+local function collectActiveRoutes(act, stateKey, now)
+    -- Clear route timing state whenever turnId changes or voice resets to listening
+    local actTurnId = U.trim(act.turnId)
+    if (actTurnId ~= "" and actTurnId ~= Graph.lastRouteTurnId)
+        or (stateKey == "listening" and Graph.lastRouteStateKey ~= "listening") then
+        U.wipeTable(Graph.routeStartAt)
+    end
+    if actTurnId ~= "" then
+        Graph.lastRouteTurnId = actTurnId
+    end
+    Graph.lastRouteStateKey = stateKey
+
+    local routes = Graph.activeRoutes
+    local routeKeys = Graph.activeRouteKeys
+    local nodeIgnite = Graph.activeNodeIgnite
+    local nodeArrival = Graph.activeNodeArrivalAt
+    local trunkBeams = Graph.activeTrunkBeams
+    local trunkOrder = Graph.activeTrunkOrder
+    U.wipeTable(routes)
+    U.wipeTable(routeKeys)
+    U.wipeTable(nodeIgnite)
+    U.wipeTable(nodeArrival)
+    U.wipeTable(trunkBeams)
+    U.wipeTable(trunkOrder)
+
+    local function pushRoute(targetNode, stepIdx, ar, ag, ab)
+        if not targetNode or targetNode.id == "__core__" then return end
+        local hub = nil
+        if (targetNode.depth or 2) >= 2 then
+            if targetNode.parentId and targetNode.parentId ~= "__core__" then
+                hub = Graph.nodeById[targetNode.parentId]
+            elseif targetNode.branch then
+                hub = Graph.nodeById["branch:" .. tostring(targetNode.branch)]
+            end
+        end
+        local key = hub and ("__core__->" .. hub.id .. "->" .. targetNode.id) or ("__core__->" .. targetNode.id)
+        if routeKeys[key] then return end
+        routeKeys[key] = true
+        routes[#routes + 1] = {
+            key = key,
+            hub = hub,
+            target = targetNode,
+            stepIdx = stepIdx,
+            r = ar,
+            g = ag,
+            b = ab,
+        }
+    end
+
+    -- 1. Walk act.steps in strict chronological order (1..N)
+    local steps = type(act.steps) == "table" and act.steps or nil
+    local stepCount = steps and #steps or 0
+    for i = 1, stepCount do
+        local st = steps[i]
+        if type(st) == "table" then
+            local ar, ag, ab = stepAccentRGB(st, stateKey)
+            local resolvedAny = false
+
+            if type(st.refs) == "table" then
+                for j = 1, #st.refs do
+                    local n = resolveTargetNode(st.refs[j])
+                    if n then
+                        pushRoute(n, i, ar, ag, ab)
+                        resolvedAny = true
+                    end
+                end
+            end
+
+            if U.trim(st.skill) ~= "" then
+                local sk = U.trim(st.skill)
+                local n = resolveTargetNode(sk) or resolveTargetNode("skill:" .. sk)
+                if n then
+                    pushRoute(n, i, ar, ag, ab)
+                    resolvedAny = true
+                end
+            end
+
+            if type(st.people) == "table" then
+                for j = 1, #st.people do
+                    local p = U.trim(st.people[j])
+                    local n = resolveTargetNode(p) or resolveTargetNode("person:" .. p)
+                    if n then
+                        pushRoute(n, i, ar, ag, ab)
+                        resolvedAny = true
+                    end
+                end
+            elseif U.trim(st.person) ~= "" then
+                local p = U.trim(st.person)
+                local n = resolveTargetNode(p) or resolveTargetNode("person:" .. p)
+                if n then
+                    pushRoute(n, i, ar, ag, ab)
+                    resolvedAny = true
+                end
+            end
+
+            if not resolvedAny then
+                local fallback = resolveStepFallbackTarget(st)
+                if fallback == "ACTIVE_REFS" then
+                    local refList = (type(act.activeRefs) == "table" and #act.activeRefs > 0) and act.activeRefs
+                        or (type(act.suppliedRefs) == "table" and act.suppliedRefs) or nil
+                    local addedRef = false
+                    if refList then
+                        for j = 1, #refList do
+                            local n = resolveTargetNode(refList[j])
+                            if n then
+                                pushRoute(n, i, ar, ag, ab)
+                                addedRef = true
+                            end
+                        end
+                    end
+                    if not addedRef then
+                        local loreHub = resolveTargetNode("branch:lore") or resolveTargetNode("lore")
+                        if loreHub then
+                            pushRoute(loreHub, i, ar, ag, ab)
+                        end
+                    end
+                elseif fallback then
+                    pushRoute(fallback, i, ar, ag, ab)
+                end
+            end
+        end
+    end
+
+    -- 2. Append any active skills, recalled refs, and active people not yet covered by step rows
+    local toolCol = CONST.OP_ACCENTS.tool
+    local searchCol = CONST.OP_ACCENTS.search
+    if type(act.activeSkills) == "table" then
+        for i = 1, #act.activeSkills do
+            local sk = U.trim(act.activeSkills[i])
+            local n = resolveTargetNode(sk) or resolveTargetNode("skill:" .. sk)
+            if n then
+                pushRoute(n, stepCount + 1, toolCol[1], toolCol[2], toolCol[3])
+            end
+        end
+    end
+
+    local topRefs = (type(act.activeRefs) == "table" and #act.activeRefs > 0) and act.activeRefs
+        or ((stateKey ~= "listening" or stepCount > 0) and type(act.suppliedRefs) == "table" and act.suppliedRefs) or nil
+    if topRefs then
+        for i = 1, #topRefs do
+            local n = resolveTargetNode(topRefs[i])
+            if n then
+                pushRoute(n, stepCount + 2, searchCol[1], searchCol[2], searchCol[3])
+            end
+        end
+    end
+
+    if type(act.activePeople) == "table" then
+        for i = 1, #act.activePeople do
+            local p = U.trim(act.activePeople[i])
+            local n = resolveTargetNode(p) or resolveTargetNode("person:" .. p)
+            if n then
+                pushRoute(n, stepCount + 3, searchCol[1], searchCol[2], searchCol[3])
+            end
+        end
+    end
+
+    -- 3. Compute progressive desktop beam sweeps (Core -> Branch 0..0.48, Branch -> Leaf 0.48..1.0)
+    local newCount = 0
+    local sweepDur = CONST.ROUTE_SWEEP_S
+    local seg1End = CONST.ROUTE_SEG1_END
+    local seg2Span = 1.0 - seg1End
+
+    for i = 1, #routes do
+        local route = routes[i]
+        local startAt = Graph.routeStartAt[route.key]
+        if not startAt then
+            local stagger = math.min(0.44, newCount * 0.11)
+            startAt = now + stagger
+            Graph.routeStartAt[route.key] = startAt
+            newCount = newCount + 1
+        end
+        route.activatedAt = startAt
+        local sweep = U.clamp((now - startAt) / sweepDur, 0, 1)
+        route.sweep = sweep
+
+        if route.hub then
+            local seg1P = U.clamp(sweep / seg1End, 0, 1)
+            local seg2P = U.clamp((sweep - seg1End) / seg2Span, 0, 1)
+            route.seg1P = seg1P
+            route.seg2P = seg2P
+
+            local hubIgnite = U.clamp((sweep - 0.36) / 0.16, 0, 1)
+            local leafIgnite = U.clamp((sweep - 0.86) / 0.14, 0, 1)
+            recordNodeActivation(route.hub.id, hubIgnite, startAt + sweepDur * seg1End, route.r, route.g, route.b)
+            recordNodeActivation(route.target.id, leafIgnite, startAt + sweepDur, route.r, route.g, route.b)
+
+            -- Deduplicate shared Core -> Branch trunk beams so additive overlays stay crisp
+            local trunk = trunkBeams[route.hub.id]
+            if not trunk then
+                trunk = { node = route.hub, p = seg1P, r = route.r, g = route.g, b = route.b }
+                trunkBeams[route.hub.id] = trunk
+                trunkOrder[#trunkOrder + 1] = trunk
+            elseif seg1P >= trunk.p then
+                trunk.p = seg1P
+                trunk.r, trunk.g, trunk.b = route.r, route.g, route.b
+            end
+        else
+            local seg1P = U.clamp(sweep / 0.65, 0, 1)
+            route.seg1P = seg1P
+            route.seg2P = 0
+            local branchIgnite = U.clamp((sweep - 0.50) / 0.16, 0, 1)
+            recordNodeActivation(route.target.id, branchIgnite, startAt + sweepDur * 0.65, route.r, route.g, route.b)
+
+            local trunk = trunkBeams[route.target.id]
+            if not trunk then
+                trunk = { node = route.target, p = seg1P, r = route.r, g = route.g, b = route.b }
+                trunkBeams[route.target.id] = trunk
+                trunkOrder[#trunkOrder + 1] = trunk
+            elseif seg1P >= trunk.p then
+                trunk.p = seg1P
+                trunk.r, trunk.g, trunk.b = route.r, route.g, route.b
+            end
+        end
+    end
+end
+
+local function renderGlassShell(canvas, cosY, sinY, cosP, sinP, sphereR, camDist, cyOff)
+    local segs = CONST.SHELL_SEGMENTS
+    local rShell = 1.02
+    local sr, sg, sb = CONST.SHELL_AQUA_RGB[1], CONST.SHELL_AQUA_RGB[2], CONST.SHELL_AQUA_RGB[3]
+    local twoPi = math.pi * 2
+    local lineIdx = 0
+
+    -- 3 rotating 3D great-circle glass rings: Equator + Prime Meridian + Cross Meridian
+    for ring = 1, 3 do
+        local baseAlpha = (ring == 1) and 0.16 or ((ring == 2) and 0.11 or 0.095)
+        for s = 0, segs - 1 do
+            local a1 = (s / segs) * twoPi
+            local a2 = ((s + 1) / segs) * twoPi
+            local c1, sn1 = math.cos(a1) * rShell, math.sin(a1) * rShell
+            local c2, sn2 = math.cos(a2) * rShell, math.sin(a2) * rShell
+            local x1, y1, z1, x2, y2, z2
+            if ring == 1 then
+                x1, y1, z1 = c1, 0, sn1
+                x2, y2, z2 = c2, 0, sn2
+            elseif ring == 2 then
+                x1, y1, z1 = c1, sn1, 0
+                x2, y2, z2 = c2, sn2, 0
+            else
+                x1, y1, z1 = 0, sn1, c1
+                x2, y2, z2 = 0, sn2, c2
+            end
+
+            local rx1, ry1, rz1 = rotate3D(x1, y1, z1, cosY, sinY, cosP, sinP)
+            local rx2, ry2, rz2 = rotate3D(x2, y2, z2, cosY, sinY, cosP, sinP)
+            local sx1, sy1, _, df1 = projectRotated(rx1, ry1, rz1, sphereR, camDist)
+            local sx2, sy2, _, df2 = projectRotated(rx2, ry2, rz2, sphereR, camDist)
+            local midZ = (rz1 + rz2) * 0.5
+            local segFade = (df1 + df2) * 0.5
+            local alpha = baseAlpha * segFade
+            local thick = 0.70 + 0.42 * segFade
+
+            lineIdx = lineIdx + 1
+            local prim = acquireOrbitPrim(lineIdx)
+            U.setEdgeLayer(prim, "BACKGROUND", (midZ >= 0) and 4 or 3)
+            U.drawEdge(prim, canvas, sx1, sy1 + cyOff, sx2, sy2 + cyOff, thick, sr, sg, sb, alpha, false)
+        end
+    end
+
+    for k = lineIdx + 1, #Graph.orbitPrims do
+        U.hideEdge(Graph.orbitPrims[k])
+    end
+end
+
+local function renderGraphEdgesAndBeams(canvas, core, cosY, sinY, cosP, sinP, sphereR, camDist, cyOff, pulse)
+    local nodeIgnite = Graph.activeNodeIgnite
+    local nodeAccent = Graph.activeNodeAccent
+    local edgeIdx = 0
+
+    -- 1. Resting spokes (core->branch 0.05, branch->leaf 0.11*depthFade) + 2-segment curved cross-links
+    for i = 1, #Graph.edges do
+        local edge = Graph.edges[i]
+        local a = Graph.nodeById[edge.from]
+        local b = Graph.nodeById[edge.to]
+        if a and b then
+            local avgFade = ((a.depthFade or 0.6) + (b.depthFade or 0.6)) * 0.5
+            if edge.kind == "cross" then
+                local rxm, rym, rzm = rotate3D(edge.mx or 0, edge.my or 0, edge.mz or 0, cosY, sinY, cosP, sinP)
+                local msx, msy, _, mFade = projectRotated(rxm, rym, rzm, sphereR, camDist)
+                local arcFade = (avgFade + mFade) * 0.5
+
+                -- STRICT: light cross-link ONLY when BOTH endpoints are genuinely active in the current trace
+                local igA = nodeIgnite[a.id] or 0
+                local igB = nodeIgnite[b.id] or 0
+                local bothLit = (igA > 0.05) and (igB > 0.05)
+
+                local r, g, bl, alpha, thick, additive, subLvl
+                if bothLit then
+                    local strength = math.min(igA, igB)
+                    local accA = nodeAccent[a.id]
+                    local accB = nodeAccent[b.id]
+                    if accA and accB then
+                        r = (accA[1] + accB[1]) * 0.5
+                        g = (accA[2] + accB[2]) * 0.5
+                        bl = (accA[3] + accB[3]) * 0.5
+                    else
+                        r, g, bl = CONST.OP_ACCENTS.search[1], CONST.OP_ACCENTS.search[2], CONST.OP_ACCENTS.search[3]
+                    end
+                    alpha = (0.30 + 0.22 * pulse) * strength * arcFade
+                    thick = 1.15
+                    additive = true
+                    subLvl = 2
+                else
+                    r, g, bl = edge.r, edge.g, edge.b
+                    alpha = (0.05 + 0.04 * arcFade) * arcFade
+                    thick = 0.68
+                    additive = false
+                    subLvl = -4
+                end
+
+                edgeIdx = edgeIdx + 1
+                local p1 = acquireEdgePrim(edgeIdx)
+                U.setEdgeLayer(p1, "ARTWORK", subLvl)
+                U.drawEdge(p1, canvas, a.sx, a.sy + cyOff, msx, msy + cyOff, thick, r, g, bl, alpha, additive)
+
+                edgeIdx = edgeIdx + 1
+                local p2 = acquireEdgePrim(edgeIdx)
+                U.setEdgeLayer(p2, "ARTWORK", subLvl)
+                U.drawEdge(p2, canvas, msx, msy + cyOff, b.sx, b.sy + cyOff, thick, r, g, bl, alpha, additive)
+            else
+                local alpha = (edge.subkind == "core_branch") and 0.05 or (0.11 * avgFade)
+                local thick = (edge.subkind == "core_branch") and 0.80 or 0.74
+                edgeIdx = edgeIdx + 1
+                local prim = acquireEdgePrim(edgeIdx)
+                U.setEdgeLayer(prim, "ARTWORK", (edge.subkind == "core_branch") and -3 or -2)
+                U.drawEdge(prim, canvas, a.sx, a.sy + cyOff, b.sx, b.sy + cyOff, thick, edge.r, edge.g, edge.b, alpha, false)
+            end
+        end
+    end
+    for k = edgeIdx + 1, #Graph.edgePrims do
+        U.hideEdge(Graph.edgePrims[k])
+    end
+
+    -- 2. Progressive luminous desktop beam sweeps along ONLY real active routes
+    local beamIdx = 0
+    if core then
+        local function drawGlowBeam(x1, y1, x2, y2, r, g, b, fade, strength)
+            local aGlow = (0.24 + 0.14 * pulse) * strength * (0.45 + 0.55 * fade)
+            local aCore = (0.68 + 0.26 * pulse) * strength * (0.55 + 0.45 * fade)
+            beamIdx = beamIdx + 1
+            local bg = acquireBeamPrim(beamIdx)
+            U.setEdgeLayer(bg, "OVERLAY", 1)
+            U.drawEdge(bg, canvas, x1, y1, x2, y2, 3.0, r, g, b, aGlow, true)
+
+            beamIdx = beamIdx + 1
+            local bc = acquireBeamPrim(beamIdx)
+            U.setEdgeLayer(bc, "OVERLAY", 2)
+            U.drawEdge(bc, canvas, x1, y1, x2, y2, 1.45, r * 0.65 + 0.35, g * 0.65 + 0.35, b * 0.65 + 0.35, aCore, true)
+        end
+
+        -- Segment 1 trunks (Core -> Branch)
+        local trunks = Graph.activeTrunkOrder
+        for i = 1, #trunks do
+            local tr = trunks[i]
+            if tr.p > 0.01 and tr.node then
+                local u = tr.p
+                local qx = core.rx + (tr.node.rx - core.rx) * u
+                local qy = core.ry + (tr.node.ry - core.ry) * u
+                local qz = core.rz + (tr.node.rz - core.rz) * u
+                local ex, ey, _, ef = projectRotated(qx, qy, qz, sphereR, camDist)
+                drawGlowBeam(core.sx, core.sy + cyOff, ex, ey + cyOff, tr.r, tr.g, tr.b, (core.depthFade + ef) * 0.5, 1.0)
+            end
+        end
+
+        -- Segment 2 leaf beams (Branch -> Leaf)
+        local routes = Graph.activeRoutes
+        for i = 1, #routes do
+            local route = routes[i]
+            if route.hub and route.seg2P and route.seg2P > 0.01 then
+                local u = route.seg2P
+                local h = route.hub
+                local t = route.target
+                local qx = h.rx + (t.rx - h.rx) * u
+                local qy = h.ry + (t.ry - h.ry) * u
+                local qz = h.rz + (t.rz - h.rz) * u
+                local ex, ey, _, ef = projectRotated(qx, qy, qz, sphereR, camDist)
+                drawGlowBeam(h.sx, h.sy + cyOff, ex, ey + cyOff, route.r, route.g, route.b, (h.depthFade + ef) * 0.5, 1.0)
+            end
+        end
+    end
+    for k = beamIdx + 1, #Graph.beamPrims do
+        U.hideEdge(Graph.beamPrims[k])
+    end
+end
+
+local function renderNodes3D(nodeHost, isLive, stateKey, sr, sg, sb, cyOff, pulse, now)
+    local depthOrder = Graph.depthOrder
+    local count = #Graph.nodes
+    for i = 1, count do
+        depthOrder[i] = Graph.nodes[i]
+    end
+    for i = count + 1, #depthOrder do
+        depthOrder[i] = nil
+    end
+    table.sort(depthOrder, sortNodesByDepth)
+
+    local nodeIgnite = Graph.activeNodeIgnite
+    local nodeAccent = Graph.activeNodeAccent
+    local nodeArrival = Graph.activeNodeArrivalAt
+    local hasRoutes = #Graph.activeRoutes > 0
+
+    for drawSlot = 1, count do
+        local node = depthOrder[drawSlot]
+        local sp = acquireNodeSprite(drawSlot)
+        local nx, ny = node.sx, node.sy + cyOff
+        local persp = node.persp or 1.0
+        local depthFade = node.depthFade or 1.0
+        local band = U.clamp(math.floor(((node.zRot or 0) + 1.0) * 0.5 * 8), 0, 7)
+        setSpriteDepthBand(sp, band)
+
+        sp.glow:ClearAllPoints()
+        sp.glow:SetPoint("CENTER", nodeHost, "CENTER", nx, ny)
+        sp.halo:ClearAllPoints()
+        sp.halo:SetPoint("CENTER", nodeHost, "CENTER", nx, ny)
+        sp.orb:ClearAllPoints()
+        sp.orb:SetPoint("CENTER", nodeHost, "CENTER", nx, ny)
+        sp.crystal:ClearAllPoints()
+
+        if node.kind == "core" then
+            local pr, pg, pb = CONST.CORE_PLASMA_RGB[1], CONST.CORE_PLASMA_RGB[2], CONST.CORE_PLASMA_RGB[3]
+            local er, eg, eb = CONST.CORE_EMBER_RGB[1], CONST.CORE_EMBER_RGB[2], CONST.CORE_EMBER_RGB[3]
+            local calmListening = (stateKey == "listening" and not hasRoutes)
+            local breath = calmListening and (0.5 + 0.5 * math.sin(State.animTime * 2.4)) or pulse
+            local orbSz = node.size * (1.0 + (isLive and (calmListening and 0.06 * breath or 0.08 * pulse) or 0.02 * pulse))
+
+            -- Luminous plasma core center + sharp diamond star glint
+            sp.orb:SetSize(orbSz, orbSz)
+            sp.orb:SetVertexColor(pr, pg, pb, 0.98)
+            sp.orb:Show()
+
+            sp.crystal:SetPoint("CENTER", nodeHost, "CENTER", nx, ny)
+            sp.crystal:SetSize(orbSz * 0.56, orbSz * 0.56)
+            sp.crystal:SetVertexColor(0.96, 0.99, 1.00, 0.96)
+            sp.crystal:Show()
+
+            -- Warm companion ember halo wrapping the plasma Core
+            local haloSz = orbSz * (1.46 + 0.28 * breath)
+            sp.halo:SetSize(haloSz, haloSz)
+            if calmListening then
+                sp.halo:SetVertexColor(er * 0.45 + 0.40 * 0.55, eg * 0.45 + 0.91 * 0.55, eb * 0.45 + 0.98 * 0.55, 0.34 + 0.22 * breath)
+            else
+                sp.halo:SetVertexColor(er, eg, eb, isLive and (0.44 + 0.28 * pulse) or 0.28)
+            end
+            sp.halo:Show()
+
+            -- Outer plasma glow aura (calm cyan during listening; blended ember + state accent otherwise)
+            local glowSz = orbSz * (2.6 + 0.55 * breath)
+            sp.glow:SetSize(glowSz, glowSz)
+            if calmListening then
+                local c = CONST.OP_ACCENTS.search
+                sp.glow:SetVertexColor(c[1], c[2], c[3], 0.42 + 0.26 * breath)
+            else
+                local gr = er * 0.45 + sr * 0.55
+                local gg = eg * 0.45 + sg * 0.55
+                local gb = eb * 0.45 + sb * 0.55
+                sp.glow:SetVertexColor(gr, gg, gb, isLive and (0.46 + 0.30 * pulse) or 0.30)
+            end
+            sp.glow:Show()
+        else
+            local ignite = nodeIgnite[node.id] or 0
+            local acc = nodeAccent[node.id]
+            local ar, ag, ab = (acc and acc[1]) or sr, (acc and acc[2]) or sg, (acc and acc[3]) or sb
+            local nr, ng, nb = node.r, node.g, node.b
+            if ignite > 0 then
+                local mix = 0.56 * ignite
+                nr = nr * (1.0 - mix) + ar * mix
+                ng = ng * (1.0 - mix) + ag * mix
+                nb = nb * (1.0 - mix) + ab * mix
+            end
+
+            local isBranch = (node.kind == "branch" or node.depth == 1)
+            local scaleBoost = 1.0 + ((isBranch and 0.22 or 0.34) + 0.12 * pulse) * ignite
+            local orbSz = node.size * persp * scaleBoost
+            local baseAlpha = isBranch and (0.34 + 0.62 * depthFade) or (0.28 + 0.62 * depthFade)
+            local orbAlpha = U.clamp(baseAlpha + (1.0 - baseAlpha) * ignite, 0.22, 0.99)
+
+            sp.orb:SetSize(orbSz, orbSz)
+            sp.orb:SetVertexColor(nr, ng, nb, orbAlpha)
+            sp.orb:Show()
+
+            -- Glass Marble specular highlight for branch hubs; crisp centered jewel star for leaves
+            if isBranch then
+                sp.crystal:SetPoint("CENTER", nodeHost, "CENTER", nx - orbSz * 0.13, ny + orbSz * 0.13)
+                sp.crystal:SetSize(orbSz * 0.44, orbSz * 0.44)
+                sp.crystal:SetVertexColor(0.94, 0.98, 1.00, U.clamp((0.46 + 0.48 * ignite) * depthFade, 0.20, 0.98))
+            else
+                sp.crystal:SetPoint("CENTER", nodeHost, "CENTER", nx, ny)
+                sp.crystal:SetSize(orbSz * (0.58 + 0.18 * ignite), orbSz * (0.58 + 0.18 * ignite))
+                sp.crystal:SetVertexColor(0.96, 0.99, 1.00, U.clamp((0.48 + 0.50 * ignite) * depthFade, 0.18, 0.98))
+            end
+            sp.crystal:Show()
+
+            if ignite > 0.02 then
+                local glowSz = orbSz * (2.5 + 0.65 * pulse)
+                sp.glow:SetSize(glowSz, glowSz)
+                sp.glow:SetVertexColor(ar, ag, ab, (0.44 + 0.30 * pulse) * ignite * (0.45 + 0.55 * depthFade))
+                sp.glow:Show()
+
+                -- Arrival bloom ring when beam first hits the node, settling to steady jewel halo
+                local arrAt = nodeArrival[node.id]
+                local arrAge = arrAt and (now - arrAt) or 99
+                if arrAge >= 0 and arrAge < CONST.ARRIVAL_BLOOM_S then
+                    local u = arrAge / CONST.ARRIVAL_BLOOM_S
+                    local bloomSz = orbSz * (1.25 + u * 2.05)
+                    local bloomAlpha = ((1.0 - u) * (1.0 - u)) * 0.72 * (0.45 + 0.55 * depthFade)
+                    sp.halo:SetSize(bloomSz, bloomSz)
+                    sp.halo:SetVertexColor(ar * 0.65 + 0.35, ag * 0.65 + 0.35, ab * 0.65 + 0.35, bloomAlpha)
+                    sp.halo:Show()
+                else
+                    local haloSz = orbSz * (1.48 + 0.28 * pulse)
+                    sp.halo:SetSize(haloSz, haloSz)
+                    sp.halo:SetVertexColor(ar, ag, ab, (0.30 + 0.22 * pulse) * ignite * (0.45 + 0.55 * depthFade))
+                    sp.halo:Show()
+                end
+            else
+                sp.glow:SetSize(orbSz * (isBranch and 2.1 or 1.75), orbSz * (isBranch and 2.1 or 1.75))
+                sp.glow:SetVertexColor(nr, ng, nb, (isBranch and 0.18 or 0.09) * depthFade)
+                sp.glow:Show()
+
+                if isBranch then
+                    -- Subtle translucent glass-marble rim at rest
+                    sp.halo:SetSize(orbSz * 1.34, orbSz * 1.34)
+                    sp.halo:SetVertexColor(nr * 0.65 + 0.35, ng * 0.65 + 0.35, nb * 0.65 + 0.35, 0.17 * depthFade)
+                    sp.halo:Show()
+                else
+                    sp.halo:Hide()
+                end
+            end
+        end
+    end
+
+    for k = count + 1, #Graph.nodeSprites do
+        local sp = Graph.nodeSprites[k]
+        sp.glow:Hide()
+        sp.halo:Hide()
+        sp.orb:Hide()
+        sp.crystal:Hide()
+    end
+end
+
+local function sampleRoute3D(core, route, t)
+    local h = route.hub
+    local target = route.target
+    local seg1End = CONST.ROUTE_SEG1_END
+    if h and h ~= core then
+        if t < seg1End then
+            local u = t / seg1End
+            return core.rx + (h.rx - core.rx) * u,
+                   core.ry + (h.ry - core.ry) * u,
+                   core.rz + (h.rz - core.rz) * u
+        end
+        local u = (t - seg1End) / (1.0 - seg1End)
+        return h.rx + (target.rx - h.rx) * u,
+               h.ry + (target.ry - h.ry) * u,
+               h.rz + (target.rz - h.rz) * u
+    end
+    return core.rx + (target.rx - core.rx) * t,
+           core.ry + (target.ry - core.ry) * t,
+           core.rz + (target.rz - core.rz) * t
+end
+
+local function renderActiveRouteComets(fxHost, core, sphereR, camDist, cyOff, isLive, stateKey)
+    local cometIdx = 0
+    local routes = Graph.activeRoutes
+    local routeCount = #routes
+
+    -- STRICT: ZERO comets when no real route is active
+    if core and routeCount > 0 then
+        local allowContinuous = isLive and (
+            stateKey == "thinking" or stateKey == "running" or stateKey == "tool"
+            or stateKey == "speaking" or stateKey == "listening"
+        )
+        local limit = math.min(routeCount, CONST.MAX_COMETS)
+        for i = 1, limit do
+            local route = routes[i]
+            local p, fadeEdge = nil, 1.0
+            if route.sweep > 0.01 and route.sweep < 0.99 then
+                -- Bright leading spark riding the tip of the progressive desktop beam sweep
+                p = route.hub and route.sweep or U.clamp(route.sweep / 0.65, 0, 1)
+                fadeEdge = 0.85 + 0.15 * math.sin(p * math.pi)
+            elseif allowContinuous and route.sweep >= 0.99 then
+                -- Steady pulse comet gliding ONLY along this real active route
+                local speed = 0.72 + ((i % 3) * 0.10)
+                p = (State.animTime * speed + (i - 1) / math.max(1, limit)) % 1.0
+                fadeEdge = math.sin(p * math.pi)
+            end
+
+            if p then
+                local pTail = U.clamp(p - 0.065, 0, 1)
+                local rx, ry, rz = sampleRoute3D(core, route, p)
+                local trx, try, trz = sampleRoute3D(core, route, pTail)
+                local cx, cy, cPersp, cFade = projectRotated(rx, ry, rz, sphereR, camDist)
+                local tx, ty = projectRotated(trx, try, trz, sphereR, camDist)
+                local cAlpha = (0.38 + 0.62 * fadeEdge) * (0.40 + 0.60 * cFade)
+
+                cometIdx = cometIdx + 1
+                local comet = acquireComet(cometIdx)
+
+                comet.halo:ClearAllPoints()
+                comet.halo:SetPoint("CENTER", fxHost, "CENTER", cx, cy + cyOff)
+                comet.halo:SetSize(14 * cPersp, 14 * cPersp)
+                comet.halo:SetVertexColor(route.r, route.g, route.b, cAlpha * 0.78)
+                comet.halo:Show()
+
+                comet.tail:ClearAllPoints()
+                comet.tail:SetPoint("CENTER", fxHost, "CENTER", tx, ty + cyOff)
+                comet.tail:SetSize(3.0 * cPersp, 3.0 * cPersp)
+                comet.tail:SetVertexColor(route.r, route.g, route.b, cAlpha * 0.55)
+                comet.tail:Show()
+
+                comet.head:ClearAllPoints()
+                comet.head:SetPoint("CENTER", fxHost, "CENTER", cx, cy + cyOff)
+                comet.head:SetSize(4.4 * cPersp, 4.4 * cPersp)
+                comet.head:SetVertexColor(1.0, 0.99, 0.94, cAlpha)
+                comet.head:Show()
+            end
+        end
+    end
+
+    for k = cometIdx + 1, #Graph.comets do
+        local comet = Graph.comets[k]
+        comet.halo:Hide()
+        comet.tail:Hide()
+        comet.head:Hide()
     end
 end
 
@@ -1675,6 +3006,7 @@ local function renderMiniGraphFrame(now)
         stateKey = "completed"
         sr, sg, sb = U.stateColor(stateKey, nil)
     end
+
     local pulse = 0.5 + 0.5 * math.sin(State.animTime * 4.6)
     local fastPulse = 0.5 + 0.5 * math.sin(State.animTime * 7.2)
     local cyOff = Graph.centerOffsetY
@@ -1686,111 +3018,75 @@ local function renderMiniGraphFrame(now)
         overlay.topBar.dotGlow:SetAlpha(isLive and (0.35 + 0.55 * pulse) or 0.25)
     end
 
+    -- Collect ONLY real chronological Action Trace routes (ZERO random-scan fallback)
+    collectActiveRoutes(act, stateKey, now)
+
     -- Ambient central radial glow aura
     if canvas.centerGlow then
-        local gSize = 108 + 20 * pulse
+        local calmListening = (stateKey == "listening" and #Graph.activeRoutes == 0)
+        local gPulse = calmListening and (0.5 + 0.5 * math.sin(State.animTime * 2.4)) or pulse
+        local gSize = 104 + 18 * gPulse
         canvas.centerGlow:SetSize(gSize, gSize)
-        canvas.centerGlow:SetVertexColor(sr, sg, sb, isLive and (0.20 + 0.14 * pulse) or 0.16)
-    end
-
-    -- Gather active/recalled nodes & active edges
-    local activeNodeSet = Graph.activeNodeSet
-    local activeEdgeSet = Graph.activeEdgeSet
-    local activeTargets = Graph.activeTargets
-    U.wipeTable(activeNodeSet)
-    U.wipeTable(activeEdgeSet)
-    U.wipeTable(activeTargets)
-    activeNodeSet["__core__"] = true
-
-    if type(act.activeRefs) == "table" then
-        for i = 1, #act.activeRefs do
-            markActiveRef(act.activeRefs[i], activeNodeSet, activeEdgeSet, activeTargets)
-        end
-    end
-    if #activeTargets == 0 and type(act.suppliedRefs) == "table" then
-        for i = 1, #act.suppliedRefs do
-            markActiveRef(act.suppliedRefs[i], activeNodeSet, activeEdgeSet, activeTargets)
-        end
-    end
-
-    -- If thinking/tool/listening without resolved refs yet, pick rotating scanning targets
-    if #activeTargets == 0 and isLive and #Graph.satNodes > 0 then
-        local total = #Graph.satNodes
-        local stepShift = math.floor(State.animTime * 0.55)
-        local pickCount = math.min(4, total)
-        for i = 1, pickCount do
-            local idx = ((stepShift + (i - 1) * math.max(1, math.floor(total / pickCount))) % total) + 1
-            local sat = Graph.satNodes[idx]
-            if sat and not activeNodeSet[sat.id] then
-                activeNodeSet[sat.id] = true
-                activeTargets[#activeTargets + 1] = sat
-                if sat.parentId then
-                    activeNodeSet[sat.parentId] = true
-                    activeEdgeSet["__core__->" .. sat.parentId] = true
-                    activeEdgeSet[sat.parentId .. "->" .. sat.id] = true
-                end
-            end
-        end
-    end
-
-    -- Draw edges (core->branch, branch->sat, cross-links)
-    for i = 1, #Graph.edges do
-        local edge = Graph.edges[i]
-        local prim = Graph.edgePrims[i]
-        if not prim then
-            prim = U.createEdge(canvas, "ARTWORK", 0)
-            Graph.edgePrims[i] = prim
-        end
-        local a = Graph.nodeByKey[edge.from]
-        local b = Graph.nodeByKey[edge.to]
-        if a and b then
-            local ek = edge.from .. "->" .. edge.to
-            local isActiveEdge = activeEdgeSet[ek] == true
-            if edge.kind == "cross" then
-                local lit = activeNodeSet[a.id] or activeNodeSet[b.id]
-                local alpha = lit and (0.28 + 0.18 * pulse) or 0.11
-                U.drawEdge(prim, canvas, a.x, a.y + cyOff, b.x, b.y + cyOff, lit and 1.0 or 0.75,
-                    lit and sr or edge.r, lit and sg or edge.g, lit and sb or edge.b, alpha, lit)
-            elseif isActiveEdge then
-                local alpha = 0.52 + 0.40 * pulse
-                U.drawEdge(prim, canvas, a.x, a.y + cyOff, b.x, b.y + cyOff, 1.85, sr, sg, sb, alpha, true)
-            else
-                local alpha = (edge.kind == "core_branch") and 0.28 or 0.20
-                local thick = (edge.kind == "core_branch") and 1.1 or 0.85
-                U.drawEdge(prim, canvas, a.x, a.y + cyOff, b.x, b.y + cyOff, thick, edge.r, edge.g, edge.b, alpha, false)
-            end
+        if calmListening then
+            local c = CONST.OP_ACCENTS.search
+            canvas.centerGlow:SetVertexColor(c[1], c[2], c[3], 0.18 + 0.12 * gPulse)
         else
-            U.hideEdge(prim)
+            canvas.centerGlow:SetVertexColor(sr, sg, sb, isLive and (0.18 + 0.12 * pulse) or 0.14)
         end
     end
-    for k = #Graph.edges + 1, #Graph.edgePrims do
-        U.hideEdge(Graph.edgePrims[k])
+
+    -- Continuous gentle 3D perspective auto-orbit projection
+    local yaw = State.animTime * 0.16
+    local pitch = 0.30 + 0.08 * math.sin(State.animTime * 0.25)
+    local cosY, sinY = math.cos(yaw), math.sin(yaw)
+    local cosP, sinP = math.cos(pitch), math.sin(pitch)
+    local camDist = CONST.CAM_DIST
+    local sphereR = Graph.sphereR
+
+    for i = 1, #Graph.nodes do
+        local node = Graph.nodes[i]
+        local rx, ry, rz = rotate3D(node.x or 0, node.y or 0, node.z or 0, cosY, sinY, cosP, sinP)
+        local sx, sy, persp, depthFade = projectRotated(rx, ry, rz, sphereR, camDist)
+        node.rx, node.ry, node.rz = rx, ry, rz
+        node.sx, node.sy = sx, sy
+        node.zRot = rz
+        node.persp = persp
+        node.depthFade = depthFade
     end
 
-    -- Speaking concentric golden waveform pulse rings / Listening sonar ring
+    local core = Graph.nodeById["__core__"]
+
+    -- 1. Translucent 3D pale-aqua Glass Shell (equator + meridians)
+    renderGlassShell(canvas, cosY, sinY, cosP, sinP, sphereR, camDist, cyOff)
+
+    -- 2. Resting spokes + 2-segment curved cross-links + progressive real-route beams
+    renderGraphEdgesAndBeams(canvas, core, cosY, sinY, cosP, sinP, sphereR, camDist, cyOff, pulse)
+
+    -- 3. Soft expanding listening sonar ring / concentric speaking waveform rings
     local ringIdx = 0
     if stateKey == "speaking" then
+        local spCol = CONST.OP_ACCENTS.speaking
         for i = 1, CONST.MAX_PULSE_RINGS do
             ringIdx = ringIdx + 1
             local tex = acquirePulseRing(ringIdx)
             local p = (State.animTime * 0.78 + (i - 1) / CONST.MAX_PULSE_RINGS) % 1.0
-            local sz = 18 + p * (Graph.size * 0.64)
-            local alpha = ((1.0 - p) * (1.0 - p)) * 0.55
+            local sz = 18 + p * (sphereR * 1.75)
+            local alpha = ((1.0 - p) * (1.0 - p)) * 0.52
             tex:SetSize(sz, sz)
-            tex:SetVertexColor(1.00, 0.80, 0.34, alpha)
+            tex:SetVertexColor(spCol[1], spCol[2], spCol[3], alpha)
             tex:Show()
         end
     elseif stateKey == "listening" then
+        local lsCol = CONST.OP_ACCENTS.search
         for i = 1, 2 do
             ringIdx = ringIdx + 1
             local tex = acquirePulseRing(ringIdx)
-            local p = (State.animTime * 0.65 + (i - 1) * 0.5) % 1.0
-            -- Inward contracting sky-blue capture ripple
-            local inv = 1.0 - p
-            local sz = 18 + inv * (Graph.size * 0.56)
-            local alpha = math.sin(p * math.pi) * 0.42
+            local p = (State.animTime * 0.52 + (i - 1) * 0.5) % 1.0
+            -- Soft outward expanding cyan listening sonar ring
+            local sz = 16 + p * (sphereR * 1.58)
+            local alpha = ((1.0 - p) * (1.0 - p)) * 0.42
             tex:SetSize(sz, sz)
-            tex:SetVertexColor(0.24, 0.78, 1.00, alpha)
+            tex:SetVertexColor(lsCol[1], lsCol[2], lsCol[3], alpha)
             tex:Show()
         end
     end
@@ -1798,129 +3094,11 @@ local function renderMiniGraphFrame(now)
         Graph.pulseRings[k]:Hide()
     end
 
-    -- Draw nodes (Core orb + Inner branch hubs + Outer constellation satellites)
-    for i = 1, #Graph.nodes do
-        local node = Graph.nodes[i]
-        local sp = acquireNodeSprite(i)
-        local nx, ny = node.x, node.y + cyOff
+    -- 4. Back-to-front depth-sorted Glass Marble / Jewel Star nodes
+    renderNodes3D(Graph.nodeLayer or canvas, isLive, stateKey, sr, sg, sb, cyOff, pulse, now)
 
-        sp.glow:ClearAllPoints()
-        sp.glow:SetPoint("CENTER", canvas, "CENTER", nx, ny)
-        sp.halo:ClearAllPoints()
-        sp.halo:SetPoint("CENTER", canvas, "CENTER", nx, ny)
-        sp.orb:ClearAllPoints()
-        sp.orb:SetPoint("CENTER", canvas, "CENTER", nx, ny)
-        sp.crystal:ClearAllPoints()
-        sp.crystal:SetPoint("CENTER", canvas, "CENTER", nx, ny)
-
-        if node.kind == "core" then
-            local orbSz = node.size * (1.0 + (isLive and 0.08 * pulse or 0.02 * pulse))
-            sp.orb:SetSize(orbSz, orbSz)
-            sp.orb:SetVertexColor(sr, sg, sb, 0.98)
-            sp.orb:Show()
-
-            sp.crystal:SetSize(orbSz * 0.54, orbSz * 0.54)
-            sp.crystal:SetVertexColor(1.0, 0.97, 0.88, 0.96)
-            sp.crystal:Show()
-
-            local glowSz = orbSz * (2.5 + 0.65 * pulse)
-            sp.glow:SetSize(glowSz, glowSz)
-            sp.glow:SetVertexColor(sr, sg, sb, isLive and (0.48 + 0.34 * pulse) or 0.34)
-            sp.glow:Show()
-
-            local haloSz = orbSz * (1.42 + 0.38 * pulse)
-            sp.halo:SetSize(haloSz, haloSz)
-            sp.halo:SetVertexColor(sr, sg, sb, isLive and (0.42 + 0.32 * pulse) or 0.22)
-            sp.halo:Show()
-        else
-            local isActive = activeNodeSet[node.id] == true
-            local nr, ng, nb = node.r, node.g, node.b
-            if isActive then
-                nr = nr * 0.42 + sr * 0.58
-                ng = ng * 0.42 + sg * 0.58
-                nb = nb * 0.42 + sb * 0.58
-            end
-            local orbSz = node.size * (isActive and (1.18 + 0.14 * pulse) or 1.0)
-            sp.orb:SetSize(orbSz, orbSz)
-            sp.orb:SetVertexColor(nr, ng, nb, isActive and 0.98 or 0.82)
-            sp.orb:Show()
-
-            sp.crystal:SetSize(orbSz * 0.52, orbSz * 0.52)
-            sp.crystal:SetVertexColor(1.0, 0.98, 0.92, isActive and 0.95 or 0.48)
-            sp.crystal:Show()
-
-            if isActive then
-                local glowSz = orbSz * (2.7 + 0.6 * pulse)
-                sp.glow:SetSize(glowSz, glowSz)
-                sp.glow:SetVertexColor(sr, sg, sb, 0.44 + 0.34 * pulse)
-                sp.glow:Show()
-
-                sp.halo:SetSize(orbSz * (1.55 + 0.40 * pulse), orbSz * (1.55 + 0.40 * pulse))
-                sp.halo:SetVertexColor(sr, sg, sb, 0.36 + 0.30 * pulse)
-                sp.halo:Show()
-            else
-                sp.glow:SetSize(orbSz * 1.9, orbSz * 1.9)
-                sp.glow:SetVertexColor(nr, ng, nb, (node.kind == "branch") and 0.22 or 0.11)
-                sp.glow:Show()
-                sp.halo:Hide()
-            end
-        end
-    end
-    for k = #Graph.nodes + 1, #Graph.nodeSprites do
-        local sp = Graph.nodeSprites[k]
-        sp.glow:Hide()
-        sp.halo:Hide()
-        sp.orb:Hide()
-        sp.crystal:Hide()
-    end
-
-    -- Animated Thinking Comets along Core -> Branch -> Active Satellite paths
-    local cometIdx = 0
-    local showComets = (stateKey == "thinking" or stateKey == "running" or stateKey == "tool" or stateKey == "listening")
-        and #activeTargets > 0
-    if showComets then
-        local core = Graph.nodeByKey["__core__"]
-        local desired = U.clamp(math.max(4, #activeTargets), 4, CONST.MAX_COMETS)
-        local inward = (stateKey == "listening")
-        for c = 1, desired do
-            local target = activeTargets[((c - 1) % #activeTargets) + 1]
-            local hub = target and target.parentId and Graph.nodeByKey[target.parentId]
-            if core and target then
-                cometIdx = cometIdx + 1
-                local comet = acquireComet(cometIdx)
-                local speed = 0.78 + ((c % 3) * 0.11)
-                local rawP = (State.animTime * speed + (c - 1) * (1.0 / desired)) % 1.0
-                local p = inward and (1.0 - rawP) or rawP
-                local pTail = inward and U.clamp(p + 0.06, 0, 1) or U.clamp(p - 0.06, 0, 1)
-
-                local cx, cy = sampleCometPath(core, hub, target, p)
-                local tx, ty = sampleCometPath(core, hub, target, pTail)
-                local fadeEdge = math.sin(rawP * math.pi)
-                local cAlpha = 0.35 + 0.65 * fadeEdge
-
-                comet.halo:ClearAllPoints()
-                comet.halo:SetPoint("CENTER", canvas, "CENTER", cx, cy + cyOff)
-                comet.halo:SetVertexColor(sr, sg, sb, cAlpha * 0.78)
-                comet.halo:Show()
-
-                comet.tail:ClearAllPoints()
-                comet.tail:SetPoint("CENTER", canvas, "CENTER", tx, ty + cyOff)
-                comet.tail:SetVertexColor(sr, sg, sb, cAlpha * 0.55)
-                comet.tail:Show()
-
-                comet.head:ClearAllPoints()
-                comet.head:SetPoint("CENTER", canvas, "CENTER", cx, cy + cyOff)
-                comet.head:SetVertexColor(1.0, 0.98, 0.92, cAlpha)
-                comet.head:Show()
-            end
-        end
-    end
-    for k = cometIdx + 1, #Graph.comets do
-        local comet = Graph.comets[k]
-        comet.halo:Hide()
-        comet.tail:Hide()
-        comet.head:Hide()
-    end
+    -- 5. Active route comets (strictly ZERO comets when no real route is active)
+    renderActiveRouteComets(Graph.fxLayer or canvas, core, sphereR, camDist, cyOff, isLive, stateKey)
 end
 
 -- ---------------------------------------------------------------------------
@@ -2849,6 +4027,7 @@ function Mini:OnSnapshotChanged()
         if not State.wasLiveActive then
             State.currentTurnKey = turnKey
             State.turnStartAt = now
+            U.wipeTable(Graph.routeStartAt)
         elseif State.currentTurnKey ~= turnKey then
             State.currentTurnKey = turnKey
             if not isStreamingPartial or State.turnStartAt <= 0 then

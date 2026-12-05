@@ -644,10 +644,6 @@ local function resolveVoiceTag(race, sex, speaker)
     return VOICE_FALLBACK_POOL[(h % #VOICE_FALLBACK_POOL) + 1]
 end
 
-local function isCompanionNativeBusy()
-    return activeTtsReq ~= nil and not activeTtsReq.done and activeTtsReq.kind == "companion"
-end
-
 function ns:HasNativeVoice()
     return getNativeVoiceId() ~= nil
 end
@@ -798,6 +794,18 @@ local M = {
     activeOptions = {},
     optionsListeners = {},
     hoverListeners = {},
+    voiceDuck = {
+        active = false,
+        pausedAt = nil,
+        pausedSpoken = false,
+        spWrappedTable = nil,
+        spOrigPump = nil,
+        spHoldSet = false,
+        watchdogToken = 0,
+        lastNativeStopAt = 0,
+        lastNativeStopWait = 0,
+        retractingForTurn = false,
+    },
 }
 
 function M.notifyOptionsListeners()
@@ -1604,7 +1612,21 @@ function ns:SetCompanionVoiceState(state, ttl, immediate)
         if norm == "thinking"
             or (not optionsOpen and elapsedSinceDone > 0.5)
             or (optionsOpen and elapsedSinceDone > 20.5) then
+            M.voiceDuck.retractingForTurn = true
             startCompanionRetract(companionFrame)
+        end
+    end
+    if norm == "listening" or norm == "thinking" then
+        if M.pauseVoicesForCompanion then
+            M.pauseVoicesForCompanion({ watchdogSec = 25.0 })
+        end
+    elseif norm == "idle" or norm == "answered" then
+        local speechActive = (companionSpeech.active == true)
+            or (companionSpeech.awaitingNativeStart == true)
+            or (companionSpeech.awaitingSegmentStart == true)
+            or (activeTtsReq ~= nil and not activeTtsReq.done and activeTtsReq.kind == "companion")
+        if not speechActive and M.resumeVoicesAfterCompanion then
+            M.resumeVoicesAfterCompanion(false)
         end
     end
     local res
@@ -1642,7 +1664,7 @@ local function abortActiveCompanionReq(stopAudio)
     end
 end
 
-local function completeNativeCompanionSpeech(invokeCallback)
+local function completeNativeCompanionSpeech(invokeCallback, aborted)
     local panelId = companionSpeech.panelId
     local wantFollowUp = companionSpeech.wantFollowUp == true
     local wasNative = companionSpeech.nativeBound == true
@@ -1672,7 +1694,7 @@ local function completeNativeCompanionSpeech(invokeCallback)
 
     local inCombat = (_G.UnitAffectingCombat and _G.UnitAffectingCombat("player"))
         or (_G.InCombatLockdown and _G.InCombatLockdown())
-    if inCombat then
+    if inCombat or aborted then
         wantFollowUp = false
     end
 
@@ -1687,6 +1709,9 @@ local function completeNativeCompanionSpeech(invokeCallback)
     if wantFollowUp then
         setReticleVoiceState("listening", 19.5)
     else
+        if M.resumeVoicesAfterCompanion then
+            M.resumeVoicesAfterCompanion(aborted == true)
+        end
         setReticleVoiceState("idle", nil, inCombat == true)
     end
 
@@ -1784,10 +1809,10 @@ onCompanionUpdate = function(self, delta)
             return
         end
         -- Safety guard: VOICE_CHAT_TTS_PLAYBACK_STARTED never arrived.
-        completeNativeCompanionSpeech(true)
+        completeNativeCompanionSpeech(true, true)
     elseif companionSpeech.awaitingSegmentStart then
         if now >= companionSpeech.nativeStartDeadline then
-            completeNativeCompanionSpeech(true)
+            completeNativeCompanionSpeech(true, true)
         end
     end
 
@@ -1816,7 +1841,7 @@ onCompanionUpdate = function(self, delta)
     if companionSpeech.active then
         if companionSpeech.nativeBound then
             -- Safety ceiling: VOICE_CHAT_TTS_PLAYBACK_FINISHED missed; clean up and notify.
-            completeNativeCompanionSpeech(true)
+            completeNativeCompanionSpeech(true, false)
         else
             companionSpeech.active = false
             local model = self.portraitModel
@@ -1830,6 +1855,9 @@ onCompanionUpdate = function(self, delta)
                 setReticleVoiceState("listening", 19.5)
             else
                 companionSpeech.wantFollowUp = false
+                if M.resumeVoicesAfterCompanion then
+                    M.resumeVoicesAfterCompanion(false)
+                end
                 setReticleVoiceState("idle", nil, inCombat == true)
             end
         end
@@ -2017,6 +2045,12 @@ local function startCompanionSpeech(frame, spec, shownCount)
         or math.min(22, math.max(2.0, #dialogueText * 0.062))
 
     local now = nowMono()
+    if M.voiceDuck then
+        M.voiceDuck.retractingForTurn = false
+    end
+    local prevCompanionActive = (companionSpeech.active == true)
+        or (companionSpeech.awaitingNativeStart == true)
+        or (companionSpeech.awaitingSegmentStart == true)
     companionSpeech.elapsed = 0
     companionSpeech.lingerElapsed = 0
     companionSpeech.lingerLimit = (spec.openFollowUp == true) and AUTOHIDE_FOLLOWUP_LINGER or AUTOHIDE_LINGER
@@ -2042,28 +2076,35 @@ local function startCompanionSpeech(frame, spec, shownCount)
 
     local startedNative = false
     if wantNative then
-        -- Stop any prior companion/native SAPI5 speech FIRST, then clear spatial sources
-        -- (without firing spurious OBSPOS stops when no spatial voices are active), and
-        -- prune any unstarted pre-stop external entries so ttsPending FIFO stays 100% aligned.
+        -- Stop any prior companion speech, then cleanly pause Spoken, SpokenPlayers,
+        -- and Component B (preserving queued lines and re-queuing interrupted <85% lines).
         local stoppedNative = false
+        local hadUnnamedExternal = false
         if companionSpeech.activeReq then
             abortActiveCompanionReq(true)
             stoppedNative = true
-        elseif companionSpeech.active or companionSpeech.awaitingNativeStart or activeTtsReq ~= nil then
+        elseif prevCompanionActive or (activeTtsReq ~= nil and not activeTtsReq.done and activeTtsReq.kind == "companion") then
             callNativeStopSpeaking()
             stoppedNative = true
         end
-        if stopAllVoice then
-            local hadCurVoice = (voiceState and voiceState.current ~= nil and voiceState.current.req ~= nil)
-            stopAllVoice(false, true)
-            if hadCurVoice then stoppedNative = true end
+        if M.pauseVoicesForCompanion then
+            local duckStopped, duckUnnamed = M.pauseVoicesForCompanion({ skipNativeStop = stoppedNative })
+            if duckStopped then stoppedNative = true end
+            if duckUnnamed then hadUnnamedExternal = true end
         end
         if stoppedNative then
             for i = #ttsPending, 1, -1 do
                 local item = ttsPending[i]
                 if item and item.kind == "external" and item.utteranceId == nil then
+                    if (now - (item.requested or 0)) <= 8.0 then
+                        hadUnnamedExternal = true
+                    end
                     table.remove(ttsPending, i)
                 end
+            end
+            if M.voiceDuck then
+                M.voiceDuck.lastNativeStopAt = now
+                M.voiceDuck.lastNativeStopWait = hadUnnamedExternal and 0.18 or 0.085
             end
         end
 
@@ -2085,17 +2126,28 @@ local function startCompanionSpeech(frame, spec, shownCount)
             frame.waveBadge:Hide()
         end
 
-        -- If StopSpeakingText() just fired on this frame, yield 85ms so WoW's async
-        -- stop settles cleanly before SpeakText() starts the new utterance.
-        if stoppedNative and _G.C_Timer and _G.C_Timer.After then
+        -- If StopSpeakingText() fired on this frame (or is still settling from a recent
+        -- listening pause), yield 0.18s if an unnamed external utterance was stopped
+        -- (else 0.085s) so WoW's async stop settles cleanly before SpeakText() starts.
+        local settleDelay = 0
+        if stoppedNative then
+            settleDelay = hadUnnamedExternal and 0.18 or 0.085
+        elseif M.voiceDuck and M.voiceDuck.lastNativeStopAt and M.voiceDuck.lastNativeStopWait then
+            local rem = (M.voiceDuck.lastNativeStopAt + M.voiceDuck.lastNativeStopWait) - now
+            if rem > 0.005 then
+                settleDelay = rem
+            end
+        end
+
+        if settleDelay > 0 and _G.C_Timer and _G.C_Timer.After then
             local wantPanelId = companionSpeech.panelId
             companionSpeech.awaitingNativeStart = true
             companionSpeech.nativeStartDeadline = now + NATIVE_START_TIMEOUT
             startedNative = true
-            _G.C_Timer.After(0.085, function()
+            _G.C_Timer.After(settleDelay, function()
                 if companionSpeech.nativeBound and companionSpeech.panelId == wantPanelId then
                     if not speakCompanionSegment(1, explicitDur) then
-                        completeNativeCompanionSpeech(true)
+                        completeNativeCompanionSpeech(true, true)
                     end
                 end
             end)
@@ -2113,11 +2165,20 @@ local function startCompanionSpeech(frame, spec, shownCount)
             companionSpeech.segmentIndex = 0
             companionSpeech.panelId = nil
             companionSpeech.wantFollowUp = false
+            if M.resumeVoicesAfterCompanion then
+                M.resumeVoicesAfterCompanion(true)
+            end
         end
     end
 
     if not startedNative then
+        if not wantNative and companionSpeech.activeReq then
+            abortActiveCompanionReq(true)
+        end
         if wantSpeak then
+            if not wantNative and M.pauseVoicesForCompanion then
+                M.pauseVoicesForCompanion()
+            end
             companionSpeech.active = true
             companionSpeech.wantFollowUp = (spec.openFollowUp == true)
             companionSpeech.speakStartAt = now
@@ -2138,6 +2199,9 @@ local function startCompanionSpeech(frame, spec, shownCount)
             if frame.waveBadge then
                 frame.waveBadge:SetAlpha(0)
                 frame.waveBadge:Hide()
+            end
+            if M.voiceDuck and M.voiceDuck.active and M.resumeVoicesAfterCompanion then
+                M.resumeVoicesAfterCompanion(false)
             end
         end
     end
@@ -2880,8 +2944,19 @@ local function ensureCompanionFrame()
         companionSpeech.lingerLimit = AUTOHIDE_LINGER
         companionSpeech.fadeElapsed = 0
         companionSpeech.waveAlpha = 0
+        local retractingForTurn = M.voiceDuck and M.voiceDuck.retractingForTurn == true
+        if M.voiceDuck then
+            M.voiceDuck.retractingForTurn = false
+        end
         if wasTalking or wasAwaiting then
+            if M.resumeVoicesAfterCompanion then
+                M.resumeVoicesAfterCompanion(true)
+            end
             setReticleVoiceState("idle")
+        elseif not retractingForTurn and M.voiceDuck and M.voiceDuck.active then
+            if M.resumeVoicesAfterCompanion then
+                M.resumeVoicesAfterCompanion(false)
+            end
         end
         if wasTalking and self.portraitModel and self.portraitModel.SetAnimation then
             pcall(self.portraitModel.SetAnimation, self.portraitModel, ANIM_IDLE)
@@ -4595,7 +4670,7 @@ function spatial.onPoseTick(_, elapsed)
     end
 
     -- Avoid competing with an active companion utterance or unclaimed native SAPI5 slot.
-    if isCompanionNativeBusy() or #ttsPending > 0 then
+    if M.isCompanionVoiceBlocking() or #ttsPending > 0 then
         return
     end
 
@@ -4682,7 +4757,7 @@ end
 function spatial.dispatch(item, retriesLeft)
     if not item or item.done or item.spatialStopped then return end
     if item.spatialEpoch ~= spatial.epoch then return end
-    if not isVoiceEnabled() or isCompanionNativeBusy() then return end
+    if not isVoiceEnabled() or M.isCompanionVoiceBlocking() then return end
     if type(bridge.onSpatialSpeak) ~= "function" then return end
 
     local lowerSp = item.speaker and string.lower(item.speaker) or nil
@@ -4760,6 +4835,348 @@ function spatial.schedule(item)
         end)
     else
         spatial.dispatch(item, 0)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Companion voice ducking (pause/overtake/resume Spoken, SpokenPlayers & Component B)
+-- All state and helpers live on M to add zero file-scope locals.
+-- ---------------------------------------------------------------------------
+
+function M.isCompanionVoiceBlocking()
+    if activeTtsReq ~= nil and not activeTtsReq.done and activeTtsReq.kind == "companion" then
+        return true
+    end
+    if companionSpeech.awaitingNativeStart == true
+        or companionSpeech.awaitingSegmentStart == true
+        or (companionSpeech.nativeBound == true and companionSpeech.active == true) then
+        return true
+    end
+    return M.voiceDuck ~= nil and M.voiceDuck.active == true
+end
+
+function M.ensureSpokenPlayersHook()
+    local sp = _G.SpokenPlayers
+    local spSpeech = type(sp) == "table" and type(sp.Speech) == "table" and sp.Speech or nil
+    if not spSpeech or type(spSpeech.Pump) ~= "function" then
+        return nil, nil
+    end
+    local duck = M.voiceDuck
+    if duck.spWrappedTable ~= spSpeech then
+        local origPump = spSpeech.Pump
+        duck.spWrappedTable = spSpeech
+        duck.spOrigPump = origPump
+        spSpeech.Pump = function(...)
+            if M.voiceDuck and M.voiceDuck.active then
+                return
+            end
+            return origPump(...)
+        end
+    end
+    return sp, spSpeech
+end
+
+function M.pauseVoicesForCompanion(opts)
+    local duck = M.voiceDuck
+    local now = nowMono()
+    local skipNativeStop = type(opts) == "table" and opts.skipNativeStop == true
+    local stoppedNative = false
+    local hadUnnamedExternal = false
+
+    if not duck.active then
+        duck.active = true
+        duck.pausedAt = now
+    end
+    duck.watchdogToken = (duck.watchdogToken or 0) + 1
+    local token = duck.watchdogToken
+    if type(opts) == "table" and type(opts.watchdogSec) == "number" and opts.watchdogSec > 0 then
+        if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+            _G.C_Timer.After(opts.watchdogSec, function()
+                if duck.active and duck.watchdogToken == token then
+                    local speechActive = (companionSpeech.active == true)
+                        or (companionSpeech.awaitingNativeStart == true)
+                        or (companionSpeech.awaitingSegmentStart == true)
+                        or (activeTtsReq ~= nil and not activeTtsReq.done and activeTtsReq.kind == "companion")
+                    if not speechActive then
+                        M.resumeVoicesAfterCompanion(false)
+                    end
+                end
+            end)
+        end
+    end
+
+    -- 1. Pause _G.Spoken (NPC quest/gossip/places voice addon) only if not already paused
+    local spoken = _G.Spoken
+    if type(spoken) == "table" and type(spoken.Pause) == "function" then
+        local alreadyPaused = false
+        if type(spoken.IsPaused) == "function" then
+            local okP, paused = pcall(spoken.IsPaused, spoken)
+            if okP and paused == true then
+                alreadyPaused = true
+            end
+        end
+        if not alreadyPaused then
+            local okPause, didPause = pcall(spoken.Pause, spoken)
+            if okPause and didPause ~= false then
+                duck.pausedSpoken = true
+            end
+        end
+    end
+
+    -- 2. Pause _G.SpokenPlayers (no edits to SpokenPlayers files)
+    local sp, spSpeech = M.ensureSpokenPlayersHook()
+    local needNativeStop = false
+    if spSpeech then
+        spSpeech.hold = now + 120
+        duck.spHoldSet = true
+
+        if type(spSpeech.pending) == "table" and #spSpeech.pending > 0 then
+            hadUnnamedExternal = true
+        end
+
+        if type(spSpeech.active) == "table" and #spSpeech.active > 0 then
+            for i = #spSpeech.active, 1, -1 do
+                local line = spSpeech.active[i]
+                if type(line) == "table" and not line.done then
+                    if line.utterance == nil then
+                        hadUnnamedExternal = true
+                    end
+                    local prog = 0
+                    if type(spSpeech.Progress) == "function" then
+                        local okPr, p = pcall(spSpeech.Progress, line)
+                        if okPr and type(p) == "number" then
+                            prog = p
+                        end
+                    elseif line.started and line.estimate and line.estimate > 0 then
+                        prog = clamp((now - line.started) / line.estimate, 0, 0.98)
+                    end
+
+                    line.done = true
+                    needNativeStop = true
+
+                    local q = line.queue
+                    if type(q) == "table" then
+                        if q.current == line then
+                            q.current = nil
+                        end
+                        if prog < 0.85 and not line.preview and type(q.items) == "table" then
+                            if q.key ~= nil and type(spSpeech.queues) == "table" and not spSpeech.queues[q.key] then
+                                spSpeech.queues[q.key] = q
+                            end
+                            local replay = {
+                                id = line.id,
+                                kind = line.kind,
+                                chatType = line.chatType,
+                                text = line.text,
+                                display = line.display,
+                                secret = line.secret,
+                                at = line.at or now,
+                                chars = line.chars,
+                                queue = q,
+                            }
+                            table.insert(q.items, 1, replay)
+                        end
+                        if type(sp.Display) == "table" and type(sp.Display.Changed) == "function" then
+                            pcall(sp.Display.Changed, q)
+                        end
+                    end
+                end
+                spSpeech.active[i] = nil
+            end
+        end
+
+        if type(spSpeech.pending) == "table" and #spSpeech.pending > 0 then
+            for i = #spSpeech.pending, 1, -1 do
+                local pLine = spSpeech.pending[i]
+                if type(pLine) == "table" then
+                    pLine.done = true
+                    needNativeStop = true
+                end
+                spSpeech.pending[i] = nil
+            end
+        end
+    end
+
+    -- 3. Pause SquanchOn Component B (preserve speakerQueues, re-queue <85% current line, stop spatial)
+    spatial.stopAll(false)
+
+    local cur = voiceState.current
+    if cur then
+        local wasInterrupted = false
+        local prog = 1.0
+        if not cur.done and voiceState.nativeFinishedAt == nil and not voiceState.closing then
+            if voiceState.nativeBound then
+                if cur.started then
+                    local dur = math.max(0.25, cur.estimate or voiceState.speakDuration or 2.0)
+                    prog = clamp((now - cur.started) / dur, 0, 1)
+                else
+                    prog = 0
+                end
+            else
+                local dur = math.max(0.1, voiceState.speakDuration or cur.estimate or 2.0)
+                prog = clamp((voiceState.elapsed - VOICE_FADE_IN) / dur, 0, 1)
+            end
+            wasInterrupted = true
+        end
+
+        if cur.req and not cur.req.done then
+            cur.req.done = true
+            if cur.req.utteranceId == nil then
+                removeFromList(ttsPending, cur.req)
+            end
+            if activeTtsReq == cur.req then
+                activeTtsReq = nil
+            end
+            needNativeStop = true
+        end
+
+        if wasInterrupted and prog < 0.85 then
+            cur.req = nil
+            cur.requested = nil
+            cur.started = nil
+            cur.done = false
+            if cur.spatialId then
+                cur.spatialPending = true
+                cur.spatialDispatched = false
+                cur.spatialStopped = false
+            end
+            local skey = cur.speakerKey or cur.guid or string.lower(cur.speaker or "?")
+            cur.speakerKey = skey
+            local q = speakerQueues[skey]
+            if not q then
+                q = { key = skey, items = {} }
+                speakerQueues[skey] = q
+            end
+            if q.items[1] ~= cur then
+                table.insert(q.items, 1, cur)
+            end
+        else
+            cur.done = true
+        end
+
+        stopVoiceAnim()
+        updateQueueBadge()
+    end
+
+    if needNativeStop and not skipNativeStop then
+        callNativeStopSpeaking()
+        stoppedNative = true
+    end
+
+    if stoppedNative then
+        for i = #ttsPending, 1, -1 do
+            local item = ttsPending[i]
+            if item and item.kind == "external" and item.utteranceId == nil then
+                if (now - (item.requested or 0)) <= 8.0 then
+                    hadUnnamedExternal = true
+                end
+                table.remove(ttsPending, i)
+            end
+        end
+        duck.lastNativeStopAt = now
+        duck.lastNativeStopWait = hadUnnamedExternal and 0.18 or 0.085
+    end
+
+    return stoppedNative, hadUnnamedExternal
+end
+
+function M.resumeVoicesAfterCompanion(wasAborted)
+    local duck = M.voiceDuck
+    if not duck or not duck.active then
+        return
+    end
+
+    local now = nowMono()
+    local pausedAt = duck.pausedAt or now
+    local pausedFor = math.max(0, now - pausedAt)
+
+    duck.active = false
+    duck.pausedAt = nil
+    duck.retractingForTurn = false
+    duck.watchdogToken = (duck.watchdogToken or 0) + 1
+
+    local function shiftAt(at)
+        if type(at) ~= "number" or pausedFor <= 0 then return at end
+        if at <= pausedAt then
+            local delta = (pausedFor > 0.002) and (pausedFor - 0.002) or pausedFor
+            return at + delta
+        end
+        local frac = clamp((at - pausedAt) / pausedFor, 0, 1)
+        return now - (1 - frac) * 0.001
+    end
+
+    -- 1. Shift Component B queued timestamps so paused lines never expire as stale
+    for _, q in pairs(speakerQueues) do
+        if type(q) == "table" and type(q.items) == "table" then
+            for i = 1, #q.items do
+                local item = q.items[i]
+                if type(item) == "table" and type(item.at) == "number" then
+                    item.at = shiftAt(item.at)
+                end
+            end
+        end
+    end
+
+    -- 2. Shift _G.SpokenPlayers queued timestamps & release bounded Speech.hold
+    local sp = _G.SpokenPlayers
+    local spSpeech = type(sp) == "table" and type(sp.Speech) == "table" and sp.Speech or nil
+    local holdSec = wasAborted and VOICE_SKIP_HOLD or 0.15
+    if spSpeech then
+        if type(spSpeech.queues) == "table" then
+            for _, q in pairs(spSpeech.queues) do
+                if type(q) == "table" and type(q.items) == "table" then
+                    for i = 1, #q.items do
+                        local item = q.items[i]
+                        if type(item) == "table" and type(item.at) == "number" then
+                            item.at = shiftAt(item.at)
+                        end
+                    end
+                end
+            end
+        end
+        if duck.spHoldSet then
+            duck.spHoldSet = false
+            spSpeech.hold = now + holdSec
+        end
+    else
+        duck.spHoldSet = false
+    end
+
+    -- 3. Resume _G.Spoken ONLY if we were the ones who paused it
+    if duck.pausedSpoken then
+        duck.pausedSpoken = false
+        local spoken = _G.Spoken
+        if type(spoken) == "table" and type(spoken.Resume) == "function" then
+            pcall(spoken.Resume, spoken)
+        end
+    end
+
+    -- 4. Resume Component B & SpokenPlayers queues after the settle hold
+    voiceHoldUntil = math.max(voiceHoldUntil or 0, now + holdSec)
+    updateQueueBadge()
+
+    local function doPumpResumed()
+        if M.voiceDuck and M.voiceDuck.active then return end
+        if M.isCompanionVoiceBlocking() then return end
+        if voiceHoldUntil > 0 and nowMono() >= voiceHoldUntil then
+            voiceHoldUntil = 0
+        end
+        if pumpVoiceQueue then
+            pumpVoiceQueue()
+        end
+        local spNow = _G.SpokenPlayers
+        local spSpeechNow = type(spNow) == "table" and type(spNow.Speech) == "table" and spNow.Speech or nil
+        if spSpeechNow and type(spSpeechNow.Pump) == "function" then
+            pcall(spSpeechNow.Pump)
+        end
+    end
+
+    if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+        _G.C_Timer.After(holdSec + 0.02, doPumpResumed)
+    else
+        if spSpeech then spSpeech.hold = 0 end
+        voiceHoldUntil = 0
+        doPumpResumed()
     end
 end
 
@@ -5205,7 +5622,7 @@ local function displayVoiceItem(item)
 
     local voiceId = item.nativeSpeak and getNativeVoiceId() or nil
     local vol = computeVoiceVolume(item.channelKey or "say")
-    if voiceId ~= nil and vol > 0 and not isCompanionNativeBusy() then
+    if voiceId ~= nil and vol > 0 and not M.isCompanionVoiceBlocking() then
         local speakText = item.speakText
         if type(speakText) == "string" and speakText ~= "" then
             local voiceTag = item.voice or resolveVoiceTag(item.race, item.sex, item.speaker)
@@ -5262,15 +5679,15 @@ end
 
 local function pumpVoiceQueueOnce()
     local now = nowMono()
-    pruneStaleQueued(now)
-    updateQueueBadge()
-
-    if voiceState.current ~= nil or isCompanionNativeBusy() or now < voiceHoldUntil then
+    if voiceState.current ~= nil or M.isCompanionVoiceBlocking() or now < voiceHoldUntil then
         return
     end
     if activeTtsReq ~= nil and not activeTtsReq.done then
         return
     end
+
+    pruneStaleQueued(now)
+    updateQueueBadge()
 
     local bestQueue, bestLine = nil, nil
     for _, q in pairs(speakerQueues) do
@@ -5498,7 +5915,7 @@ local function finishTtsRequest(req, isFailed, reason)
                 return
             end
         end
-        completeNativeCompanionSpeech(true)
+        completeNativeCompanionSpeech(true, isFailed == true)
     elseif req.kind == "chat" then
         if req.chatLine then
             finishChatLine(req.chatLine, reason or (isFailed and "failed" or "finished"))
@@ -5698,7 +6115,7 @@ local function handleIncomingChat(event, msg, author, language, _, _, _, _, chan
     if isSpatial and spoken ~= "" then
         spatial.nextId = spatial.nextId + 1
         item.spatialId = spatial.nextId
-        if isCompanionNativeBusy() then
+        if M.isCompanionVoiceBlocking() then
             item.spatialPending = true
         else
             spatial.schedule(item)
@@ -5712,6 +6129,7 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
+pcall(events.RegisterEvent, events, "PLAYER_LOGOUT")
 pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
 pcall(events.RegisterEvent, events, "PLAYER_TARGET_CHANGED")
 pcall(events.RegisterEvent, events, "UPDATE_MOUSEOVER_UNIT")
@@ -5749,6 +6167,7 @@ events:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
         ensureVoiceConfig()
         ensureSpeakTextHook()
+        M.ensureSpokenPlayersHook()
         refreshNativeVoice()
         muteBuiltInLineChime()
         cacheGroupRoster()
@@ -5758,6 +6177,7 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_ENTERING_WORLD" then
         ensureVoiceConfig()
         ensureSpeakTextHook()
+        M.ensureSpokenPlayersHook()
         refreshNativeVoice()
         muteBuiltInLineChime()
         disableBlizzardChatTtsOnce()
@@ -5765,6 +6185,15 @@ events:SetScript("OnEvent", function(_, event, ...)
         cacheGroupRoster()
         ensureChatHooks()
         queueLayout()
+        return
+    elseif event == "PLAYER_LOGOUT" then
+        if M.voiceDuck and M.voiceDuck.pausedSpoken then
+            M.voiceDuck.pausedSpoken = false
+            local spoken = _G.Spoken
+            if type(spoken) == "table" and type(spoken.Resume) == "function" then
+                pcall(spoken.Resume, spoken)
+            end
+        end
         return
     elseif event == "GROUP_ROSTER_UPDATE" then
         cacheGroupRoster()
@@ -5792,6 +6221,13 @@ events:SetScript("OnEvent", function(_, event, ...)
         return
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- Instantly dismiss communication blue + Squancher & Choices menus on combat entry.
+        local wasTalking = companionSpeech.active
+            or companionSpeech.awaitingNativeStart
+            or companionSpeech.awaitingSegmentStart
+            or (companionSpeech.activeReq ~= nil)
+        if M.voiceDuck then
+            M.voiceDuck.retractingForTurn = false
+        end
         setReticleVoiceState("idle", nil, true)
         retractOptionsDrawer(true)
         if companionFrame and (companionFrame:IsShown() or companionSpeech.closing) then
@@ -5804,9 +6240,16 @@ events:SetScript("OnEvent", function(_, event, ...)
             companionFrame:Hide()
         else
             companionSpeech.wantFollowUp = false
+            companionSpeech.active = false
+            companionSpeech.nativeBound = false
+            companionSpeech.awaitingNativeStart = false
+            companionSpeech.awaitingSegmentStart = false
             if companionSpeech.activeReq then
                 abortActiveCompanionReq(true)
             end
+        end
+        if M.resumeVoicesAfterCompanion then
+            M.resumeVoicesAfterCompanion(wasTalking == true)
         end
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
