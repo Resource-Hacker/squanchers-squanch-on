@@ -17,8 +17,8 @@ local TEX_CLASS_ICONS = [[Interface\GLUES\CHARACTERCREATE\UI-CHARACTERCREATE-CLA
 local TEX_FALLBACK_PERSON = [[Interface\Icons\INV_Misc_Head_Human_01]]
 
 local WINDOW_NAME = "SquanchOnCompanionReader"
-local WINDOW_W, WINDOW_H = 940, 600
-local HEADER_H = 48
+local WINDOW_W, WINDOW_H = 780, 594
+local HEADER_H = 44
 local MAX_PEOPLE = 120
 local MAX_LINES_PER_PERSON = 12
 local MAX_RECENT_TURNS = 15
@@ -4786,11 +4786,11 @@ end
 local function buildReaderTab(parent)
     local skin = ns.DarkSkin
 
-    -- Left Knowledge Tree Sidebar (250px)
+    -- Left Knowledge Tree Sidebar (210px)
     local sidebar = CreateFrame("Frame", nil, parent)
     sidebar:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, -4)
     sidebar:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 6, 4)
-    sidebar:SetWidth(250)
+    sidebar:SetWidth(210)
     applyInsetChrome(sidebar, 0.024, 0.028, 0.038, 0.88)
 
     local treeScroll, treeBody = createScrollArea(sidebar, 44)
@@ -4851,12 +4851,12 @@ local function buildReaderTab(parent)
 
     local desc = createFontString(pane, 9.2, 0.74, 0.74, 0.70, false, "LEFT")
     desc:SetPoint("TOPLEFT", pane, "TOPLEFT", 12, -55)
-    desc:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -220, -55)
+    desc:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -160, -55)
     desc:SetWordWrap(false)
 
     local tagsText = createFontString(pane, 8.6, 0.74, 0.74, 0.70, false, "RIGHT")
     tagsText:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -12, -56)
-    tagsText:SetWidth(205)
+    tagsText:SetWidth(148)
     tagsText:SetWordWrap(false)
 
     local headRule = pane:CreateTexture(nil, "ARTWORK")
@@ -4988,11 +4988,11 @@ local function buildGraphTab(parent)
     zoomLbl:SetText("100%")
     UI.graphZoomLabel = zoomLbl
 
-    -- Collapsible Left Action Trace [LIVE] Overlay Drawer (255px)
+    -- Collapsible Left Action Trace [LIVE] Overlay Drawer (215px)
     local drawer = CreateFrame("Frame", nil, canvas)
     drawer:SetPoint("TOPLEFT", canvas, "TOPLEFT", 10, -10)
     drawer:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", 10, 10)
-    drawer:SetWidth(255)
+    drawer:SetWidth(215)
     drawer:SetFrameLevel(canvas:GetFrameLevel() + 18)
     drawer:EnableMouse(true)
     applyInsetChrome(drawer, 0.028, 0.042, 0.072, 0.90)
@@ -5038,10 +5038,10 @@ local function buildGraphTab(parent)
         SetShown = function(_, shown) drawer:SetShown(shown) end,
     }
 
-    -- Bottom-Right Inspector Card (252x128)
+    -- Bottom-Right Inspector Card (210x122)
     local insp = CreateFrame("Frame", nil, canvas)
     insp:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", -10, 10)
-    insp:SetSize(252, 126)
+    insp:SetSize(210, 122)
     insp:SetFrameLevel(canvas:GetFrameLevel() + 18)
     insp:EnableMouse(true)
     applyInsetChrome(insp, 0.028, 0.042, 0.072, 0.92)
@@ -5131,11 +5131,11 @@ local function buildPeopleTab(parent)
     countLbl:SetPoint("RIGHT", strip, "RIGHT", -4, 0)
     UI.peopleCountLabel = countLbl
 
-    -- Left Scrollable People Cards (310px)
+    -- Left Scrollable People Cards (240px)
     local listPane = CreateFrame("Frame", nil, parent)
     listPane:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, -34)
     listPane:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 6, 4)
-    listPane:SetWidth(310)
+    listPane:SetWidth(240)
     applyInsetChrome(listPane, 0.024, 0.028, 0.038, 0.88)
 
     local pScroll, pBody = createScrollArea(listPane, 56)
@@ -5285,11 +5285,11 @@ local function buildPeopleTab(parent)
 end
 
 local function buildSubagentTab(parent)
-    -- Left Column (276px)
+    -- Left Column (236px)
     local leftCol = CreateFrame("Frame", nil, parent)
     leftCol:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, -4)
     leftCol:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 6, 4)
-    leftCol:SetWidth(276)
+    leftCol:SetWidth(236)
 
     -- 1. Portrait & Live State Card (height 188)
     local portCard = CreateFrame("Frame", nil, leftCol)
@@ -5326,11 +5326,11 @@ local function buildSubagentTab(parent)
 
     local nameText = createFontString(portCard, 13, 0.92, 0.72, 0.38, true, "CENTER")
     nameText:SetPoint("TOP", modelFrame, "BOTTOM", 0, -8)
-    nameText:SetWidth(250)
+    nameText:SetWidth(212)
 
     local stateText = createFontString(portCard, 9.2, 0.72, 0.74, 0.78, false, "CENTER")
     stateText:SetPoint("TOP", nameText, "BOTTOM", 0, -3)
-    stateText:SetWidth(250)
+    stateText:SetWidth(212)
 
     -- 2. Roleplay & Guild Stance Card (height 162)
     local rpCard = CreateFrame("Frame", nil, leftCol)
@@ -5530,16 +5530,207 @@ selectTab = function(tabId)
     end
 end
 
+function Reader:_mapSlotRect()
+    local panel = ns.MinimapPanel and ns.MinimapPanel.frame
+    local drawer = ns.QuestDrawer and ns.QuestDrawer.frame
+    if not (panel and drawer and ns.QuestDrawer.ready) then return nil end
+    local uiScale = (_G.UIParent and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+    if uiScale <= 0 then uiScale = 1 end
+    local pLeft, pRight, pTop = safeNum(panel:GetLeft()), safeNum(panel:GetRight()), safeNum(panel:GetTop())
+    if not (pLeft and pRight and pTop) then return nil end
+    local pk = (safeNum(panel:GetEffectiveScale()) or uiScale) / uiScale
+    local leftUI, rightUI, topUI = pLeft * pk, pRight * pk, pTop * pk
+    local uiW = (_G.UIParent and safeNum(_G.UIParent:GetWidth())) or 1920
+    local toLeft = (leftUI + rightUI) > uiW
+
+    -- Compute QuestDrawer reach height identically to MapDrawer.lua
+    local reach = nil
+    if _G.CharacterFrame and ns.LayoutWindows and type(ns.LayoutWindows.DrawerTop) == "function"
+        and ns.LayoutEditor and type(ns.LayoutEditor.Metrics) == "function" then
+        local okTop, topPx = pcall(ns.LayoutWindows.DrawerTop, ns.LayoutWindows, _G.CharacterFrame)
+        local okM, _, ph, _, uy = pcall(ns.LayoutEditor.Metrics, ns.LayoutEditor)
+        topPx, ph, uy = safeNum(topPx), safeNum(ph), safeNum(uy)
+        local dScale = safeNum(drawer:GetEffectiveScale()) or uiScale
+        if okTop and okM and topPx and ph and uy and uy > 0 and dScale > 0 then
+            local r = ((ph - topPx) / uy - topUI) * uiScale / dScale
+            if r > 0 then reach = r end
+        end
+    end
+    return panel, drawer, leftUI, rightUI, topUI, toLeft, reach
+end
+
+function Reader:EnsureMapSlotHooks()
+    if self._mapSlotHooked then return end
+    self._mapSlotHooked = true
+    local function refit()
+        if UI.frame and UI.frame:IsShown() and not self._closing then
+            self:QueueMapSlotFit()
+        end
+    end
+    if ns.QuestDrawer then
+        if type(ns.QuestDrawer.FitReach) == "function" then hooksecurefunc(ns.QuestDrawer, "FitReach", refit) end
+        if type(ns.QuestDrawer.Refit) == "function" then hooksecurefunc(ns.QuestDrawer, "Refit", refit) end
+    end
+    if ns.MapDrawer and type(ns.MapDrawer.Fit) == "function" then
+        hooksecurefunc(ns.MapDrawer, "Fit", refit)
+    end
+    if ns.MinimapPanel and type(ns.MinimapPanel.LayoutStack) == "function" then
+        hooksecurefunc(ns.MinimapPanel, "LayoutStack", refit)
+    end
+end
+
+function Reader:QueueMapSlotFit()
+    if self._fitQueued then return end
+    self._fitQueued = true
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0, function()
+            self._fitQueued = nil
+            if UI.frame and UI.frame:IsShown() and not self._closing then
+                self:FitToMapSlot(false)
+            end
+        end)
+    else
+        self._fitQueued = nil
+        if UI.frame and UI.frame:IsShown() and not self._closing then
+            self:FitToMapSlot(false)
+        end
+    end
+end
+
+function Reader:FitToMapSlot(withMotion)
+    local frame = UI.frame
+    if not frame then return false end
+    self:EnsureMapSlotHooks()
+
+    local panel, drawer, leftUI, rightUI, _, toLeft, reach = self:_mapSlotRect()
+    if not (panel and drawer) then
+        -- Clean centered fallback if QuestDrawer is unavailable
+        self._docked = false
+        frame:SetScale(1)
+        frame:SetSize(WINDOW_W, WINDOW_H)
+        frame:SetMovable(true)
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 20)
+        return false
+    end
+
+    local inCombat = _G.InCombatLockdown and _G.InCombatLockdown() or false
+    local delay = 0
+    if withMotion then
+        self._finalHeight = nil
+        if not inCombat then
+            local collapsed = not drawer:IsShown()
+            if collapsed then drawer:Show() end
+            local before = safeNum(drawer:GetHeight()) or 0
+            if reach and ns.QuestDrawer and type(ns.QuestDrawer.SetReach) == "function" then
+                ns.QuestDrawer:SetReach(reach)
+            end
+            if (collapsed or (reach and reach > before + 0.5)) and ns.DrawerMotion and type(ns.DrawerMotion.Unfold) == "function" then
+                delay = ns.DrawerMotion:Unfold() or 0
+                if delay > 0 and reach then
+                    self._finalHeight = math.max(reach, (ns.QuestDrawer and ns.QuestDrawer.naturalHeight) or before)
+                end
+            end
+        end
+    end
+
+    local uiScale = (_G.UIParent and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+    if uiScale <= 0 then uiScale = 1 end
+    local uiW = (_G.UIParent and safeNum(_G.UIParent:GetWidth())) or 1920
+    local dScale = safeNum(drawer:GetEffectiveScale()) or uiScale
+
+    local listHeight = safeNum(drawer:GetHeight()) or 300
+    if self._finalHeight then
+        if inCombat or listHeight >= self._finalHeight - 0.5 then
+            self._finalHeight = nil
+        else
+            listHeight = self._finalHeight
+        end
+    end
+
+    local targetW_UI, targetH_UI = nil, nil
+    local map = _G.WorldMapFrame
+    local mapOwned = map and ns.MapDrawer and type(ns.MapDrawer.Owns) == "function" and ns.MapDrawer:Owns(map)
+    local mapMax = map and ((map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true))
+    if map and mapOwned and map:IsShown() and not mapMax then
+        local bf = map.BorderFrame or map
+        local bScale = safeNum(bf:GetEffectiveScale()) or uiScale
+        local bw, bh = safeNum(bf:GetWidth()), safeNum(bf:GetHeight())
+        if bw and bh and bw > 100 and bh > 100 then
+            targetW_UI = bw * bScale / uiScale
+            targetH_UI = bh * bScale / uiScale
+        end
+    end
+
+    if not (targetW_UI and targetH_UI) then
+        local room = toLeft and leftUI or (uiW - rightUI)
+        local tall = listHeight * dScale / uiScale
+        -- Windowed WorldMapFrame aspect (702x535) matching MapDrawer.lua
+        local mw, mh = 702, 535
+        local mapScale = math.max(0.1, math.min((room - 12) / mw, tall / mh))
+        targetW_UI = mw * mapScale
+        targetH_UI = mh * mapScale
+    end
+
+    local readerScale = clamp(targetW_UI / WINDOW_W, 0.45, 1.15)
+    local localH = clamp(targetH_UI / readerScale, 420, 900)
+    self._docked = true
+    self._dockSide = toLeft and "left" or "right"
+    self._dockDrawer = drawer
+
+    frame:SetFrameStrata("HIGH")
+    frame:SetFrameLevel(60)
+    frame:SetMovable(false)
+    if math.abs((safeNum(frame:GetScale()) or 1) - readerScale) > 0.0005 then
+        frame:SetScale(readerScale)
+    end
+    frame:SetSize(WINDOW_W, localH)
+
+    local point = toLeft and "BOTTOMRIGHT" or "BOTTOMLEFT"
+    local relPoint = toLeft and "BOTTOMLEFT" or "BOTTOMRIGHT"
+    frame:ClearAllPoints()
+    frame:SetPoint(point, drawer, relPoint, 0, 0)
+
+    if withMotion and ns.DrawerMotion and type(ns.DrawerMotion.Open) == "function" then
+        if type(ns.DrawerMotion.CancelClose) == "function" then
+            ns.DrawerMotion:CancelClose(frame)
+        end
+        frame:SetAlpha(1)
+        ns.DrawerMotion:Open(frame, drawer, frame, "dialog", self._dockSide, delay)
+    end
+    Graph.dirtyTransform = true
+    return true
+end
+
+function Reader:CloseWithMotion()
+    local frame = UI.frame
+    if not (frame and frame:IsShown()) then return false end
+    if self._closing then return true end
+    local drawer = self._dockDrawer or (ns.QuestDrawer and ns.QuestDrawer.frame)
+    if self._docked and drawer and ns.DrawerMotion and type(ns.DrawerMotion.Close) == "function" then
+        self._closing = true
+        ns.DrawerMotion:Close(frame, drawer, frame, "dialog", function()
+            self._closing = false
+            frame:SetAlpha(1)
+            frame:Hide()
+        end, nil, self._dockSide or "left")
+        return true
+    end
+    frame:Hide()
+    return true
+end
+
 local function ensureWindow()
     if UI.frame then return UI.frame end
 
     local frame = CreateFrame("Frame", WINDOW_NAME, _G.UIParent)
     frame:SetSize(WINDOW_W, WINDOW_H)
     frame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 20)
-    frame:SetFrameStrata("DIALOG")
+    frame:SetFrameStrata("HIGH")
+    frame:SetFrameLevel(60)
     frame:SetToplevel(true)
     frame:EnableMouse(true)
-    frame:SetMovable(true)
+    frame:SetMovable(false)
     frame:SetClampedToScreen(true)
     frame:Hide()
 
@@ -5551,29 +5742,37 @@ local function ensureWindow()
         skin:StylePanelBackground(fill, border)
         local obsidian = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
         obsidian:SetAllPoints(fill)
-        obsidian:SetColorTexture(0.025, 0.030, 0.042, 0.90)
+        obsidian:SetColorTexture(0.025, 0.030, 0.042, 0.94)
         frame.border = border
         frame.fill = fill
     else
         local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
         fill:SetAllPoints(frame)
-        fill:SetColorTexture(0.03, 0.035, 0.048, 0.95)
+        fill:SetColorTexture(0.03, 0.035, 0.048, 0.96)
     end
 
-    -- Drag bar across top header
+    -- Raised top-rim Title Plate matching Map / Quests / Squancher / Choices
+    local plateSource = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    plateSource:SetText("Knowledge Reader")
+    frame.titlePlateSource = plateSource
+    if skin and type(skin.TitlePlate) == "function" then
+        frame.titlePlate = skin:TitlePlate(frame, plateSource, "Knowledge Reader")
+    end
+
+    -- Drag bar across top header (active only if undocked fallback is used)
     local drag = CreateFrame("Frame", nil, frame)
     drag:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     drag:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
     drag:SetHeight(HEADER_H)
     drag:EnableMouse(true)
     drag:RegisterForDrag("LeftButton")
-    drag:SetScript("OnDragStart", function() frame:StartMoving() end)
-    drag:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    drag:SetScript("OnDragStart", function() if frame:IsMovable() then frame:StartMoving() end end)
+    drag:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
 
     -- Left Header: Emblem + Title + Subtitle + Live Thinking Pill
     local emblemBox = CreateFrame("Frame", nil, frame)
-    emblemBox:SetSize(28, 28)
-    emblemBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -10)
+    emblemBox:SetSize(26, 26)
+    emblemBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -9)
     applyInsetChrome(emblemBox, 0.04, 0.045, 0.06, 0.94)
     local emblem = emblemBox:CreateTexture(nil, "ARTWORK")
     emblem:SetTexture(TEX_BOOK)
@@ -5582,30 +5781,30 @@ local function ensureWindow()
     emblem:SetPoint("BOTTOMRIGHT", emblemBox, "BOTTOMRIGHT", -3, 3)
 
     local rr, rg, rb = rimRGB()
-    local title = createFontString(frame, 13.5, rr, rg, rb, true, "LEFT")
-    title:SetPoint("TOPLEFT", frame, "TOPLEFT", 48, -9)
-    title:SetText("Knowledge Reader")
+    local title = createFontString(frame, 11.5, rr, rg, rb, true, "LEFT")
+    title:SetPoint("TOPLEFT", frame, "TOPLEFT", 42, -9)
+    title:SetText("Knowledge")
 
-    local subtitle = createFontString(frame, 8.8, 0.66, 0.66, 0.62, false, "LEFT")
-    subtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 48, -26)
+    local subtitle = createFontString(frame, 8.2, 0.66, 0.66, 0.62, false, "LEFT")
+    subtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 42, -24)
     subtitle:SetText("Companion")
     frame.subtitle = subtitle
 
     -- Live Companion Thinking Pill
     local pill = CreateFrame("Frame", nil, frame)
-    pill:SetSize(114, 24)
-    pill:SetPoint("TOPLEFT", frame, "TOPLEFT", 188, -12)
+    pill:SetSize(92, 22)
+    pill:SetPoint("TOPLEFT", frame, "TOPLEFT", 136, -11)
     applyInsetChrome(pill, 0.032, 0.040, 0.056, 0.95)
 
     local pillDot = pill:CreateTexture(nil, "ARTWORK")
     pillDot:SetTexture(TEX_CIRCLE)
-    pillDot:SetSize(8, 8)
-    pillDot:SetPoint("LEFT", pill, "LEFT", 7, 0)
+    pillDot:SetSize(7, 7)
+    pillDot:SetPoint("LEFT", pill, "LEFT", 6, 0)
     frame.pillDot = pillDot
 
     local waveHost = CreateFrame("Frame", nil, pill)
     waveHost:SetSize(11, 12)
-    waveHost:SetPoint("LEFT", pillDot, "RIGHT", 5, 0)
+    waveHost:SetPoint("LEFT", pillDot, "RIGHT", 4, 0)
     frame.pillWaves = {}
     for i = 1, 3 do
         local bar = waveHost:CreateTexture(nil, "ARTWORK")
@@ -5615,9 +5814,9 @@ local function ensureWindow()
         frame.pillWaves[i] = bar
     end
 
-    local pillLabel = createFontString(pill, 8.6, 0.72, 0.72, 0.70, false, "LEFT")
-    pillLabel:SetPoint("LEFT", waveHost, "RIGHT", 5, 0)
-    pillLabel:SetPoint("RIGHT", pill, "RIGHT", -5, 0)
+    local pillLabel = createFontString(pill, 8, 0.72, 0.72, 0.70, false, "LEFT")
+    pillLabel:SetPoint("LEFT", waveHost, "RIGHT", 4, 0)
+    pillLabel:SetPoint("RIGHT", pill, "RIGHT", -4, 0)
     pillLabel:SetWordWrap(false)
     pillLabel:SetText("IDLE")
     frame.pillLabel = pillLabel
@@ -5630,30 +5829,30 @@ local function ensureWindow()
         { id = "subagent", label = "Subagent" },
     }
     for i, spec in ipairs(tabSpecs) do
-        local btn = createFlatButton(frame, spec.label, 72, 24, function()
+        local btn = createFlatButton(frame, spec.label, 58, 22, function()
             selectTab(spec.id)
-        end, 9.5)
-        btn:SetPoint("TOPLEFT", frame, "TOPLEFT", 314 + (i - 1) * 76, -12)
+        end, 9)
+        btn:SetPoint("TOPLEFT", frame, "TOPLEFT", 236 + (i - 1) * 61, -11)
         UI.tabs[spec.id] = btn
     end
 
     -- Right Header: Search Box + Roleplay Settings Button + Close X
-    local closeBtn = createFlatButton(frame, "X", 22, 22, function()
-        frame:Hide()
-    end, 9.5)
-    closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -13)
+    local closeBtn = createFlatButton(frame, "X", 20, 20, function()
+        Reader:CloseWithMotion()
+    end, 9)
+    closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -12)
 
-    local rpBtn = createFlatButton(frame, "Roleplay", 66, 22, function()
+    local rpBtn = createFlatButton(frame, "Roleplay", 58, 20, function()
         if ns.OptionsWindow and type(ns.OptionsWindow.Open) == "function" then
             ns.OptionsWindow:Open("roleplay")
         end
-    end, 9)
-    rpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+    end, 8.6)
+    rpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -5, 0)
     rpBtn.tooltipTitle = "Roleplay Options"
     rpBtn.tooltipBody = "Opens /squanchon directly to Roleplay status, Guild stance, and People tracking settings."
 
-    local searchBox = createInputBox(frame, 184, 22, "Filter...")
-    searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -8, 0)
+    local searchBox = createInputBox(frame, 130, 20, "Filter...")
+    searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -6, 0)
     searchBox.onChanged = function(_, text)
         State.searchText = text or ""
         if State.activeTab == "reader" then
@@ -5710,10 +5909,17 @@ local function ensureWindow()
     end)
     frame:SetScript("OnHide", function(self)
         self:SetScript("OnUpdate", nil)
+        Reader._closing = false
+        Reader._finalHeight = nil
         Graph.dragging = false
         if self.searchBox then self.searchBox:ClearFocus() end
         if UI.peopleDossier and UI.peopleDossier.noteEdit then
             UI.peopleDossier.noteEdit:ClearFocus()
+        end
+        -- Release QuestDrawer reach only if WorldMapFrame isn't holding it open
+        local mapShown = _G.WorldMapFrame and _G.WorldMapFrame:IsShown()
+        if Reader._docked and not mapShown and ns.QuestDrawer and type(ns.QuestDrawer.SetReach) == "function" then
+            ns.QuestDrawer:SetReach(nil)
         end
         if type(ns.NotifyCompanionBridge) == "function" then
             ns.NotifyCompanionBridge("onReaderToggle", { open = false, tab = State.activeTab })
@@ -5744,6 +5950,10 @@ function ns:OpenCompanionReader(tab, targetId)
         indexFeed(buildFallbackSeed(), true)
     end
     local frame = ensureWindow()
+    if Reader._closing and ns.DrawerMotion and type(ns.DrawerMotion.CancelClose) == "function" then
+        ns.DrawerMotion:CancelClose(frame)
+        Reader._closing = false
+    end
     local targetTab = tab or State.activeTab or "reader"
     if targetId and type(targetId) == "string" and trim(targetId) ~= "" then
         local t = trim(targetId)
@@ -5763,9 +5973,12 @@ function ns:OpenCompanionReader(tab, targetId)
     State.activeTab = string.lower(trim(tostring(targetTab)))
     if State.activeTab == "agent" then State.activeTab = "subagent" end
     if frame:IsShown() then
+        Reader:FitToMapSlot(false)
         selectTab(State.activeTab)
     else
+        Reader:FitToMapSlot(false)
         frame:Show()
+        Reader:FitToMapSlot(true)
     end
     if frame.Raise then frame:Raise() end
     return true
@@ -5773,14 +5986,13 @@ end
 
 function ns:CloseCompanionReader()
     if UI.frame and UI.frame:IsShown() then
-        UI.frame:Hide()
-        return true
+        return Reader:CloseWithMotion()
     end
     return false
 end
 
 function ns:ToggleCompanionReader(tab)
-    if UI.frame and UI.frame:IsShown() then
+    if UI.frame and UI.frame:IsShown() and not Reader._closing then
         if tab then
             local norm = string.lower(trim(tostring(tab)))
             if norm == "agent" then norm = "subagent" end
@@ -5789,7 +6001,7 @@ function ns:ToggleCompanionReader(tab)
                 return true
             end
         end
-        UI.frame:Hide()
+        Reader:CloseWithMotion()
         return false
     end
     return self:OpenCompanionReader(tab or State.activeTab or "reader")

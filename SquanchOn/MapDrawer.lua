@@ -284,7 +284,9 @@ function Drawer:Initialize()
     map:HookScript('OnHide', function()
         self.finalHeight = nil
         self:KeepWindowed()
-        ns.QuestDrawer:SetReach(nil)
+        if not (ns.IsCompanionReaderOpen and ns:IsCompanionReaderOpen()) then
+            ns.QuestDrawer:SetReach(nil)
+        end
         self:SyncArrow()
         self:QueueCloser()
     end)
