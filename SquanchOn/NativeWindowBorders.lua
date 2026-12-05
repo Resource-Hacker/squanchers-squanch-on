@@ -161,8 +161,13 @@ local function fitWindowPortrait(frame)
         and ns.MapDrawer and ns.MapDrawer:Owns(WorldMapFrame)
         and not (WorldMapFrame.IsMaximized and WorldMapFrame:IsMaximized())
     local tucked = drawer or mapDocked
-    container:SetPoint("TOPLEFT", frame, "TOPLEFT", tucked and 3 or -7, tucked and -3 or 10)
-    container:SetSize(tucked and 28 or 62, tucked and 28 or 62)
+    if mapDocked then
+        container:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
+        container:SetSize(26, 26)
+    else
+        container:SetPoint("TOPLEFT", frame, "TOPLEFT", tucked and 3 or -7, tucked and -3 or 10)
+        container:SetSize(tucked and 28 or 62, tucked and 28 or 62)
+    end
     container:SetFrameLevel(frame.TitleContainer:GetFrameLevel() + 1)
     portrait:ClearAllPoints()
     portrait:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -2)

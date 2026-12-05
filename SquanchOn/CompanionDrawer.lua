@@ -846,32 +846,46 @@ function M.resolveMirrorMetrics(chatFrame, frame)
         end
     end
 
-    -- Painted straight gold bar outset of DarkSkin compact/dialog panels:
-    -- offset (5) - atlas gold start (4.5) = 0.5 local units outside the frame.
-    local RIM_OUTSET = 0.5
-    local targetTopUI, mapLeftUI = nil, nil
+    -- Align gold bevel centerlines directly across different panel scales:
+    -- DarkSkin compact/dialog panels use edge=13, offset=5; the gold bevel runs
+    -- from 4.5..9.0 inside the border frame (midpoint = 6.75 inside border,
+    -- which is 1.75 local units inside the host frame).
+    local targetTopUI, targetBotUI, mapLeftUI = nil, nil, nil
     local map = _G.WorldMapFrame
     local mapOwned = map ~= nil and ns.MapDrawer ~= nil and type(ns.MapDrawer.Owns) == "function" and ns.MapDrawer:Owns(map)
     local mapMaximized = map ~= nil and ((map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true))
     if map and mapOwned and map:IsShown() and not mapMaximized then
         local mapOwner = map.BorderFrame or map
         local mScale = (mapOwner.GetEffectiveScale and safeNum(mapOwner:GetEffectiveScale())) or uiScale
-        local mt, ml = safeNum(mapOwner:GetTop()), safeNum(mapOwner:GetLeft())
+        local mapBorder = ns.DarkSkin and ns.DarkSkin.byFrame and ns.DarkSkin.byFrame[mapOwner] and ns.DarkSkin.byFrame[mapOwner].dialog
+        local mbScale = (mapBorder and mapBorder.GetEffectiveScale and safeNum(mapBorder:GetEffectiveScale())) or mScale
+        local mt, mb, ml = safeNum(mapOwner:GetTop()), safeNum(mapOwner:GetBottom()), safeNum(mapOwner:GetLeft())
         if mt and ml and mt > 0 and ml > 0 then
-            -- Match Squancher/Choices painted top gold bar to WorldMapFrame.BorderFrame painted top gold bar.
-            local mapPaintedTopUI = (mt + RIM_OUTSET) * mScale / uiScale
-            targetTopUI = mapPaintedTopUI - (RIM_OUTSET * fScale / uiScale)
-            -- Kiss Choices painted right gold bar cleanly against WorldMapFrame.BorderFrame painted left gold bar (zero overlap).
-            local mapPaintedLeftUI = (ml - RIM_OUTSET) * mScale / uiScale
-            mapLeftUI = mapPaintedLeftUI - (RIM_OUTSET * fScale / uiScale)
+            local mapGoldTopUI = (mapBorder and safeNum(mapBorder:GetTop()))
+                and ((mapBorder:GetTop() - 6.75) * mbScale / uiScale)
+                or ((mt - 1.75) * mScale / uiScale)
+            targetTopUI = mapGoldTopUI + (1.75 * fScale / uiScale)
+
+            if mb and mb > 0 then
+                local mapGoldBotUI = (mapBorder and safeNum(mapBorder:GetBottom()))
+                    and ((mapBorder:GetBottom() + 6.75) * mbScale / uiScale)
+                    or ((mb + 1.75) * mScale / uiScale)
+                targetBotUI = mapGoldBotUI - (1.75 * fScale / uiScale)
+            end
+
+            -- Zero logical gap between Choices right edge and WorldMapFrame.BorderFrame
+            -- left edge so their gold rims and corner diamonds fuse identically to
+            -- Squancher|Choices and Map|Quests.
+            mapLeftUI = ml * mScale / uiScale
             if not (ns.MapDrawer and ns.MapDrawer.finalHeight) then
-                M.cachedMapMetrics = { topUI = targetTopUI, leftUI = mapLeftUI }
+                M.cachedMapMetrics = { topUI = targetTopUI, botUI = targetBotUI, leftUI = mapLeftUI }
             end
         end
     end
 
     if (not targetTopUI or not mapLeftUI) and M.cachedMapMetrics then
         targetTopUI = targetTopUI or M.cachedMapMetrics.topUI
+        targetBotUI = targetBotUI or M.cachedMapMetrics.botUI
         mapLeftUI = mapLeftUI or M.cachedMapMetrics.leftUI
     end
 
@@ -922,7 +936,15 @@ function M.resolveMirrorMetrics(chatFrame, frame)
             meetMapW = gapUI * uiToFrame
         end
     end
-    return reachH, meetMapW
+
+    local mapBotOffsetF = 0
+    if targetBotUI and chatTopUI then
+        local diffF = (targetBotUI - chatTopUI) * uiToFrame
+        if math.abs(diffF) <= 12 then
+            mapBotOffsetF = diffF
+        end
+    end
+    return reachH, meetMapW, mapBotOffsetF
 end
 
 -- ---------------------------------------------------------------------------
@@ -2509,7 +2531,8 @@ layoutCompanionDrawer = function()
     end
 
     local screenH = (_G.UIParent and _G.UIParent:GetHeight()) or 720
-    local reachH, meetMapW = M.resolveMirrorMetrics(target, frame)
+    local reachH, meetMapW, mapBotOffsetF = M.resolveMirrorMetrics(target, frame)
+    mapBotOffsetF = mapBotOffsetF or 0
     local speechH
 
     if shownCount > 0 then
@@ -2637,14 +2660,14 @@ layoutCompanionDrawer = function()
     local exposedOptions = {}
     if optFrame then
         if shownCount > 0 then
-            -- Extend cleanly right to meet the open Map's left edge with zero overlap
+            -- Extend cleanly right to meet the open Map's left edge with zero gap
             local optW
             if meetMapW and meetMapW >= 160 then
-                optW = math.floor(math.min(meetMapW, math.max(460, width * 1.65)))
+                optW = math.min(meetMapW, math.max(460, width * 1.65))
             else
                 optW = math.floor(clamp(width * 0.96, 280, 420))
             end
-            local innerW = math.max(140, optW - 24)
+            local innerW = math.max(140, math.floor(optW) - 24)
 
             local optTitle = M.sanitizeDisplayText(tostring(currentSpec.title or "Choices"))
             if optTitle == "" or string.lower(optTitle) == string.lower(speaker) then
@@ -2785,10 +2808,11 @@ layoutCompanionDrawer = function()
 
             optFrame.footer:SetWidth(innerW)
             optFrame.footer:Show()
-            -- Exact same BOTTOM (Chat Box top) and TOP (Map top) as Squancher's drawer!
+            -- Exact same TOP and BOTTOM gold centerlines as WorldMapFrame.BorderFrame
+            -- so What's the play? and Map fuse seamlessly at top, bottom, and vertical seam!
             optFrame:ClearAllPoints()
-            optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, 0)
-            optFrame:SetSize(optW, speechH)
+            optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, mapBotOffsetF)
+            optFrame:SetSize(optW, math.max(120, speechH - mapBotOffsetF))
         else
             for i = 1, MAX_OPTIONS do
                 optionCards[i].optionData = nil

@@ -86,6 +86,16 @@ local function place(self)
     local left, right = panelRect()
     local width, height = map:GetSize()
     if not left or width <= 0 or height <= 0 then return end
+    local bf = map.BorderFrame
+    local padTop, padBot, padLeft, padRight = 0, 0, 0, 0
+    if bf and map:GetTop() and map:GetBottom() and bf:GetTop() and bf:GetBottom() then
+        padTop = math.max(0, bf:GetTop() - map:GetTop())
+        padBot = math.max(0, map:GetBottom() - bf:GetBottom())
+        if map:GetLeft() and bf:GetLeft() then padLeft = math.max(0, map:GetLeft() - bf:GetLeft()) end
+        if map:GetRight() and bf:GetRight() then padRight = math.max(0, bf:GetRight() - map:GetRight()) end
+    end
+    local effWidth = width + padLeft + padRight
+    local effHeight = height + padTop + padBot
     local toLeft = leftward(left, right)
     local room = toLeft and left or UIParent:GetWidth() - right
     -- Exactly the quest list's height (bottoms and tops level), at the map's own
@@ -100,14 +110,19 @@ local function place(self)
         else listHeight = self.finalHeight end
     end
     local tall = listHeight * drawer:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    local scale = math.max(.1, math.min((room - MARGIN) / width, tall / height))
+    local scale = math.max(.1, math.min((room - MARGIN) / effWidth, tall / effHeight))
     if math.abs(map:GetScale() - scale) > .0005 then map:SetScale(scale) end
     local point, relativePoint = 'BOTTOMLEFT', 'BOTTOMRIGHT'
     if toLeft then point, relativePoint = 'BOTTOMRIGHT', 'BOTTOMLEFT' end
-    local current, relative = map:GetPoint(1)
-    if map:GetNumPoints() ~= 1 or current ~= point or relative ~= drawer then
+    local xOff = toLeft and -padRight or padLeft
+    local yOff = padBot
+    local current, relative, curRelPoint, curX, curY = map:GetPoint(1)
+    if map:GetNumPoints() ~= 1 or current ~= point or relative ~= drawer
+        or curRelPoint ~= relativePoint
+        or math.abs((curX or 0) - xOff) > .05
+        or math.abs((curY or 0) - yOff) > .05 then
         map:ClearAllPoints()
-        map:SetPoint(point, drawer, relativePoint, 0, 0)
+        map:SetPoint(point, drawer, relativePoint, xOff, yOff)
     end
 end
 
