@@ -1193,6 +1193,7 @@ local function ensureFriendPromptFrame()
     local f = CreateFrame("Frame", "SquanchOnFriendPromptFrame", _G.UIParent)
     f:SetSize(348, 128)
     f:SetFrameStrata("DIALOG")
+    f:SetFrameLevel(50)
     f:SetToplevel(true)
     f:EnableMouse(true)
     f:SetMovable(true)
@@ -5504,13 +5505,28 @@ end
 selectTab = function(tabId)
     local norm = string.lower(trim(tostring(tabId or "reader")))
     if norm == "agent" then norm = "subagent" end
-    if norm ~= "reader" and norm ~= "graph" and norm ~= "people" and norm ~= "subagent" then
+    if norm ~= "map" and norm ~= "reader" and norm ~= "graph" and norm ~= "people" and norm ~= "subagent" then
         norm = "reader"
     end
     State.activeTab = norm
 
-    for id, frame in pairs(UI.tabFrames) do
-        frame:SetShown(id == norm)
+    local isMapTab = (norm == "map")
+    local frame = UI.frame
+    if frame then
+        -- When Map tab is active, make the lower body completely pass-through
+        -- so Blizzard's live WorldMapFrame underneath handles all clicks, zoom,
+        -- dropdowns, pins, and tooltips natively with zero taint.
+        frame:EnableMouse(not isMapTab)
+        if frame.border then frame.border:SetShown(not isMapTab) end
+        if frame.fill then frame.fill:SetShown(not isMapTab) end
+        if frame.obsidian then frame.obsidian:SetShown(not isMapTab) end
+        if frame.headerHost then frame.headerHost:SetShown(not isMapTab) end
+        if frame.contentHost then frame.contentHost:SetShown(not isMapTab) end
+        if frame.topTabBar then frame.topTabBar:Show() end
+    end
+
+    for id, tabFrame in pairs(UI.tabFrames) do
+        tabFrame:SetShown((not isMapTab) and (id == norm))
     end
     for id, btn in pairs(UI.tabs) do
         btn:SetActive(id == norm)
@@ -5527,6 +5543,10 @@ selectTab = function(tabId)
     elseif norm == "subagent" then
         refreshSubagentPortrait()
         refreshSubagentTab()
+    end
+
+    if frame and frame:IsShown() and type(ns.NotifyCompanionBridge) == "function" then
+        ns.NotifyCompanionBridge("onReaderToggle", { open = not isMapTab, tab = norm })
     end
 end
 
@@ -5559,23 +5579,153 @@ function Reader:_mapSlotRect()
     return panel, drawer, leftUI, rightUI, topUI, toLeft, reach
 end
 
-function Reader:EnsureMapSlotHooks()
-    if self._mapSlotHooked then return end
-    self._mapSlotHooked = true
-    local function refit()
-        if UI.frame and UI.frame:IsShown() and not self._closing then
-            self:QueueMapSlotFit()
+function Reader:SyncTopTabBar()
+    local frame = UI.frame
+    local bar = frame and frame.topTabBar
+    if not (frame and bar) then return end
+    local uiScale = (_G.UIParent and safeNum(_G.UIParent:GetEffectiveScale())) or 1
+    local fScale = safeNum(frame:GetEffectiveScale()) or uiScale
+    if uiScale <= 0 or fScale <= 0 then return end
+    -- Render top-rim tabs at exact UIParent interface units (18 high),
+    -- matching Squancher / What's the play? / Quests / Action Trace plates.
+    bar:SetScale(uiScale / fScale)
+    local inner = 4.0 -- DarkSkin styles.dialog: edge(13)*9/13 - offset(5)
+    bar:ClearAllPoints()
+    bar:SetPoint("BOTTOM", frame, "TOP", 0, -inner * fScale / uiScale)
+    local baseLvl = (frame.border and frame.border:GetFrameLevel()) or (frame:GetFrameLevel() + 2)
+    bar:SetFrameLevel(baseLvl + 4)
+end
+
+function Reader:SyncSecureButtons()
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        self._securePending = true
+        return
+    end
+    self._securePending = false
+    local mapShown = _G.WorldMapFrame ~= nil and _G.WorldMapFrame:IsShown() == true
+    local md = ns.MapDrawer
+
+    local mapBtn = UI.tabs and UI.tabs.map
+    if mapBtn and mapBtn.SetAttribute then
+        if not mapShown and md and md.openTarget then
+            mapBtn:SetAttribute("type", "click")
+            mapBtn:SetAttribute("clickbutton", md.openTarget)
+        else
+            mapBtn:SetAttribute("type", nil)
+            mapBtn:SetAttribute("clickbutton", nil)
         end
     end
-    if ns.QuestDrawer then
-        if type(ns.QuestDrawer.FitReach) == "function" then hooksecurefunc(ns.QuestDrawer, "FitReach", refit) end
-        if type(ns.QuestDrawer.Refit) == "function" then hooksecurefunc(ns.QuestDrawer, "Refit", refit) end
+
+    local closeBtn = UI.frame and UI.frame.closeBtn
+    if closeBtn and closeBtn.SetAttribute then
+        if mapShown and md and md.closeTarget then
+            closeBtn:SetAttribute("type", "click")
+            closeBtn:SetAttribute("clickbutton", md.closeTarget)
+        else
+            closeBtn:SetAttribute("type", nil)
+            closeBtn:SetAttribute("clickbutton", nil)
+        end
     end
-    if ns.MapDrawer and type(ns.MapDrawer.Fit) == "function" then
-        hooksecurefunc(ns.MapDrawer, "Fit", refit)
+end
+
+function Reader:OnWorldMapShown()
+    local map = _G.WorldMapFrame
+    if not map then return end
+    local owned = ns.MapDrawer and type(ns.MapDrawer.Owns) == "function" and ns.MapDrawer:Owns(map)
+    local maximized = (map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true)
+    if not owned or maximized then
+        self:SyncSecureButtons()
+        return
     end
-    if ns.MinimapPanel and type(ns.MinimapPanel.LayoutStack) == "function" then
-        hooksecurefunc(ns.MinimapPanel, "LayoutStack", refit)
+    self._hiddenForMaximize = false
+    if not State.feed then
+        indexFeed(buildFallbackSeed(), true)
+    end
+    local frame = ensureWindow()
+    if self._closing and ns.DrawerMotion and type(ns.DrawerMotion.CancelClose) == "function" then
+        ns.DrawerMotion:CancelClose(frame)
+        self._closing = false
+    end
+    State.activeTab = "map"
+    local wasHidden = not frame:IsShown()
+    self:FitToMapSlot(false)
+    if wasHidden then
+        frame:Show()
+    else
+        selectTab("map")
+    end
+    if wasHidden and frame.topTabBar and ns.DrawerMotion and type(ns.DrawerMotion.Reveal) == "function" then
+        local delay = (ns.MapDrawer and ns.MapDrawer.openDelay) or 0
+        ns.DrawerMotion:Reveal(frame.topTabBar, delay)
+    end
+    self:SyncSecureButtons()
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0.05, function() self:QueueMapSlotFit() end)
+        _G.C_Timer.After(0.28, function() self:QueueMapSlotFit() end)
+    end
+end
+
+function Reader:OnWorldMapHidden()
+    if not self._hiddenForMaximize and UI.frame and UI.frame:IsShown() then
+        if ns.DrawerMotion and type(ns.DrawerMotion.CancelClose) == "function" then
+            ns.DrawerMotion:CancelClose(UI.frame)
+        end
+        self._closing = false
+        UI.frame:SetAlpha(1)
+        UI.frame:Hide()
+    end
+    self:SyncSecureButtons()
+end
+
+function Reader:EnsureMapSlotHooks()
+    if not self._mapSlotHooked then
+        self._mapSlotHooked = true
+        local function refit()
+            if UI.frame and UI.frame:IsShown() and not self._closing then
+                self:QueueMapSlotFit()
+            end
+        end
+        if ns.QuestDrawer then
+            if type(ns.QuestDrawer.FitReach) == "function" then hooksecurefunc(ns.QuestDrawer, "FitReach", refit) end
+            if type(ns.QuestDrawer.Refit) == "function" then hooksecurefunc(ns.QuestDrawer, "Refit", refit) end
+        end
+        if ns.MapDrawer then
+            if type(ns.MapDrawer.Fit) == "function" then
+                hooksecurefunc(ns.MapDrawer, "Fit", refit)
+            end
+            if type(ns.MapDrawer.Opened) == "function" then
+                -- Post-hook MapDrawer:Opened so openDelay and WorldMapFrame's
+                -- scale/anchor are already finalized before we match its rect.
+                hooksecurefunc(ns.MapDrawer, "Opened", function()
+                    self:OnWorldMapShown()
+                end)
+            end
+        end
+        if ns.MinimapPanel and type(ns.MinimapPanel.LayoutStack) == "function" then
+            hooksecurefunc(ns.MinimapPanel, "LayoutStack", refit)
+        end
+    end
+    if not self._worldMapHooked and _G.WorldMapFrame and _G.WorldMapFrame.HookScript then
+        self._worldMapHooked = true
+        _G.WorldMapFrame:HookScript("OnHide", function()
+            self:OnWorldMapHidden()
+        end)
+        if type(_G.WorldMapFrame.SynchronizeDisplayState) == "function" then
+            hooksecurefunc(_G.WorldMapFrame, "SynchronizeDisplayState", function()
+                local map = _G.WorldMapFrame
+                if not map then return end
+                local maxNow = (map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true)
+                if maxNow then
+                    if UI.frame and UI.frame:IsShown() then
+                        self._hiddenForMaximize = true
+                        UI.frame:Hide()
+                    end
+                elseif self._hiddenForMaximize and map:IsShown() then
+                    self._hiddenForMaximize = false
+                    self:OnWorldMapShown()
+                end
+            end)
+        end
     end
 end
 
@@ -5606,11 +5756,15 @@ function Reader:FitToMapSlot(withMotion)
     if not (panel and drawer) then
         -- Clean centered fallback if QuestDrawer is unavailable
         self._docked = false
+        frame:SetFrameStrata("DIALOG")
+        frame:SetFrameLevel(10)
+        frame:SetToplevel(true)
         frame:SetScale(1)
         frame:SetSize(WINDOW_W, WINDOW_H)
         frame:SetMovable(true)
         frame:ClearAllPoints()
         frame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 20)
+        self:SyncTopTabBar()
         return false
     end
 
@@ -5672,14 +5826,18 @@ function Reader:FitToMapSlot(withMotion)
         targetH_UI = mh * mapScale
     end
 
-    local readerScale = clamp(targetW_UI / WINDOW_W, 0.45, 1.15)
-    local localH = clamp(targetH_UI / readerScale, 420, 900)
+    local readerScale = clamp(targetW_UI / WINDOW_W, 0.35, 1.35)
+    local localH = clamp(targetH_UI / readerScale, 360, 1100)
     self._docked = true
     self._dockSide = toLeft and "left" or "right"
     self._dockDrawer = drawer
 
-    frame:SetFrameStrata("HIGH")
-    frame:SetFrameLevel(60)
+    -- DIALOG level 10 sits cleanly above WorldMapFrame.BorderFrame (HIGH ~4000)
+    -- while staying below HordeReticle cursor-follow glows (DIALOG 120+),
+    -- Blizzard map dropdowns (FULLSCREEN_DIALOG), and GameTooltip (TOOLTIP).
+    frame:SetFrameStrata("DIALOG")
+    frame:SetFrameLevel(10)
+    frame:SetToplevel(false)
     frame:SetMovable(false)
     if math.abs((safeNum(frame:GetScale()) or 1) - readerScale) > 0.0005 then
         frame:SetScale(readerScale)
@@ -5690,8 +5848,9 @@ function Reader:FitToMapSlot(withMotion)
     local relPoint = toLeft and "BOTTOMLEFT" or "BOTTOMRIGHT"
     frame:ClearAllPoints()
     frame:SetPoint(point, drawer, relPoint, 0, 0)
+    self:SyncTopTabBar()
 
-    if withMotion and ns.DrawerMotion and type(ns.DrawerMotion.Open) == "function" then
+    if withMotion and State.activeTab ~= "map" and ns.DrawerMotion and type(ns.DrawerMotion.Open) == "function" then
         if type(ns.DrawerMotion.CancelClose) == "function" then
             ns.DrawerMotion:CancelClose(frame)
         end
@@ -5707,7 +5866,7 @@ function Reader:CloseWithMotion()
     if not (frame and frame:IsShown()) then return false end
     if self._closing then return true end
     local drawer = self._dockDrawer or (ns.QuestDrawer and ns.QuestDrawer.frame)
-    if self._docked and drawer and ns.DrawerMotion and type(ns.DrawerMotion.Close) == "function" then
+    if self._docked and State.activeTab ~= "map" and drawer and ns.DrawerMotion and type(ns.DrawerMotion.Close) == "function" then
         self._closing = true
         ns.DrawerMotion:Close(frame, drawer, frame, "dialog", function()
             self._closing = false
@@ -5726,9 +5885,9 @@ local function ensureWindow()
     local frame = CreateFrame("Frame", WINDOW_NAME, _G.UIParent)
     frame:SetSize(WINDOW_W, WINDOW_H)
     frame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 20)
-    frame:SetFrameStrata("HIGH")
-    frame:SetFrameLevel(60)
-    frame:SetToplevel(true)
+    frame:SetFrameStrata("DIALOG")
+    frame:SetFrameLevel(10)
+    frame:SetToplevel(false)
     frame:EnableMouse(true)
     frame:SetMovable(false)
     frame:SetClampedToScreen(true)
@@ -5745,34 +5904,147 @@ local function ensureWindow()
         obsidian:SetColorTexture(0.025, 0.030, 0.042, 0.94)
         frame.border = border
         frame.fill = fill
+        frame.obsidian = obsidian
     else
         local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
         fill:SetAllPoints(frame)
         fill:SetColorTexture(0.03, 0.035, 0.048, 0.96)
+        frame.fill = fill
     end
 
-    -- Raised top-rim Title Plate matching Map / Quests / Squancher / Choices
-    local plateSource = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    plateSource:SetText("Knowledge Reader")
-    frame.titlePlateSource = plateSource
-    if skin and type(skin.TitlePlate) == "function" then
-        frame.titlePlate = skin:TitlePlate(frame, plateSource, "Knowledge Reader")
+    -- Unified Raised Top-Rim Tab Strip ([Map] [Reader] [Graph] [People] [Subagent])
+    -- Sits right along the top gold rim in exact interface units (18 high),
+    -- replacing the single Map plate with all five unified tabs.
+    local topTabBar = CreateFrame("Frame", nil, frame)
+    topTabBar:EnableMouse(false)
+    topTabBar:SetHeight(18)
+    frame.topTabBar = topTabBar
+
+    local tabSpecs = {
+        { id = "map",      label = "Map",      w = 56, secure = true },
+        { id = "reader",   label = "Reader",   w = 64 },
+        { id = "graph",    label = "Graph",    w = 60 },
+        { id = "people",   label = "People",   w = 62 },
+        { id = "subagent", label = "Subagent", w = 72 },
+    }
+    local tabGap = 4
+    local totalTabW = 0
+    for i, spec in ipairs(tabSpecs) do
+        totalTabW = totalTabW + spec.w + (i > 1 and tabGap or 0)
+    end
+    topTabBar:SetWidth(totalTabW)
+
+    local tx = 0
+    for _, spec in ipairs(tabSpecs) do
+        local tpl = spec.secure and "SecureActionButtonTemplate" or nil
+        local btn = CreateFrame("Button", nil, topTabBar, tpl)
+        btn:SetSize(spec.w, 18)
+        btn:SetPoint("LEFT", topTabBar, "LEFT", tx, 0)
+        btn:EnableMouse(true)
+        btn:RegisterForClicks("LeftButtonUp")
+        if spec.secure then
+            btn:SetAttribute("useOnKeyDown", false)
+        end
+
+        local paintFn = nil
+        if skin and type(skin.RaisedPlate) == "function" then
+            paintFn = skin:RaisedPlate(btn, "compact")
+        end
+
+        local accent = btn:CreateTexture(nil, "OVERLAY")
+        accent:SetHeight(2)
+        accent:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 3, 1)
+        accent:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 1)
+        local r0, g0, b0 = rimRGB()
+        accent:SetColorTexture(r0, g0, b0, 0.98)
+        accent:Hide()
+        btn.accent = accent
+
+        local lbl = btn:CreateFontString(nil, "OVERLAY")
+        lbl:SetAllPoints(btn)
+        lbl:SetJustifyH("CENTER")
+        lbl:SetWordWrap(false)
+        lbl:SetShadowColor(0, 0, 0, 1)
+        lbl:SetShadowOffset(1, -1)
+        if skin and type(skin.HeadingFont) == "function" then
+            lbl:SetFont(skin:HeadingFont(8))
+        else
+            lbl:SetFont(bodyFontPath(), 8.5, "OUTLINE")
+        end
+        lbl:SetText(spec.label)
+        btn.label = lbl
+        btn.isActive = false
+        btn.isHovered = false
+
+        local function repaintTab(self)
+            local rr1, rg1, rb1 = rimRGB()
+            if paintFn then
+                paintFn(self.isActive or self.isHovered, false, self.isHovered or self.isActive)
+            end
+            if self.isActive then
+                self.label:SetTextColor(1.0, 0.92, 0.66, 1)
+                self.accent:SetColorTexture(rr1, rg1, rb1, 0.98)
+                self.accent:Show()
+            elseif self.isHovered then
+                self.label:SetTextColor(0.96, 0.92, 0.80, 1)
+                self.accent:Hide()
+            else
+                local hc = skin and skin.headerTextColor
+                if hc then
+                    self.label:SetTextColor(hc[1], hc[2], hc[3], (hc[4] or 1) * 0.78)
+                else
+                    self.label:SetTextColor(rr1 * 0.78, rg1 * 0.78, rb1 * 0.78, 0.85)
+                end
+                self.accent:Hide()
+            end
+        end
+
+        function btn:SetActive(active)
+            self.isActive = active == true
+            repaintTab(self)
+        end
+
+        btn:HookScript("OnEnter", function(self)
+            self.isHovered = true
+            repaintTab(self)
+        end)
+        btn:HookScript("OnLeave", function(self)
+            self.isHovered = false
+            repaintTab(self)
+        end)
+
+        if spec.secure then
+            btn:SetScript("PostClick", function()
+                if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
+                    selectTab("map")
+                end
+            end)
+        else
+            btn:SetScript("OnClick", function()
+                selectTab(spec.id)
+            end)
+        end
+
+        btn:SetActive(false)
+        UI.tabs[spec.id] = btn
+        tx = tx + spec.w + tabGap
     end
 
-    -- Drag bar across top header (active only if undocked fallback is used)
-    local drag = CreateFrame("Frame", nil, frame)
-    drag:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    drag:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-    drag:SetHeight(HEADER_H)
-    drag:EnableMouse(true)
-    drag:RegisterForDrag("LeftButton")
-    drag:SetScript("OnDragStart", function() if frame:IsMovable() then frame:StartMoving() end end)
-    drag:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
+    -- Interior Header Host (hidden cleanly while Map tab is active)
+    local headerHost = CreateFrame("Frame", nil, frame)
+    headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    headerHost:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    headerHost:SetHeight(HEADER_H)
+    headerHost:EnableMouse(true)
+    headerHost:RegisterForDrag("LeftButton")
+    headerHost:SetScript("OnDragStart", function() if frame:IsMovable() then frame:StartMoving() end end)
+    headerHost:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
+    frame.headerHost = headerHost
 
     -- Left Header: Emblem + Title + Subtitle + Live Thinking Pill
-    local emblemBox = CreateFrame("Frame", nil, frame)
+    local emblemBox = CreateFrame("Frame", nil, headerHost)
     emblemBox:SetSize(26, 26)
-    emblemBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -9)
+    emblemBox:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 10, -9)
     applyInsetChrome(emblemBox, 0.04, 0.045, 0.06, 0.94)
     local emblem = emblemBox:CreateTexture(nil, "ARTWORK")
     emblem:SetTexture(TEX_BOOK)
@@ -5781,19 +6053,19 @@ local function ensureWindow()
     emblem:SetPoint("BOTTOMRIGHT", emblemBox, "BOTTOMRIGHT", -3, 3)
 
     local rr, rg, rb = rimRGB()
-    local title = createFontString(frame, 11.5, rr, rg, rb, true, "LEFT")
-    title:SetPoint("TOPLEFT", frame, "TOPLEFT", 42, -9)
-    title:SetText("Knowledge")
+    local title = createFontString(headerHost, 12.5, rr, rg, rb, true, "LEFT")
+    title:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 42, -9)
+    title:SetText("Knowledge Reader")
 
-    local subtitle = createFontString(frame, 8.2, 0.66, 0.66, 0.62, false, "LEFT")
-    subtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 42, -24)
+    local subtitle = createFontString(headerHost, 8.4, 0.66, 0.66, 0.62, false, "LEFT")
+    subtitle:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 42, -25)
     subtitle:SetText("Companion")
     frame.subtitle = subtitle
 
     -- Live Companion Thinking Pill
-    local pill = CreateFrame("Frame", nil, frame)
-    pill:SetSize(92, 22)
-    pill:SetPoint("TOPLEFT", frame, "TOPLEFT", 136, -11)
+    local pill = CreateFrame("Frame", nil, headerHost)
+    pill:SetSize(108, 22)
+    pill:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 184, -11)
     applyInsetChrome(pill, 0.032, 0.040, 0.056, 0.95)
 
     local pillDot = pill:CreateTexture(nil, "ARTWORK")
@@ -5814,45 +6086,56 @@ local function ensureWindow()
         frame.pillWaves[i] = bar
     end
 
-    local pillLabel = createFontString(pill, 8, 0.72, 0.72, 0.70, false, "LEFT")
+    local pillLabel = createFontString(pill, 8.2, 0.72, 0.72, 0.70, false, "LEFT")
     pillLabel:SetPoint("LEFT", waveHost, "RIGHT", 4, 0)
-    pillLabel:SetPoint("RIGHT", pill, "RIGHT", -4, 0)
+    pillLabel:SetPoint("RIGHT", pill, "RIGHT", -5, 0)
     pillLabel:SetWordWrap(false)
     pillLabel:SetText("IDLE")
     frame.pillLabel = pillLabel
 
-    -- Center: 4 DarkSkin Tab Buttons
-    local tabSpecs = {
-        { id = "reader",   label = "Reader" },
-        { id = "graph",    label = "Graph" },
-        { id = "people",   label = "People" },
-        { id = "subagent", label = "Subagent" },
-    }
-    for i, spec in ipairs(tabSpecs) do
-        local btn = createFlatButton(frame, spec.label, 58, 22, function()
-            selectTab(spec.id)
-        end, 9)
-        btn:SetPoint("TOPLEFT", frame, "TOPLEFT", 236 + (i - 1) * 61, -11)
-        UI.tabs[spec.id] = btn
+    -- Right Header: Search Box + Roleplay Settings Button + Secure Close X
+    local closeBtn = CreateFrame("Button", nil, headerHost, "SecureActionButtonTemplate")
+    closeBtn:SetSize(22, 22)
+    closeBtn:SetPoint("TOPRIGHT", headerHost, "TOPRIGHT", -10, -11)
+    closeBtn:EnableMouse(true)
+    closeBtn:RegisterForClicks("LeftButtonUp")
+    closeBtn:SetAttribute("useOnKeyDown", false)
+    local closeBg = closeBtn:CreateTexture(nil, "BACKGROUND")
+    closeBg:SetColorTexture(0.075, 0.080, 0.095, 0.94)
+    if skin and skin.SmallBox then
+        local cRim = skin:SmallBox(closeBtn)
+        closeBg:ClearAllPoints()
+        closeBg:SetAllPoints(cRim)
+    else
+        closeBg:SetAllPoints(closeBtn)
     end
+    local closeHi = closeBtn:CreateTexture(nil, "ARTWORK")
+    closeHi:SetColorTexture(1.0, 0.80, 0.42, 0.14)
+    closeHi:SetAllPoints(closeBg)
+    closeHi:Hide()
+    local closeLbl = createFontString(closeBtn, 9.5, 0.90, 0.86, 0.76, false, "CENTER")
+    closeLbl:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
+    closeLbl:SetText("X")
+    closeBtn:HookScript("OnEnter", function() closeHi:Show() end)
+    closeBtn:HookScript("OnLeave", function() closeHi:Hide() end)
+    closeBtn:SetScript("PostClick", function()
+        if not (_G.WorldMapFrame and _G.WorldMapFrame:IsShown()) then
+            Reader:CloseWithMotion()
+        end
+    end)
+    frame.closeBtn = closeBtn
 
-    -- Right Header: Search Box + Roleplay Settings Button + Close X
-    local closeBtn = createFlatButton(frame, "X", 20, 20, function()
-        Reader:CloseWithMotion()
-    end, 9)
-    closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -12)
-
-    local rpBtn = createFlatButton(frame, "Roleplay", 58, 20, function()
+    local rpBtn = createFlatButton(headerHost, "Roleplay", 64, 22, function()
         if ns.OptionsWindow and type(ns.OptionsWindow.Open) == "function" then
             ns.OptionsWindow:Open("roleplay")
         end
-    end, 8.6)
-    rpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -5, 0)
+    end, 8.8)
+    rpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
     rpBtn.tooltipTitle = "Roleplay Options"
     rpBtn.tooltipBody = "Opens /squanchon directly to Roleplay status, Guild stance, and People tracking settings."
 
-    local searchBox = createInputBox(frame, 130, 20, "Filter...")
-    searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -6, 0)
+    local searchBox = createInputBox(headerHost, 210, 22, "Filter...")
+    searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -8, 0)
     searchBox.onChanged = function(_, text)
         State.searchText = text or ""
         if State.activeTab == "reader" then
@@ -5866,21 +6149,24 @@ local function ensureWindow()
     frame.searchBox = searchBox
 
     -- Header Divider Rule
-    local headerRule = frame:CreateTexture(nil, "ARTWORK")
+    local headerRule = headerHost:CreateTexture(nil, "ARTWORK")
     if skin and skin.SmallRule then skin:SmallRule(headerRule) else headerRule:SetColorTexture(0.5, 0.4, 0.2, 0.5); headerRule:SetHeight(1) end
-    headerRule:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -HEADER_H)
-    headerRule:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -HEADER_H)
+    headerRule:SetPoint("BOTTOMLEFT", headerHost, "BOTTOMLEFT", 10, 0)
+    headerRule:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", -10, 0)
 
     -- Tab Content Host
     local contentHost = CreateFrame("Frame", nil, frame)
     contentHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -(HEADER_H + 2))
     contentHost:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -8, 8)
+    frame.contentHost = contentHost
 
     for _, spec in ipairs(tabSpecs) do
-        local tabFrame = CreateFrame("Frame", nil, contentHost)
-        tabFrame:SetAllPoints(contentHost)
-        tabFrame:Hide()
-        UI.tabFrames[spec.id] = tabFrame
+        if spec.id ~= "map" then
+            local tabFrame = CreateFrame("Frame", nil, contentHost)
+            tabFrame:SetAllPoints(contentHost)
+            tabFrame:Hide()
+            UI.tabFrames[spec.id] = tabFrame
+        end
     end
 
     buildReaderTab(UI.tabFrames.reader)
@@ -5902,10 +6188,9 @@ local function ensureWindow()
     frame:SetScript("OnShow", function(self)
         self:SetScript("OnUpdate", onWindowUpdate)
         refreshHeaderStatus()
+        Reader:SyncTopTabBar()
+        Reader:SyncSecureButtons()
         selectTab(State.activeTab)
-        if type(ns.NotifyCompanionBridge) == "function" then
-            ns.NotifyCompanionBridge("onReaderToggle", { open = true, tab = State.activeTab })
-        end
     end)
     frame:SetScript("OnHide", function(self)
         self:SetScript("OnUpdate", nil)
@@ -5927,6 +6212,8 @@ local function ensureWindow()
     end)
 
     UI.frame = frame
+    Reader:SyncTopTabBar()
+    Reader:SyncSecureButtons()
     return frame
 end
 
@@ -5970,8 +6257,12 @@ function ns:OpenCompanionReader(tab, targetId)
             end
         end
     end
-    State.activeTab = string.lower(trim(tostring(targetTab)))
-    if State.activeTab == "agent" then State.activeTab = "subagent" end
+    local norm = string.lower(trim(tostring(targetTab)))
+    if norm == "agent" then norm = "subagent" end
+    if norm == "map" and not (_G.WorldMapFrame and _G.WorldMapFrame:IsShown()) then
+        norm = "reader"
+    end
+    State.activeTab = norm
     if frame:IsShown() then
         Reader:FitToMapSlot(false)
         selectTab(State.activeTab)
@@ -5980,7 +6271,7 @@ function ns:OpenCompanionReader(tab, targetId)
         frame:Show()
         Reader:FitToMapSlot(true)
     end
-    if frame.Raise then frame:Raise() end
+    if not Reader._docked and frame.Raise then frame:Raise() end
     return true
 end
 
@@ -6001,6 +6292,10 @@ function ns:ToggleCompanionReader(tab)
                 return true
             end
         end
+        if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() and State.activeTab ~= "map" then
+            selectTab("map")
+            return false
+        end
         Reader:CloseWithMotion()
         return false
     end
@@ -6008,7 +6303,7 @@ function ns:ToggleCompanionReader(tab)
 end
 
 function ns:IsCompanionReaderOpen()
-    return UI.frame ~= nil and UI.frame:IsShown() and true or false
+    return UI.frame ~= nil and UI.frame:IsShown() and State.activeTab ~= "map" and true or false
 end
 
 function ns:GetCompanionPeople(limit)
@@ -6109,6 +6404,7 @@ end
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_TARGET_CHANGED")
 pcall(eventFrame.RegisterEvent, eventFrame, "UPDATE_MOUSEOVER_UNIT")
 pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_ROSTER_UPDATE")
@@ -6125,10 +6421,24 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             indexFeed(buildFallbackSeed(), true)
         end
         enrichGroupRoster()
+        Reader:EnsureMapSlotHooks()
         if _G.C_Timer and _G.C_Timer.After then
-            _G.C_Timer.After(0.25, function() Reader:UpdateChatButton() end)
+            _G.C_Timer.After(0.25, function()
+                Reader:UpdateChatButton()
+                Reader:EnsureMapSlotHooks()
+                Reader:SyncSecureButtons()
+                if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
+                    Reader:OnWorldMapShown()
+                end
+            end)
         else
             Reader:UpdateChatButton()
+            Reader:SyncSecureButtons()
+        end
+        return
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if Reader._securePending then
+            Reader:SyncSecureButtons()
         end
         return
     elseif event == "PLAYER_TARGET_CHANGED" then
@@ -6162,6 +6472,8 @@ _G.SlashCmdList["SQUANCHONREADER"] = function(raw)
         ns:ToggleCompanionReader()
     elseif cmd == "close" or cmd == "hide" then
         ns:CloseCompanionReader()
+    elseif cmd == "map" then
+        ns:OpenCompanionReader("map")
     elseif cmd == "reader" or cmd == "articles" then
         ns:OpenCompanionReader("reader")
     elseif cmd == "graph" or cmd == "tree" then
@@ -6178,7 +6490,7 @@ _G.SlashCmdList["SQUANCHONREADER"] = function(raw)
     elseif cmd == "closefriend" then
         hideFriendAddPrompt()
     else
-        chatNotice("Usage: /sqreader [toggle | reader | graph | people | subagent | demo | testfriend | close]")
+        chatNotice("Usage: /sqreader [toggle | map | reader | graph | people | subagent | demo | testfriend | close]")
     end
 end
 

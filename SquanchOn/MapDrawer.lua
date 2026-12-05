@@ -165,6 +165,10 @@ function Drawer:Opened()
         end
     end
     self.openedAt, self.openDelay = GetTime(), delay
+    local plate = ns.DarkSkin and ns.DarkSkin.titlePlates and ns.DarkSkin.titlePlates[map.BorderFrame]
+    if plate and ns.CompanionReader ~= nil and not map:IsMaximized() then
+        plate:SetAlpha(0)
+    end
     self:Fit()
     -- Plays only when the map really sits on the drawer (DrawerMotion's anchor
     -- check). Legal in combat: an addon-owned stand-in is sized and the map gets
@@ -284,9 +288,7 @@ function Drawer:Initialize()
     map:HookScript('OnHide', function()
         self.finalHeight = nil
         self:KeepWindowed()
-        if not (ns.IsCompanionReaderOpen and ns:IsCompanionReaderOpen()) then
-            ns.QuestDrawer:SetReach(nil)
-        end
+        ns.QuestDrawer:SetReach(nil)
         self:SyncArrow()
         self:QueueCloser()
     end)
@@ -341,10 +343,18 @@ function Drawer:PlaceCloser()
     if InCombatLockdown() then self.pending = true; return end
     local skin = ns.DarkSkin
     local plate = skin.titlePlates[map.BorderFrame]
+    local unifiedTabs = ns.CompanionReader ~= nil
     local open = self:Owns(map) and self.closeTarget and map:IsShown() and not map:IsMaximized()
+    if plate then
+        if open and unifiedTabs then
+            plate:SetAlpha(0)
+        else
+            plate:SetAlpha(1)
+        end
+    end
     local dleft, dbottom = drawer:GetLeft(), drawer:GetBottom()
     local left, bottom, width, height
-    if open and plate and plate:IsVisible() then left, bottom, width, height = plate:GetRect() end
+    if open and not unifiedTabs and plate and plate:IsVisible() then left, bottom, width, height = plate:GetRect() end
     if left and dleft and dbottom then
         local k = plate:GetEffectiveScale() / drawer:GetEffectiveScale()
         closer:ClearAllPoints()
