@@ -77,6 +77,7 @@ LayoutWindows.lua
 SocialDrawer.lua
 VoiceText.lua
 CompanionDrawer.lua
+CompanionLootDrawer.lua
 CompanionReader.lua
 MinimapThinkingGraph.lua
 QuestDrawer.lua

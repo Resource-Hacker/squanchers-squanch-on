@@ -1036,6 +1036,7 @@ local function applyWaypoint(wp, fallbackLabel)
     end)
     return ok
 end
+M.applyWaypoint = applyWaypoint
 
 -- ---------------------------------------------------------------------------
 -- Component A: SquancherCompanionDrawer
@@ -1569,7 +1570,8 @@ function ns:SetCompanionVoiceState(state, ttl, immediate)
         and not companionSpeech.awaitingNativeStart
         and not companionSpeech.closing then
         local elapsedSinceDone = nowMono() - (companionSpeech.completedAt or 0)
-        local optionsOpen = companionOptionsFrame ~= nil and companionOptionsFrame:IsShown()
+        local optionsOpen = (companionOptionsFrame ~= nil and companionOptionsFrame:IsShown())
+            or (ns.CompanionLootDrawer ~= nil and ns.CompanionLootDrawer:IsShown())
         -- On thinking (user finished speaking a new request/choice), always clear the
         -- previous completed comment/choices so stale text doesn't linger while thinking.
         -- On listening, clear any completed comment unless it just opened follow-up (<0.5s)
@@ -1826,6 +1828,7 @@ onCompanionUpdate = function(self, delta)
         if type(self.IsMouseOver) == "function" then
             hovered = (self:IsMouseOver() and true or false)
                 or (companionOptionsFrame ~= nil and companionOptionsFrame:IsShown() and companionOptionsFrame:IsMouseOver() and true or false)
+                or (ns.CompanionLootDrawer ~= nil and ns.CompanionLootDrawer:IsMouseOver() and true or false)
         else
             hovered = companionSpeech.mouseOver == true
         end
@@ -1929,6 +1932,9 @@ local function archiveCompanionSpeechToChat(spec)
 end
 
 local function retractOptionsDrawer(immediate)
+    if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+        ns.CompanionLootDrawer:Hide(immediate)
+    end
     local optFrame = companionOptionsFrame
     if not (optFrame and optFrame:IsShown()) then return end
     if immediate or not (ns.DrawerMotion and ns.DrawerMotion.Close) then
@@ -1991,7 +1997,8 @@ local function startCompanionSpeech(frame, spec, shownCount)
     companionSpeech.lingerLimit = (spec.openFollowUp == true) and AUTOHIDE_FOLLOWUP_LINGER or AUTOHIDE_LINGER
     companionSpeech.fadeElapsed = 0
     companionSpeech.closing = false
-    companionSpeech.autoHide = (shownCount == 0 and spec.autoHide == true)
+    local hasCat = type(spec.catalog) == "table" and type(spec.catalog.items) == "table" and #spec.catalog.items > 0
+    companionSpeech.autoHide = (shownCount == 0 and not hasCat and spec.autoHide == true)
     if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
         ns.DrawerMotion:CancelClose(frame)
     end
@@ -2139,6 +2146,10 @@ local function styleCompanionTheme()
         if companionOptionsFrame.headerLabel then
             companionOptionsFrame.headerLabel:SetFont(bodyFont, 9, "")
             companionOptionsFrame.headerLabel:SetTextColor(bR * 0.72, bG * 0.70, bB * 0.66, 0.92)
+        end
+        if companionOptionsFrame.lootSwitchBtn and companionOptionsFrame.lootSwitchBtn.text then
+            companionOptionsFrame.lootSwitchBtn.text:SetFont(bodyFont, 8.5, "")
+            companionOptionsFrame.lootSwitchBtn.text:SetTextColor(rimR, rimG, rimB, 1)
         end
         if companionOptionsFrame.headerDivider then
             styleHeaderDivider(companionOptionsFrame.headerDivider, rimR, rimG, rimB)
@@ -2703,6 +2714,45 @@ local function ensureCompanionFrame()
     optHeader:SetText("Select a play or speak its number")
     optFrame.headerLabel = optHeader
 
+    local lootSwitchBtn = CreateFrame("Button", nil, optFrame)
+    lootSwitchBtn:SetSize(74, 18)
+    lootSwitchBtn:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -10, -9)
+    lootSwitchBtn:EnableMouse(true)
+    lootSwitchBtn:RegisterForClicks("LeftButtonUp")
+    local lsBg = lootSwitchBtn:CreateTexture(nil, "BACKGROUND")
+    lsBg:SetColorTexture(0.06, 0.06, 0.075, 0.94)
+    if skin and skin.SmallBox then
+        local lsRim = skin:SmallBox(lootSwitchBtn)
+        lsBg:ClearAllPoints()
+        lsBg:SetAllPoints(lsRim)
+    else
+        lsBg:SetAllPoints(lootSwitchBtn)
+    end
+    local lsHl = lootSwitchBtn:CreateTexture(nil, "ARTWORK")
+    lsHl:SetColorTexture(1, 0.80, 0.40, 0.16)
+    lsHl:SetAllPoints(lsBg)
+    lsHl:Hide()
+    local lsText = lootSwitchBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    lsText:SetPoint("CENTER", lootSwitchBtn, "CENTER", 0, 0)
+    lsText:SetTextColor(0.96, 0.84, 0.46, 1)
+    lsText:SetText("Loot List")
+    lootSwitchBtn.text = lsText
+    lootSwitchBtn:SetScript("OnEnter", function()
+        companionSpeech.mouseOver = true
+        lsHl:Show()
+    end)
+    lootSwitchBtn:SetScript("OnLeave", function()
+        companionSpeech.mouseOver = false
+        lsHl:Hide()
+    end)
+    lootSwitchBtn:SetScript("OnClick", function()
+        if M.openActiveLootCatalog then
+            M.openActiveLootCatalog()
+        end
+    end)
+    lootSwitchBtn:Hide()
+    optFrame.lootSwitchBtn = lootSwitchBtn
+
     local optDiv = CreateFrame("Frame", nil, optFrame)
     optDiv:SetHeight(1)
     optDiv.left = optDiv:CreateTexture(nil, "ARTWORK")
@@ -2744,6 +2794,9 @@ local function ensureCompanionFrame()
 
     frame:SetScript("OnHide", function(self)
         self:SetScript("OnUpdate", nil)
+        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+            ns.CompanionLootDrawer:Hide(true)
+        end
         if companionOptionsFrame and companionOptionsFrame:IsShown() then
             if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
                 ns.DrawerMotion:CancelClose(companionOptionsFrame)
@@ -2989,18 +3042,25 @@ layoutCompanionDrawer = function()
         frame:SetHeight(speechH)
     end
 
+    -- Compute consistent right-wing geometry (shared by Choices and AtlasLoot catalog drawer)
+    local wingW
+    if meetMapW and meetMapW >= 160 then
+        wingW = math.min(meetMapW, math.max(460, width * 1.65))
+    else
+        wingW = math.floor(clamp(width * 1.06, 330, 420))
+    end
+    M._lastRightWingGeom = {
+        width = wingW,
+        height = math.max(360, speechH - mapBotOffsetF),
+        botOffset = mapBotOffsetF,
+    }
+
     -- Option cards live inside the right-side companionOptionsFrame wing (exact mirror of WorldMapFrame).
     local optFrame = companionOptionsFrame
     local exposedOptions = {}
     if optFrame then
         if shownCount > 0 then
-            -- Extend cleanly right to meet the open Map's left edge with zero gap
-            local optW
-            if meetMapW and meetMapW >= 160 then
-                optW = math.min(meetMapW, math.max(460, width * 1.65))
-            else
-                optW = math.floor(clamp(width * 0.96, 280, 420))
-            end
+            local optW = wingW
             local innerW = math.max(140, math.floor(optW) - 24)
 
             local optTitle = M.sanitizeDisplayText(tostring(currentSpec.title or "Choices"))
@@ -3014,7 +3074,22 @@ layoutCompanionDrawer = function()
             if optFrame.titleSource then
                 optFrame.titleSource:SetText(optTitle)
             end
-            optFrame.headerLabel:SetWidth(innerW)
+
+            local catItems = type(currentSpec.catalog) == "table" and type(currentSpec.catalog.items) == "table" and currentSpec.catalog.items or nil
+            local hasCatPeer = catItems ~= nil and #catItems > 0
+            local headerW = innerW
+            if optFrame.lootSwitchBtn then
+                if hasCatPeer then
+                    optFrame.lootSwitchBtn.text:SetText(string.format("Loot (%d)", #catItems))
+                    local lw = math.max(64, math.ceil((optFrame.lootSwitchBtn.text:GetStringWidth() or 48) + 14))
+                    optFrame.lootSwitchBtn:SetWidth(lw)
+                    optFrame.lootSwitchBtn:Show()
+                    headerW = math.max(100, innerW - lw - 8)
+                else
+                    optFrame.lootSwitchBtn:Hide()
+                end
+            end
+            optFrame.headerLabel:SetWidth(headerW)
             optFrame.headerLabel:SetText("Click a choice or speak its number")
             local hdrH = math.max(12, math.ceil(optFrame.headerLabel:GetStringHeight() or 12))
 
@@ -3157,6 +3232,7 @@ layoutCompanionDrawer = function()
             optFrame:ClearAllPoints()
             optFrame:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 0, mapBotOffsetF)
             optFrame:SetSize(optW, math.max(120, speechH - mapBotOffsetF))
+            M._lastRightWingGeom.height = math.max(360, speechH - mapBotOffsetF)
         else
             for i = 1, MAX_OPTIONS do
                 optionCards[i].optionData = nil
@@ -3240,30 +3316,84 @@ function ns:ShowCompanionPanel(specOrJson)
     end
 
     -- Mirror MapDrawer:Opened() — after Squancher's drawer pulls up to Map top,
-    -- slide the right-side options & output drawer smoothly out to meet the Map.
-    if companionOptionsFrame then
-        if shownCount > 0 then
-            companionOptionsFrame:SetAlpha(1)
-            if not optWasShown or not samePanel then
-                if optWasShown then
-                    companionOptionsFrame:Hide()
-                end
-                companionOptionsFrame:Show()
-                if ns.DrawerMotion and ns.DrawerMotion.Open then
-                    local delay = wasShown and 0.04
-                        or ((ns.DrawerMotion.Unfold and ns.DrawerMotion:Unfold()) or 0.16)
-                    ns.DrawerMotion:Open(
-                        companionOptionsFrame,
-                        frame,
-                        companionOptionsFrame,
-                        "compact",
-                        "right",
-                        delay
-                    )
-                end
+    -- slide the right-side wing (AtlasLoot catalog OR Choices) smoothly out.
+    local hasCatalog = type(spec.catalog) == "table" and type(spec.catalog.items) == "table" and #spec.catalog.items > 0
+    local catKind = hasCatalog and string.lower(trim(tostring(spec.catalog.kind or "loot"))) or ""
+    local preferLootFirst = hasCatalog and (shownCount == 0 or catKind ~= "upgrades")
+    local wingDelay = wasShown and 0.04 or ((ns.DrawerMotion and ns.DrawerMotion.Unfold and ns.DrawerMotion:Unfold()) or 0.16)
+
+    M.openActiveChoicesDrawer = function()
+        if not (companionOptionsFrame and shownCount > 0) then return end
+        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+            ns.CompanionLootDrawer:Hide(true)
+        end
+        companionOptionsFrame:SetAlpha(1)
+        companionOptionsFrame:Show()
+        if ns.DrawerMotion and ns.DrawerMotion.Open then
+            ns.DrawerMotion:Open(companionOptionsFrame, frame, companionOptionsFrame, "compact", "right", 0.02)
+        end
+    end
+
+    M.openActiveLootCatalog = function()
+        if not (ns.CompanionLootDrawer and type(currentSpec) == "table" and type(currentSpec.catalog) == "table") then return end
+        if companionOptionsFrame and companionOptionsFrame:IsShown() then
+            if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+                ns.DrawerMotion:CancelClose(companionOptionsFrame)
             end
-        elseif optWasShown then
-            retractOptionsDrawer(false)
+            companionOptionsFrame:Hide()
+        end
+        local geom = M._lastRightWingGeom or {}
+        ns.CompanionLootDrawer:Show(currentSpec.catalog, frame, {
+            width = geom.width,
+            height = geom.height,
+            botOffset = geom.botOffset,
+            hasChoices = shownCount > 0,
+            choicesCount = shownCount,
+            onSwitchToChoices = M.openActiveChoicesDrawer,
+            delay = 0.02,
+        })
+    end
+
+    if preferLootFirst and ns.CompanionLootDrawer then
+        if companionOptionsFrame and companionOptionsFrame:IsShown() then
+            companionOptionsFrame:Hide()
+        end
+        local geom = M._lastRightWingGeom or {}
+        ns.CompanionLootDrawer:Show(spec.catalog, frame, {
+            width = geom.width,
+            height = geom.height,
+            botOffset = geom.botOffset,
+            hasChoices = shownCount > 0,
+            choicesCount = shownCount,
+            onSwitchToChoices = M.openActiveChoicesDrawer,
+            delay = wingDelay,
+        })
+    else
+        if ns.CompanionLootDrawer and ns.CompanionLootDrawer:IsShown() then
+            ns.CompanionLootDrawer:Hide(false)
+        end
+        if companionOptionsFrame then
+            if shownCount > 0 then
+                companionOptionsFrame:SetAlpha(1)
+                if not optWasShown or not samePanel then
+                    if optWasShown then
+                        companionOptionsFrame:Hide()
+                    end
+                    companionOptionsFrame:Show()
+                    if ns.DrawerMotion and ns.DrawerMotion.Open then
+                        ns.DrawerMotion:Open(
+                            companionOptionsFrame,
+                            frame,
+                            companionOptionsFrame,
+                            "compact",
+                            "right",
+                            wingDelay
+                        )
+                    end
+                end
+            elseif optWasShown then
+                retractOptionsDrawer(false)
+            end
         end
     end
 
