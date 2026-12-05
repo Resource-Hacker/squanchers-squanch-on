@@ -203,12 +203,38 @@ local function isFrameShown(f)
     return f ~= nil and type(f.IsShown) == "function" and f:IsShown() == true
 end
 
+local function getActiveProfessionsFrame()
+    if isFrameShown(_G.ProfessionsFrame) then return _G.ProfessionsFrame end
+    if isFrameShown(_G.ProfessionsBookFrame) then return _G.ProfessionsBookFrame end
+    if isFrameShown(_G.TradeSkillFrame) then return _G.TradeSkillFrame end
+    if isFrameShown(_G.CraftFrame) then return _G.CraftFrame end
+    return nil
+end
+
+local function getProfessionsFrame()
+    return getActiveProfessionsFrame()
+        or _G.ProfessionsFrame
+        or _G.ProfessionsBookFrame
+        or _G.TradeSkillFrame
+        or _G.CraftFrame
+end
+
+local function hideProfessionsOutOfCombat()
+    if inCombat() or type(_G.HideUIPanel) ~= "function" then return end
+    local frames = { _G.ProfessionsFrame, _G.ProfessionsBookFrame, _G.TradeSkillFrame, _G.CraftFrame }
+    for _, f in ipairs(frames) do
+        if isFrameShown(f) then
+            pcall(_G.HideUIPanel, f)
+        end
+    end
+end
+
 local function isCharacterShown()
     return isFrameShown(_G.CharacterFrame)
 end
 
 local function isProfessionsShown()
-    return isFrameShown(_G.ProfessionsBookFrame)
+    return getActiveProfessionsFrame() ~= nil
 end
 
 local function isSpellsShown()
@@ -308,7 +334,7 @@ local function syncTitlePlates(barShown)
     end
     local keep = {}
     local cf = _G.CharacterFrame
-    local prof = _G.ProfessionsBookFrame
+    local prof = getActiveProfessionsFrame()
     local spells = getSpellsFrame()
     local comp = ns.CompanionDrawer and type(ns.CompanionDrawer.GetFrame) == "function" and ns.CompanionDrawer:GetFrame()
 
@@ -463,7 +489,8 @@ function Dock:GetLeftPaneRect(preferCharacter)
     local chatW = (chatRect and chatRect.width) or 350
 
     if isProfessionsShown() then
-        local r = measureFrameUI(_G.ProfessionsBookFrame)
+        local pf = getActiveProfessionsFrame()
+        local r = measureFrameUI(pf)
         if r then
             local w = clamp(math.min(r.width, chatW), 260, 460)
             return { left = r.left, bottom = r.bottom, top = r.top, right = r.left + w, width = w, height = r.height }
@@ -584,9 +611,7 @@ end
 local function openCharacterOutOfCombat()
     if inCombat() or isCharacterShown() then return isCharacterShown() end
     beginSwitch("character")
-    if isProfessionsShown() and type(_G.HideUIPanel) == "function" then
-        pcall(_G.HideUIPanel, _G.ProfessionsBookFrame)
-    end
+    hideProfessionsOutOfCombat()
     if isSpellsShown() and type(_G.HideUIPanel) == "function" then
         local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
         pcall(_G.HideUIPanel, sf)
@@ -614,13 +639,13 @@ local function openProfessionsOutOfCombat()
         pcall(_G.HideUIPanel, sf)
     end
     if not isProfessionsShown() then
-        if type(_G.ToggleProfessionsBook) == "function" then
+        local mb = clickable(_G.ProfessionMicroButton)
+        if mb then
+            pcall(mb.Click, mb)
+        elseif type(_G.ToggleProfessionsBook) == "function" then
             pcall(_G.ToggleProfessionsBook)
-        elseif _G.ProfessionsBookFrame and type(_G.ShowUIPanel) == "function" then
-            pcall(_G.ShowUIPanel, _G.ProfessionsBookFrame)
-        else
-            local mb = clickable(_G.ProfessionMicroButton)
-            if mb then pcall(mb.Click, mb) end
+        elseif getProfessionsFrame() and type(_G.ShowUIPanel) == "function" then
+            pcall(_G.ShowUIPanel, getProfessionsFrame())
         end
     end
     Dock:EnsureHooks()
@@ -634,9 +659,7 @@ local function openSpellsOutOfCombat()
     if isCharacterShown() and type(_G.HideUIPanel) == "function" then
         pcall(_G.HideUIPanel, _G.CharacterFrame)
     end
-    if isProfessionsShown() and type(_G.HideUIPanel) == "function" then
-        pcall(_G.HideUIPanel, _G.ProfessionsBookFrame)
-    end
+    hideProfessionsOutOfCombat()
     if not isSpellsShown() then
         if _G.PlayerSpellsUtil and type(_G.PlayerSpellsUtil.ToggleSpellBookFrame) == "function" then
             pcall(_G.PlayerSpellsUtil.ToggleSpellBookFrame)
@@ -1010,6 +1033,13 @@ local function ensureBar()
         end
     end)
     bar.tabs.character:SetScript("PostClick", function()
+        if not inCombat() then
+            hideProfessionsOutOfCombat()
+            if isSpellsShown() and type(_G.HideUIPanel) == "function" then
+                local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
+                pcall(_G.HideUIPanel, sf)
+            end
+        end
         if not isCharacterShown() and not inCombat() then
             openCharacterOutOfCombat()
         end
@@ -1043,9 +1073,19 @@ local function ensureBar()
         end
     end)
     bar.tabs.professions:SetScript("PostClick", function()
+        if not inCombat() then
+            if isCharacterShown() and type(_G.HideUIPanel) == "function" then
+                pcall(_G.HideUIPanel, _G.CharacterFrame)
+            end
+            if isSpellsShown() and type(_G.HideUIPanel) == "function" then
+                local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
+                pcall(_G.HideUIPanel, sf)
+            end
+        end
         if not isProfessionsShown() and not inCombat() then
             openProfessionsOutOfCombat()
         end
+        Dock:EnsureHooks()
         if isProfessionsShown() then
             State.activeLeft = "professions"
         end
@@ -1062,9 +1102,16 @@ local function ensureBar()
         end
     end)
     bar.tabs.spells:SetScript("PostClick", function()
+        if not inCombat() then
+            if isCharacterShown() and type(_G.HideUIPanel) == "function" then
+                pcall(_G.HideUIPanel, _G.CharacterFrame)
+            end
+            hideProfessionsOutOfCombat()
+        end
         if not isSpellsShown() and not inCombat() then
             openSpellsOutOfCombat()
         end
+        Dock:EnsureHooks()
         if isSpellsShown() then
             State.activeLeft = "spells"
         end
@@ -1156,8 +1203,15 @@ function Dock:SyncSecureButtons()
         local closeTarget = nil
         if charOpen and _G.CharacterFrame then
             closeTarget = clickable(_G.CharacterFrame.CloseButton) or clickable(_G.CharacterFrameCloseButton)
-        elseif profOpen and _G.ProfessionsBookFrame then
-            closeTarget = clickable(_G.ProfessionsBookFrame.CloseButton) or clickable(_G.ProfessionsBookFrameCloseButton)
+        elseif profOpen then
+            local pf = getActiveProfessionsFrame()
+            if pf then
+                closeTarget = clickable(pf.CloseButton)
+                    or clickable(_G.ProfessionsFrameCloseButton)
+                    or clickable(_G.ProfessionsBookFrameCloseButton)
+                    or clickable(_G.TradeSkillFrameCloseButton)
+                    or clickable(_G.CraftFrameCloseButton)
+            end
         elseif spellsOpen then
             local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
             if sf then
@@ -1185,7 +1239,7 @@ function Dock:SelectSquancherTab()
         -- CharacterFrame stays open underneath for instant Character <-> Squancher switching.
         if isProfessionsShown() and type(_G.HideUIPanel) == "function" then
             beginSwitch("squancher")
-            pcall(_G.HideUIPanel, _G.ProfessionsBookFrame)
+            hideProfessionsOutOfCombat()
             endSwitchSoon()
         end
         if isSpellsShown() and type(_G.HideUIPanel) == "function" then
@@ -1294,7 +1348,7 @@ function Dock:CloseHub()
     end
     if not inCombat() and type(_G.HideUIPanel) == "function" then
         if isCharacterShown() then pcall(_G.HideUIPanel, _G.CharacterFrame) end
-        if isProfessionsShown() then pcall(_G.HideUIPanel, _G.ProfessionsBookFrame) end
+        hideProfessionsOutOfCombat()
         if isSpellsShown() then
             local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
             pcall(_G.HideUIPanel, sf)
@@ -1439,6 +1493,19 @@ end
 
 function Dock:OnNativeShown(kind)
     if kind == "character" then
+        if not inCombat() and (isProfessionsShown() or isSpellsShown()) and _G.C_Timer and _G.C_Timer.After then
+            _G.C_Timer.After(0, function()
+                if inCombat() or not isCharacterShown() then return end
+                beginSwitch("character")
+                hideProfessionsOutOfCombat()
+                if isSpellsShown() and type(_G.HideUIPanel) == "function" then
+                    local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
+                    pcall(_G.HideUIPanel, sf)
+                end
+                endSwitchSoon()
+                Dock:Sync()
+            end)
+        end
         if isCompanionShown() then
             if isCompanionSpeaking() and State.switchingTab ~= "character" then
                 -- Squancher was speaking standalone when the player pressed C:
@@ -1460,12 +1527,39 @@ function Dock:OnNativeShown(kind)
             State.activeLeft = "character"
         end
     elseif kind == "professions" then
+        if not inCombat() and (isCharacterShown() or isSpellsShown()) and _G.C_Timer and _G.C_Timer.After then
+            _G.C_Timer.After(0, function()
+                if inCombat() or not isProfessionsShown() then return end
+                beginSwitch("professions")
+                if isCharacterShown() and type(_G.HideUIPanel) == "function" then
+                    pcall(_G.HideUIPanel, _G.CharacterFrame)
+                end
+                if isSpellsShown() and type(_G.HideUIPanel) == "function" then
+                    local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
+                    pcall(_G.HideUIPanel, sf)
+                end
+                endSwitchSoon()
+                Dock:Sync()
+            end)
+        end
         if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
             ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
         end
         if isLootShown() then ns.CompanionLootDrawer:Hide(true) end
         State.activeLeft = "professions"
     elseif kind == "spells" then
+        if not inCombat() and (isCharacterShown() or isProfessionsShown()) and _G.C_Timer and _G.C_Timer.After then
+            _G.C_Timer.After(0, function()
+                if inCombat() or not isSpellsShown() then return end
+                beginSwitch("spells")
+                if isCharacterShown() and type(_G.HideUIPanel) == "function" then
+                    pcall(_G.HideUIPanel, _G.CharacterFrame)
+                end
+                hideProfessionsOutOfCombat()
+                endSwitchSoon()
+                Dock:Sync()
+            end)
+        end
         if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
             ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
         end
@@ -1568,14 +1662,19 @@ end
 
 function Dock:EnsureHooks()
     hookNativeFrame(_G.CharacterFrame, "character")
+    hookNativeFrame(_G.ProfessionsFrame, "professions")
     hookNativeFrame(_G.ProfessionsBookFrame, "professions")
+    hookNativeFrame(_G.TradeSkillFrame, "professions")
+    hookNativeFrame(_G.CraftFrame, "professions")
     hookNativeFrame(_G.PlayerSpellsFrame, "spells")
     hookNativeFrame(_G.SpellBookFrame, "spells")
 
     if not State.layoutHooked and ns.LayoutWindows and type(ns.LayoutWindows.Apply) == "function" and type(_G.hooksecurefunc) == "function" then
         State.layoutHooked = true
         _G.hooksecurefunc(ns.LayoutWindows, "Apply", function(_, _, frame)
-            if frame and (frame == _G.CharacterFrame or frame == _G.ProfessionsBookFrame
+            if frame and (frame == _G.CharacterFrame
+                or frame == _G.ProfessionsFrame or frame == _G.ProfessionsBookFrame
+                or frame == _G.TradeSkillFrame or frame == _G.CraftFrame
                 or frame == _G.PlayerSpellsFrame or frame == _G.SpellBookFrame) and frame:IsShown() then
                 Dock:QueueFit()
             end

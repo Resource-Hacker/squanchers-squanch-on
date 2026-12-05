@@ -54,7 +54,8 @@ local windows = {
 -- Windows opened from the chat-header micro buttons default to drawers above
 -- chat: scaled to the chat panel's width, bottom-left on its top-left.
 local drawers = { CharacterFrame = true, PlayerSpellsFrame = true, SpellBookFrame = true,
-    PlayerTalentFrame = true, ProfessionsBookFrame = true, QuestLogFrame = true,
+    PlayerTalentFrame = true, ProfessionsFrame = true, ProfessionsBookFrame = true,
+    TradeSkillFrame = true, CraftFrame = true, QuestLogFrame = true,
     CommunitiesFrame = true, PVEFrame = true, LFGParentFrame = true,
     CollectionsJournal = true, AchievementFrame = true, EncounterJournal = true }
 
@@ -250,7 +251,7 @@ end
 -- square icon button is scaled about its own centre until its artwork matches
 -- the action bar's. CharacterFrame keeps its own fit and is never visited.
 local iconRoots = { PlayerSpellsFrame = true, SpellBookFrame = true, PlayerTalentFrame = true,
-    ProfessionsBookFrame = true, CollectionsJournal = true }
+    ProfessionsFrame = true, ProfessionsBookFrame = true, CollectionsJournal = true }
 local iconButtons = setmetatable({}, { __mode = 'k' })
 local contentHooks = setmetatable({}, { __mode = 'k' })
 local dirX = { LEFT = -1, TOPLEFT = -1, BOTTOMLEFT = -1, RIGHT = 1, TOPRIGHT = 1, BOTTOMRIGHT = 1 }
