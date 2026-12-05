@@ -18,7 +18,7 @@ local TEX_FALLBACK_PERSON = [[Interface\Icons\INV_Misc_Head_Human_01]]
 
 local WINDOW_NAME = "SquanchOnCompanionReader"
 local WINDOW_W, WINDOW_H = 780, 594
-local HEADER_H = 44
+local HEADER_H = 38
 local MAX_PEOPLE = 120
 local MAX_LINES_PER_PERSON = 12
 local MAX_RECENT_TURNS = 15
@@ -1671,11 +1671,14 @@ local function applyInsetChrome(frame, bgR, bgG, bgB, bgA)
     return bg
 end
 
-createFlatButton = function(parent, label, width, height, onClick, fontSize)
-    local btn = CreateFrame("Button", nil, parent)
+createFlatButton = function(parent, label, width, height, onClick, fontSize, template)
+    local btn = CreateFrame("Button", nil, parent, template)
     btn:SetSize(width or 72, height or 22)
     btn:EnableMouse(true)
     btn:RegisterForClicks("LeftButtonUp")
+    if template then
+        btn:SetAttribute("useOnKeyDown", false)
+    end
 
     local bg = btn:CreateTexture(nil, "BACKGROUND")
     bg:SetColorTexture(0.075, 0.080, 0.095, 0.94)
@@ -1759,7 +1762,11 @@ createFlatButton = function(parent, label, width, height, onClick, fontSize)
         self.text:SetPoint("RIGHT", self, "RIGHT", -4, 0)
     end)
     if type(onClick) == "function" then
-        btn:SetScript("OnClick", onClick)
+        if template then
+            btn:SetScript("PostClick", onClick)
+        else
+            btn:SetScript("OnClick", onClick)
+        end
     end
     btn:SetActive(false)
     return btn
@@ -5606,16 +5613,34 @@ selectTab = function(tabId)
     local isMapTab = (norm == "map")
     local frame = UI.frame
     if frame then
-        -- When Map tab is active, make the lower body completely pass-through
-        -- so Blizzard's live WorldMapFrame underneath handles all clicks, zoom,
-        -- dropdowns, pins, and tooltips natively with zero taint.
+        -- When Map tab is active, keep only the interior header bar (Book + Knowledge +
+        -- Live Pill + [Reader] [Graph] [People] [Subagent] [Map]) nestled inside
+        -- WorldMapFrame's top header strip, leaving the NavBar, Map Canvas, and Blizzard's
+        -- top-right Maximize/Close buttons 100% uncovered and natively interactive.
         frame:EnableMouse(not isMapTab)
         if frame.border then frame.border:SetShown(not isMapTab) end
         if frame.fill then frame.fill:SetShown(not isMapTab) end
         if frame.obsidian then frame.obsidian:SetShown(not isMapTab) end
-        if frame.headerHost then frame.headerHost:SetShown(not isMapTab) end
         if frame.contentHost then frame.contentHost:SetShown(not isMapTab) end
-        if frame.topTabBar then frame.topTabBar:Show() end
+        if frame.titlePlate then frame.titlePlate:SetShown(not isMapTab) end
+        if frame.headerHost then
+            frame.headerHost:Show()
+            frame.headerHost:SetAlpha(1)
+            frame.headerHost:ClearAllPoints()
+            if isMapTab then
+                frame.headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+                frame.headerHost:SetWidth(524)
+            else
+                frame.headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+                frame.headerHost:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+            end
+        end
+        if frame.headerBg then frame.headerBg:SetShown(isMapTab) end
+        if frame.headerRule then frame.headerRule:SetShown(not isMapTab) end
+        if frame.searchBox then frame.searchBox:SetShown(not isMapTab) end
+        if frame.rpBtn then frame.rpBtn:SetShown(not isMapTab) end
+        if frame.closeBtn then frame.closeBtn:SetShown(not isMapTab) end
+        Reader:SyncStrata()
     end
 
     for id, tabFrame in pairs(UI.tabFrames) do
@@ -5623,6 +5648,10 @@ selectTab = function(tabId)
     end
     for id, btn in pairs(UI.tabs) do
         btn:SetActive(id == norm)
+    end
+
+    if ns.MapDrawer and type(ns.MapDrawer.QueueCloser) == "function" then
+        ns.MapDrawer:QueueCloser()
     end
 
     if norm == "reader" then
@@ -5672,21 +5701,40 @@ function Reader:_mapSlotRect()
     return panel, drawer, leftUI, rightUI, topUI, toLeft, reach
 end
 
-function Reader:SyncTopTabBar()
+function Reader:SyncStrata()
     local frame = UI.frame
-    local bar = frame and frame.topTabBar
-    if not (frame and bar) then return end
-    local uiScale = (_G.UIParent and safeNum(_G.UIParent:GetEffectiveScale())) or 1
-    local fScale = safeNum(frame:GetEffectiveScale()) or uiScale
-    if uiScale <= 0 or fScale <= 0 then return end
-    -- Render top-rim tabs at exact UIParent interface units (18 high),
-    -- matching Squancher / What's the play? / Quests / Action Trace plates.
-    bar:SetScale(uiScale / fScale)
-    local inner = 4.0 -- DarkSkin styles.dialog: edge(13)*9/13 - offset(5)
-    bar:ClearAllPoints()
-    bar:SetPoint("BOTTOM", frame, "TOP", 0, -inner * fScale / uiScale)
-    local baseLvl = (frame.border and frame.border:GetFrameLevel()) or (frame:GetFrameLevel() + 2)
-    bar:SetFrameLevel(baseLvl + 4)
+    if not frame then return end
+    local strataRank = {
+        WORLD = 0, BACKGROUND = 1, LOW = 2, MEDIUM = 3,
+        HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
+    }
+    local targetStrata = "DIALOG"
+    local targetLevel = 10
+
+    local map = _G.WorldMapFrame
+    local mapMax = map and ((map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true))
+    if map and map:IsShown() and not mapMax then
+        local bf = map.BorderFrame or map
+        local mStrata = (type(map.GetFrameStrata) == "function" and map:GetFrameStrata()) or "HIGH"
+        local bStrata = (type(bf.GetFrameStrata) == "function" and bf:GetFrameStrata()) or mStrata
+        local mRank = strataRank[mStrata] or 4
+        local bRank = strataRank[bStrata] or mRank
+        local topStrata = (bRank >= mRank) and bStrata or mStrata
+        local topRank = math.max(mRank, bRank)
+        if topRank >= strataRank.DIALOG then
+            local bLvl = (type(bf.GetFrameLevel) == "function" and bf:GetFrameLevel()) or 1
+            local rim = ns.DarkSkin and ns.DarkSkin.byFrame and ns.DarkSkin.byFrame[bf] and ns.DarkSkin.byFrame[bf].dialog
+            local rLvl = (rim and type(rim.GetFrameLevel) == "function" and rim:GetFrameLevel()) or bLvl
+            targetStrata = topStrata
+            targetLevel = math.max(10, math.max(bLvl, rLvl) + 20)
+        end
+    end
+
+    frame:SetFrameStrata(targetStrata)
+    frame:SetFrameLevel(targetLevel)
+    if frame.headerHost then
+        frame.headerHost:SetFrameLevel(targetLevel + 6)
+    end
 end
 
 function Reader:SyncSecureButtons()
@@ -5747,9 +5795,12 @@ function Reader:OnWorldMapShown()
     else
         selectTab("map")
     end
-    if wasHidden and frame.topTabBar and ns.DrawerMotion and type(ns.DrawerMotion.Reveal) == "function" then
-        local delay = (ns.MapDrawer and ns.MapDrawer.openDelay) or 0
-        ns.DrawerMotion:Reveal(frame.topTabBar, delay)
+    self:SyncStrata()
+    local delay = (ns.MapDrawer and ns.MapDrawer.openDelay) or 0
+    if wasHidden and delay > 0 and frame.headerHost and ns.DrawerMotion and type(ns.DrawerMotion.Reveal) == "function" then
+        ns.DrawerMotion:Reveal(frame.headerHost, delay)
+    elseif frame.headerHost then
+        frame.headerHost:SetAlpha(1)
     end
     self:SyncSecureButtons()
     if _G.C_Timer and _G.C_Timer.After then
@@ -5782,17 +5833,8 @@ function Reader:EnsureMapSlotHooks()
             if type(ns.QuestDrawer.FitReach) == "function" then hooksecurefunc(ns.QuestDrawer, "FitReach", refit) end
             if type(ns.QuestDrawer.Refit) == "function" then hooksecurefunc(ns.QuestDrawer, "Refit", refit) end
         end
-        if ns.MapDrawer then
-            if type(ns.MapDrawer.Fit) == "function" then
-                hooksecurefunc(ns.MapDrawer, "Fit", refit)
-            end
-            if type(ns.MapDrawer.Opened) == "function" then
-                -- Post-hook MapDrawer:Opened so openDelay and WorldMapFrame's
-                -- scale/anchor are already finalized before we match its rect.
-                hooksecurefunc(ns.MapDrawer, "Opened", function()
-                    self:OnWorldMapShown()
-                end)
-            end
+        if ns.MapDrawer and type(ns.MapDrawer.Fit) == "function" then
+            hooksecurefunc(ns.MapDrawer, "Fit", refit)
         end
         if ns.MinimapPanel and type(ns.MinimapPanel.LayoutStack) == "function" then
             hooksecurefunc(ns.MinimapPanel, "LayoutStack", refit)
@@ -5800,6 +5842,15 @@ function Reader:EnsureMapSlotHooks()
     end
     if not self._worldMapHooked and _G.WorldMapFrame and _G.WorldMapFrame.HookScript then
         self._worldMapHooked = true
+        _G.WorldMapFrame:HookScript("OnShow", function()
+            if _G.C_Timer and _G.C_Timer.After then
+                _G.C_Timer.After(0, function()
+                    if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() and not (UI.frame and UI.frame:IsShown()) then
+                        self:OnWorldMapShown()
+                    end
+                end)
+            end
+        end)
         _G.WorldMapFrame:HookScript("OnHide", function()
             self:OnWorldMapHidden()
         end)
@@ -5857,7 +5908,7 @@ function Reader:FitToMapSlot(withMotion)
         frame:SetMovable(true)
         frame:ClearAllPoints()
         frame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 20)
-        self:SyncTopTabBar()
+        self:SyncStrata()
         return false
     end
 
@@ -5925,11 +5976,7 @@ function Reader:FitToMapSlot(withMotion)
     self._dockSide = toLeft and "left" or "right"
     self._dockDrawer = drawer
 
-    -- DIALOG level 10 sits cleanly above WorldMapFrame.BorderFrame (HIGH ~4000)
-    -- while staying below HordeReticle cursor-follow glows (DIALOG 120+),
-    -- Blizzard map dropdowns (FULLSCREEN_DIALOG), and GameTooltip (TOOLTIP).
-    frame:SetFrameStrata("DIALOG")
-    frame:SetFrameLevel(10)
+    self:SyncStrata()
     frame:SetToplevel(false)
     frame:SetMovable(false)
     if math.abs((safeNum(frame:GetScale()) or 1) - readerScale) > 0.0005 then
@@ -5941,7 +5988,7 @@ function Reader:FitToMapSlot(withMotion)
     local relPoint = toLeft and "BOTTOMLEFT" or "BOTTOMRIGHT"
     frame:ClearAllPoints()
     frame:SetPoint(point, drawer, relPoint, 0, 0)
-    self:SyncTopTabBar()
+    self:SyncStrata()
 
     if withMotion and State.activeTab ~= "map" and ns.DrawerMotion and type(ns.DrawerMotion.Open) == "function" then
         if type(ns.DrawerMotion.CancelClose) == "function" then
@@ -6005,125 +6052,16 @@ local function ensureWindow()
         frame.fill = fill
     end
 
-    -- Unified Raised Top-Rim Tab Strip ([Map] [Reader] [Graph] [People] [Subagent])
-    -- Sits right along the top gold rim in exact interface units (18 high),
-    -- replacing the single Map plate with all five unified tabs.
-    local topTabBar = CreateFrame("Frame", nil, frame)
-    topTabBar:EnableMouse(false)
-    topTabBar:SetHeight(18)
-    frame.topTabBar = topTabBar
-
-    local tabSpecs = {
-        { id = "map",      label = "Map",      w = 56, secure = true },
-        { id = "reader",   label = "Reader",   w = 64 },
-        { id = "graph",    label = "Graph",    w = 60 },
-        { id = "people",   label = "People",   w = 62 },
-        { id = "subagent", label = "Subagent", w = 72 },
-    }
-    local tabGap = 4
-    local totalTabW = 0
-    for i, spec in ipairs(tabSpecs) do
-        totalTabW = totalTabW + spec.w + (i > 1 and tabGap or 0)
-    end
-    topTabBar:SetWidth(totalTabW)
-
-    local tx = 0
-    for _, spec in ipairs(tabSpecs) do
-        local tpl = spec.secure and "SecureActionButtonTemplate" or nil
-        local btn = CreateFrame("Button", nil, topTabBar, tpl)
-        btn:SetSize(spec.w, 18)
-        btn:SetPoint("LEFT", topTabBar, "LEFT", tx, 0)
-        btn:EnableMouse(true)
-        btn:RegisterForClicks("LeftButtonUp")
-        if spec.secure then
-            btn:SetAttribute("useOnKeyDown", false)
-        end
-
-        local paintFn = nil
-        if skin and type(skin.RaisedPlate) == "function" then
-            paintFn = skin:RaisedPlate(btn, "compact")
-        end
-
-        local accent = btn:CreateTexture(nil, "OVERLAY")
-        accent:SetHeight(2)
-        accent:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 3, 1)
-        accent:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 1)
-        local r0, g0, b0 = rimRGB()
-        accent:SetColorTexture(r0, g0, b0, 0.98)
-        accent:Hide()
-        btn.accent = accent
-
-        local lbl = btn:CreateFontString(nil, "OVERLAY")
-        lbl:SetAllPoints(btn)
-        lbl:SetJustifyH("CENTER")
-        lbl:SetWordWrap(false)
-        lbl:SetShadowColor(0, 0, 0, 1)
-        lbl:SetShadowOffset(1, -1)
-        if skin and type(skin.HeadingFont) == "function" then
-            lbl:SetFont(skin:HeadingFont(8))
-        else
-            lbl:SetFont(bodyFontPath(), 8.5, "OUTLINE")
-        end
-        lbl:SetText(spec.label)
-        btn.label = lbl
-        btn.isActive = false
-        btn.isHovered = false
-
-        local function repaintTab(self)
-            local rr1, rg1, rb1 = rimRGB()
-            if paintFn then
-                paintFn(self.isActive or self.isHovered, false, self.isHovered or self.isActive)
-            end
-            if self.isActive then
-                self.label:SetTextColor(1.0, 0.92, 0.66, 1)
-                self.accent:SetColorTexture(rr1, rg1, rb1, 0.98)
-                self.accent:Show()
-            elseif self.isHovered then
-                self.label:SetTextColor(0.96, 0.92, 0.80, 1)
-                self.accent:Hide()
-            else
-                local hc = skin and skin.headerTextColor
-                if hc then
-                    self.label:SetTextColor(hc[1], hc[2], hc[3], (hc[4] or 1) * 0.78)
-                else
-                    self.label:SetTextColor(rr1 * 0.78, rg1 * 0.78, rb1 * 0.78, 0.85)
-                end
-                self.accent:Hide()
-            end
-        end
-
-        function btn:SetActive(active)
-            self.isActive = active == true
-            repaintTab(self)
-        end
-
-        btn:HookScript("OnEnter", function(self)
-            self.isHovered = true
-            repaintTab(self)
-        end)
-        btn:HookScript("OnLeave", function(self)
-            self.isHovered = false
-            repaintTab(self)
-        end)
-
-        if spec.secure then
-            btn:SetScript("PostClick", function()
-                if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
-                    selectTab("map")
-                end
-            end)
-        else
-            btn:SetScript("OnClick", function()
-                selectTab(spec.id)
-            end)
-        end
-
-        btn:SetActive(false)
-        UI.tabs[spec.id] = btn
-        tx = tx + spec.w + tabGap
+    -- Single matching raised TitlePlate on top rim ("Knowledge") for Reader/Graph/People/Subagent
+    -- (hidden on Map tab where WorldMapFrame's own "Map" plate owns the top rim).
+    if skin and type(skin.TitlePlate) == "function" then
+        local titleSource = frame:CreateFontString(nil, "ARTWORK")
+        titleSource:SetText("Knowledge")
+        frame.titleSource = titleSource
+        frame.titlePlate = skin:TitlePlate(frame, titleSource, nil)
     end
 
-    -- Interior Header Host (hidden cleanly while Map tab is active)
+    -- Classic Interior Header Bar (38 high: fits cleanly inside WorldMapFrame's top black strip)
     local headerHost = CreateFrame("Frame", nil, frame)
     headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     headerHost:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
@@ -6134,10 +6072,19 @@ local function ensureWindow()
     headerHost:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
     frame.headerHost = headerHost
 
+    -- Subtle obsidian backing shown only on the Map tab so WorldMapFrame's corner book
+    -- icon underneath never bleeds through our Knowledge + buttons header strip.
+    local headerBg = headerHost:CreateTexture(nil, "BACKGROUND", nil, -6)
+    headerBg:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 6, -5)
+    headerBg:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", 0, 2)
+    headerBg:SetColorTexture(0.025, 0.030, 0.042, 0.96)
+    headerBg:Hide()
+    frame.headerBg = headerBg
+
     -- Left Header: Emblem + Title + Subtitle + Live Thinking Pill
     local emblemBox = CreateFrame("Frame", nil, headerHost)
-    emblemBox:SetSize(26, 26)
-    emblemBox:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 10, -9)
+    emblemBox:SetSize(24, 24)
+    emblemBox:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 10, -7)
     applyInsetChrome(emblemBox, 0.04, 0.045, 0.06, 0.94)
     local emblem = emblemBox:CreateTexture(nil, "ARTWORK")
     emblem:SetTexture(TEX_BOOK)
@@ -6146,19 +6093,19 @@ local function ensureWindow()
     emblem:SetPoint("BOTTOMRIGHT", emblemBox, "BOTTOMRIGHT", -3, 3)
 
     local rr, rg, rb = rimRGB()
-    local title = createFontString(headerHost, 12.5, rr, rg, rb, true, "LEFT")
-    title:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 42, -9)
-    title:SetText("Knowledge Reader")
+    local title = createFontString(headerHost, 11.5, rr, rg, rb, true, "LEFT")
+    title:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 40, -6)
+    title:SetText("Knowledge")
 
-    local subtitle = createFontString(headerHost, 8.4, 0.66, 0.66, 0.62, false, "LEFT")
-    subtitle:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 42, -25)
+    local subtitle = createFontString(headerHost, 8.0, 0.66, 0.66, 0.62, false, "LEFT")
+    subtitle:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 40, -21)
     subtitle:SetText("Companion")
     frame.subtitle = subtitle
 
     -- Live Companion Thinking Pill
     local pill = CreateFrame("Frame", nil, headerHost)
-    pill:SetSize(108, 22)
-    pill:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 184, -11)
+    pill:SetSize(90, 20)
+    pill:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 134, -9)
     applyInsetChrome(pill, 0.032, 0.040, 0.056, 0.95)
 
     local pillDot = pill:CreateTexture(nil, "ARTWORK")
@@ -6179,56 +6126,61 @@ local function ensureWindow()
         frame.pillWaves[i] = bar
     end
 
-    local pillLabel = createFontString(pill, 8.2, 0.72, 0.72, 0.70, false, "LEFT")
+    local pillLabel = createFontString(pill, 8.0, 0.72, 0.72, 0.70, false, "LEFT")
     pillLabel:SetPoint("LEFT", waveHost, "RIGHT", 4, 0)
-    pillLabel:SetPoint("RIGHT", pill, "RIGHT", -5, 0)
+    pillLabel:SetPoint("RIGHT", pill, "RIGHT", -4, 0)
     pillLabel:SetWordWrap(false)
     pillLabel:SetText("IDLE")
     frame.pillLabel = pillLabel
 
-    -- Right Header: Search Box + Roleplay Settings Button + Secure Close X
-    local closeBtn = CreateFrame("Button", nil, headerHost, "SecureActionButtonTemplate")
-    closeBtn:SetSize(22, 22)
-    closeBtn:SetPoint("TOPRIGHT", headerHost, "TOPRIGHT", -10, -11)
-    closeBtn:EnableMouse(true)
-    closeBtn:RegisterForClicks("LeftButtonUp")
-    closeBtn:SetAttribute("useOnKeyDown", false)
-    local closeBg = closeBtn:CreateTexture(nil, "BACKGROUND")
-    closeBg:SetColorTexture(0.075, 0.080, 0.095, 0.94)
-    if skin and skin.SmallBox then
-        local cRim = skin:SmallBox(closeBtn)
-        closeBg:ClearAllPoints()
-        closeBg:SetAllPoints(cRim)
-    else
-        closeBg:SetAllPoints(closeBtn)
+    -- Center: Classic 5 Interior DarkSkin Buttons ([Reader] [Graph] [People] [Subagent] [Map])
+    local tabSpecs = {
+        { id = "reader",   label = "Reader",   w = 56 },
+        { id = "graph",    label = "Graph",    w = 52 },
+        { id = "people",   label = "People",   w = 54 },
+        { id = "subagent", label = "Subagent", w = 64 },
+        { id = "map",      label = "Map",      w = 46, secure = true },
+    }
+    local tx = 232
+    for _, spec in ipairs(tabSpecs) do
+        local btn
+        if spec.secure then
+            btn = createFlatButton(headerHost, spec.label, spec.w, 20, function()
+                if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
+                    selectTab("map")
+                end
+            end, 8.8, "SecureActionButtonTemplate")
+        else
+            btn = createFlatButton(headerHost, spec.label, spec.w, 20, function()
+                selectTab(spec.id)
+            end, 8.8)
+        end
+        btn:SetPoint("TOPLEFT", headerHost, "TOPLEFT", tx, -9)
+        UI.tabs[spec.id] = btn
+        tx = tx + spec.w + 3
     end
-    local closeHi = closeBtn:CreateTexture(nil, "ARTWORK")
-    closeHi:SetColorTexture(1.0, 0.80, 0.42, 0.14)
-    closeHi:SetAllPoints(closeBg)
-    closeHi:Hide()
-    local closeLbl = createFontString(closeBtn, 9.5, 0.90, 0.86, 0.76, false, "CENTER")
-    closeLbl:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
-    closeLbl:SetText("X")
-    closeBtn:HookScript("OnEnter", function() closeHi:Show() end)
-    closeBtn:HookScript("OnLeave", function() closeHi:Hide() end)
-    closeBtn:SetScript("PostClick", function()
+
+    -- Right Header: Search Box + Roleplay Settings Button + Secure Close X
+    local closeBtn = createFlatButton(headerHost, "X", 20, 20, function()
         if not (_G.WorldMapFrame and _G.WorldMapFrame:IsShown()) then
             Reader:CloseWithMotion()
         end
-    end)
+    end, 9, "SecureActionButtonTemplate")
+    closeBtn:SetPoint("TOPRIGHT", headerHost, "TOPRIGHT", -10, -9)
     frame.closeBtn = closeBtn
 
-    local rpBtn = createFlatButton(headerHost, "Roleplay", 64, 22, function()
+    local rpBtn = createFlatButton(headerHost, "Roleplay", 58, 20, function()
         if ns.OptionsWindow and type(ns.OptionsWindow.Open) == "function" then
             ns.OptionsWindow:Open("roleplay")
         end
-    end, 8.8)
-    rpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+    end, 8.6)
+    rpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -5, 0)
     rpBtn.tooltipTitle = "Roleplay Options"
     rpBtn.tooltipBody = "Opens /squanchon directly to Roleplay status, Guild stance, and People tracking settings."
+    frame.rpBtn = rpBtn
 
-    local searchBox = createInputBox(headerHost, 210, 22, "Filter...")
-    searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -8, 0)
+    local searchBox = createInputBox(headerHost, 152, 20, "Filter...")
+    searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -6, 0)
     searchBox.onChanged = function(_, text)
         State.searchText = text or ""
         if State.activeTab == "reader" then
@@ -6246,6 +6198,7 @@ local function ensureWindow()
     if skin and skin.SmallRule then skin:SmallRule(headerRule) else headerRule:SetColorTexture(0.5, 0.4, 0.2, 0.5); headerRule:SetHeight(1) end
     headerRule:SetPoint("BOTTOMLEFT", headerHost, "BOTTOMLEFT", 10, 0)
     headerRule:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", -10, 0)
+    frame.headerRule = headerRule
 
     -- Tab Content Host
     local contentHost = CreateFrame("Frame", nil, frame)
@@ -6281,7 +6234,7 @@ local function ensureWindow()
     frame:SetScript("OnShow", function(self)
         self:SetScript("OnUpdate", onWindowUpdate)
         refreshHeaderStatus()
-        Reader:SyncTopTabBar()
+        Reader:SyncStrata()
         Reader:SyncSecureButtons()
         selectTab(State.activeTab)
     end)
@@ -6305,7 +6258,7 @@ local function ensureWindow()
     end)
 
     UI.frame = frame
-    Reader:SyncTopTabBar()
+    Reader:SyncStrata()
     Reader:SyncSecureButtons()
     return frame
 end

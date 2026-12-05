@@ -165,10 +165,6 @@ function Drawer:Opened()
         end
     end
     self.openedAt, self.openDelay = GetTime(), delay
-    local plate = ns.DarkSkin and ns.DarkSkin.titlePlates and ns.DarkSkin.titlePlates[map.BorderFrame]
-    if plate and ns.CompanionReader ~= nil and not map:IsMaximized() then
-        plate:SetAlpha(0)
-    end
     self:Fit()
     -- Plays only when the map really sits on the drawer (DrawerMotion's anchor
     -- check). Legal in combat: an addon-owned stand-in is sized and the map gets
@@ -176,6 +172,9 @@ function Drawer:Opened()
     -- map would open instantly instead.
     if not (InCombatLockdown() and map:IsProtected()) then
         ns.DrawerMotion:Open(map, drawer, nil, nil, leftward(panelRect()) and 'left' or 'right', delay)
+    end
+    if ns.CompanionReader and type(ns.CompanionReader.OnWorldMapShown) == 'function' then
+        pcall(ns.CompanionReader.OnWorldMapShown, ns.CompanionReader)
     end
 end
 
@@ -343,18 +342,14 @@ function Drawer:PlaceCloser()
     if InCombatLockdown() then self.pending = true; return end
     local skin = ns.DarkSkin
     local plate = skin.titlePlates[map.BorderFrame]
-    local unifiedTabs = ns.CompanionReader ~= nil
+    local readerCovering = ns.IsCompanionReaderOpen and ns:IsCompanionReaderOpen() or false
     local open = self:Owns(map) and self.closeTarget and map:IsShown() and not map:IsMaximized()
     if plate then
-        if open and unifiedTabs then
-            plate:SetAlpha(0)
-        else
-            plate:SetAlpha(1)
-        end
+        plate:SetAlpha((open and readerCovering) and 0 or 1)
     end
     local dleft, dbottom = drawer:GetLeft(), drawer:GetBottom()
     local left, bottom, width, height
-    if open and not unifiedTabs and plate and plate:IsVisible() then left, bottom, width, height = plate:GetRect() end
+    if open and not readerCovering and plate and plate:IsVisible() then left, bottom, width, height = plate:GetRect() end
     if left and dleft and dbottom then
         local k = plate:GetEffectiveScale() / drawer:GetEffectiveScale()
         closer:ClearAllPoints()
