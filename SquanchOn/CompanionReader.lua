@@ -398,7 +398,7 @@ local State = {
     history = {},
     historyIdx = 0,
 
-    peopleFilter = "all",
+    peopleFilter = "players",
     selectedPersonKey = nil,
     sessionPeople = {},
     unitMetaCache = {},
@@ -731,6 +731,34 @@ local function normalizeStance(raw)
     return nil
 end
 
+function Reader:IsNpcEntry(entry)
+    if type(entry) ~= "table" then return false end
+    local k = string.lower(trim(tostring(entry.kind or "")))
+    if k == "npc" or k == "lore" or k == "faction" or k == "creature" then
+        return true
+    end
+    if k == "player" then
+        return false
+    end
+    local guid = safeStr(entry.guid)
+    if guid and guid ~= "" then
+        return not string.find(guid, "^Player%-")
+    end
+    local name = safeStr(entry.name) or ""
+    if name ~= "" and string.find(name, "%s") then
+        -- Real WoW player character names never contain spaces; NPCs & factions do.
+        return true
+    end
+    if entry.addedFriend == true then
+        return false
+    end
+    local src = string.lower(tostring(entry.source or ""))
+    if src == "memory" and (entry.interactions or 0) == 0 and (not entry.realm or entry.realm == "") then
+        return true
+    end
+    return false
+end
+
 local function upsertPersonInternal(rawEntry, fromBridge)
     if type(rawEntry) ~= "table" then return nil end
     local name, realm = shortNameAndRealm(rawEntry.name or rawEntry.speaker or rawEntry.player)
@@ -793,6 +821,17 @@ local function upsertPersonInternal(rawEntry, fromBridge)
     end
 
     if safeStr(rawEntry.guid) then existing.guid = rawEntry.guid end
+    if safeStr(rawEntry.kind) and rawEntry.kind ~= "" then
+        local rk = string.lower(trim(rawEntry.kind))
+        if rk == "player" then
+            existing.kind = "player"
+        elseif (rk == "npc" or rk == "lore" or rk == "faction") and existing.kind ~= "player" then
+            existing.kind = "npc"
+        end
+    end
+    if not fromBridge and ((existing.guid and string.find(existing.guid, "^Player%-")) or (not string.find(existing.name or "", "%s"))) then
+        existing.kind = "player"
+    end
     if safeStr(rawEntry.classFile) and rawEntry.classFile ~= "" then
         existing.classFile = string.upper(rawEntry.classFile)
     end
@@ -1407,8 +1446,11 @@ local function handleTrackedChatEvent(event, msg, author, _, _, _, _, _, _, _, _
         return
     end
 
-    -- Ignore non-player entities when a non-Player GUID is reported (creatures, pets, objects)
+    -- Ignore non-player entities (non-Player GUIDs or multi-word NPC names with spaces)
     if cleanGuid and cleanGuid ~= "" and not string.find(cleanGuid, "^Player%-") then
+        return
+    end
+    if string.find(speaker, "%s") then
         return
     end
 
@@ -1668,6 +1710,32 @@ local function applyInsetChrome(frame, bgR, bgG, bgB, bgA)
     else
         bg:SetAllPoints(frame)
     end
+    -- Uniform bright warm-gold 4-sided inner bevel so right/bottom edges
+    -- never vanish into dark obsidian/graph backgrounds (makes every inner pane pop).
+    local rr, rg, rb = rimRGB()
+    local er = math.min(1, rr * 1.06 + 0.04)
+    local eg = math.min(1, rg * 1.06 + 0.04)
+    local eb = math.min(1, rb * 1.06 + 0.04)
+    local edgeA = 0.64
+    local edges = {}
+    local target = frame.rim or frame
+    local function makeEdge(pointA, relA, pointB, relB, vertical)
+        local t = frame:CreateTexture(nil, "OVERLAY", nil, 6)
+        t:SetColorTexture(er, eg, eb, edgeA)
+        if t.SetSnapToPixelGrid then
+            t:SetSnapToPixelGrid(false)
+            t:SetTexelSnappingBias(0)
+        end
+        if vertical then t:SetWidth(1.25) else t:SetHeight(1.25) end
+        t:SetPoint(pointA, target, relA, 0, 0)
+        t:SetPoint(pointB, target, relB, 0, 0)
+        return t
+    end
+    edges.top    = makeEdge("TOPLEFT", "TOPLEFT", "TOPRIGHT", "TOPRIGHT", false)
+    edges.bottom = makeEdge("BOTTOMLEFT", "BOTTOMLEFT", "BOTTOMRIGHT", "BOTTOMRIGHT", false)
+    edges.left   = makeEdge("TOPLEFT", "TOPLEFT", "BOTTOMLEFT", "BOTTOMLEFT", true)
+    edges.right  = makeEdge("TOPRIGHT", "TOPRIGHT", "BOTTOMRIGHT", "BOTTOMRIGHT", true)
+    frame.popEdges = edges
     frame.bg = bg
     return bg
 end
@@ -3908,17 +3976,22 @@ end
 -- ---------------------------------------------------------------------------
 
 local function personMatchesFilter(entry)
-    local f = State.peopleFilter or "all"
-    if f == "recent" then
-        return (entry.interactions or 0) > 0 and (nowEpoch() - (entry.lastSeen or 0)) <= 86400 * 3
+    local f = State.peopleFilter or "players"
+    local isNpc = Reader:IsNpcEntry(entry)
+    if f == "players" then
+        return not isNpc
+    elseif f == "npcs" then
+        return isNpc
+    elseif f == "recent" then
+        return (not isNpc) and (entry.interactions or 0) > 0 and (nowEpoch() - (entry.lastSeen or 0)) <= 86400 * 3
     elseif f == "friends" then
-        return entry.addedFriend == true
+        return (not isNpc) and entry.addedFriend == true
     elseif f == "allies" then
         return entry.stance == "ally" or entry.stance == "friendly"
     elseif f == "rivals" then
         return entry.stance == "rival"
     elseif f == "guilds" then
-        return type(entry.guild) == "string" and trim(entry.guild) ~= ""
+        return (not isNpc) and type(entry.guild) == "string" and trim(entry.guild) ~= ""
     end
     return true
 end
@@ -3944,7 +4017,9 @@ renderPersonDossier = function(personKey)
     d.name:SetText(entry.name or "")
     d.name:SetTextColor(cr, cg, cb, 1)
 
+    local isNpc = Reader:IsNpcEntry(entry)
     local subParts = {}
+    subParts[#subParts + 1] = isNpc and "|cffe6b355[NPC / Lore]|r" or "|cff6be3f5[Player]|r"
     if entry.race and entry.race ~= "" then subParts[#subParts + 1] = entry.race end
     if entry.className and entry.className ~= "" then subParts[#subParts + 1] = entry.className end
     if entry.level and entry.level > 0 then subParts[#subParts + 1] = "Lv " .. tostring(entry.level) end
@@ -3953,7 +4028,7 @@ renderPersonDossier = function(personKey)
     if entry.addedFriend == true then
         subParts[#subParts + 1] = "|cff6be3f5[" .. (entry.friendTag or FRIEND_TAG) .. "]|r"
     end
-    d.subtitle:SetText(#subParts > 0 and table.concat(subParts, "  ·  ") or "Adventurer")
+    d.subtitle:SetText(#subParts > 0 and table.concat(subParts, "  ·  ") or (isNpc and "NPC / Lore" or "Adventurer"))
 
     local zoneStr = (entry.zone and entry.zone ~= "") and entry.zone or "Unknown zone"
     d.stats:SetText(string.format(
@@ -4184,11 +4259,13 @@ refreshPeopleList = function()
         card.name:SetTextColor(cr, cg, cb, 1)
         card.msgs:SetText(string.format("%d msg%s", e.interactions or 0, (e.interactions or 0) == 1 and "" or "s"))
 
+        local isNpc = Reader:IsNpcEntry(e)
         local metaParts = {}
+        metaParts[#metaParts + 1] = isNpc and "|cffe6b355NPC|r" or "|cff6be3f5Player|r"
         if e.race and e.race ~= "" then metaParts[#metaParts + 1] = e.race end
         if e.level and e.level > 0 then metaParts[#metaParts + 1] = "Lv " .. tostring(e.level) end
         if e.guild and e.guild ~= "" then metaParts[#metaParts + 1] = "<" .. e.guild .. ">" end
-        card.line2:SetText(#metaParts > 0 and table.concat(metaParts, " · ") or (e.className or "Player"))
+        card.line2:SetText(table.concat(metaParts, " · "))
 
         local z = (e.zone and e.zone ~= "") and e.zone or "Azeroth"
         card.line3:SetText(z .. " · " .. formatRelativeTime(e.lastSeen))
@@ -5210,12 +5287,13 @@ local function buildPeopleTab(parent)
     strip:SetHeight(26)
 
     local filters = {
-        { id = "all",     label = "All",     w = 44 },
-        { id = "friends", label = "Friends", w = 60 },
-        { id = "recent",  label = "Recent",  w = 58 },
-        { id = "allies",  label = "Allies",  w = 52 },
-        { id = "rivals",  label = "Rivals",  w = 52 },
-        { id = "guilds",  label = "Guilds",  w = 52 },
+        { id = "players", label = "Players", w = 58 },
+        { id = "npcs",    label = "NPCs",    w = 48 },
+        { id = "friends", label = "Friends", w = 56 },
+        { id = "recent",  label = "Recent",  w = 54 },
+        { id = "allies",  label = "Allies",  w = 48 },
+        { id = "rivals",  label = "Rivals",  w = 48 },
+        { id = "all",     label = "All",     w = 38 },
     }
     local filterBtns = {}
     local fx = 0
@@ -5619,33 +5697,28 @@ selectTab = function(tabId)
     local isMapTab = (norm == "map")
     local frame = UI.frame
     if frame then
-        -- When Map tab is active, keep only the interior header bar (Book + Knowledge +
-        -- Live Pill + [Reader] [Graph] [People] [Subagent] [Map]) nestled inside
-        -- WorldMapFrame's top header strip, leaving the NavBar, Map Canvas, and Blizzard's
-        -- top-right Maximize/Close buttons 100% uncovered and natively interactive.
+        -- Standardize the Map tab to share the exact same full-width header,
+        -- Knowledge title plate, Filter/Roleplay/X bar, and divider rule as
+        -- Reader/Graph/People/Subagent, while keeping everything below headerRule
+        -- completely transparent & mouse pass-through for Blizzard's live Map.
         frame:EnableMouse(not isMapTab)
         if frame.border then frame.border:SetShown(not isMapTab) end
         if frame.fill then frame.fill:SetShown(not isMapTab) end
         if frame.obsidian then frame.obsidian:SetShown(not isMapTab) end
         if frame.contentHost then frame.contentHost:SetShown(not isMapTab) end
-        if frame.titlePlate then frame.titlePlate:SetShown(not isMapTab) end
+        if frame.titlePlate then frame.titlePlate:Show() end
         if frame.headerHost then
             frame.headerHost:Show()
             frame.headerHost:SetAlpha(1)
             frame.headerHost:ClearAllPoints()
-            if isMapTab then
-                frame.headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-                frame.headerHost:SetWidth(524)
-            else
-                frame.headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-                frame.headerHost:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-            end
+            frame.headerHost:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+            frame.headerHost:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
         end
         if frame.headerBg then frame.headerBg:SetShown(isMapTab) end
-        if frame.headerRule then frame.headerRule:SetShown(not isMapTab) end
-        if frame.searchBox then frame.searchBox:SetShown(not isMapTab) end
-        if frame.rpBtn then frame.rpBtn:SetShown(not isMapTab) end
-        if frame.closeBtn then frame.closeBtn:SetShown(not isMapTab) end
+        if frame.headerRule then frame.headerRule:Show() end
+        if frame.searchBox then frame.searchBox:Show() end
+        if frame.rpBtn then frame.rpBtn:Show() end
+        if frame.closeBtn then frame.closeBtn:Show() end
         Reader:SyncStrata()
     end
 
@@ -6075,12 +6148,12 @@ ensureWindow = function()
     headerHost:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
     frame.headerHost = headerHost
 
-    -- Subtle obsidian backing shown only on the Map tab so WorldMapFrame's corner book
-    -- icon underneath never bleeds through our Knowledge + buttons header strip.
+    -- Full-width obsidian backing shown on the Map tab so WorldMapFrame's old
+    -- corner portrait and top-right buttons sit cleanly behind our uniform header.
     local headerBg = headerHost:CreateTexture(nil, "BACKGROUND", nil, -6)
-    headerBg:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 6, -5)
-    headerBg:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", 0, 2)
-    headerBg:SetColorTexture(0.025, 0.030, 0.042, 0.96)
+    headerBg:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 4, -4)
+    headerBg:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", -4, 0)
+    headerBg:SetColorTexture(0.025, 0.030, 0.042, 0.98)
     headerBg:Hide()
     frame.headerBg = headerBg
 

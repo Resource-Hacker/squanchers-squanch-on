@@ -16,6 +16,32 @@ end
 function Drawer:RestoreQuestBodies()
     for region in pairs(hiddenRegions) do restoreRegion(region) end
 end
+function Drawer:FitPlayButtons(block)
+    if not block or InCombatLockdown() then return end
+    for _,child in ipairs({block:GetChildren()}) do
+        if child:IsObjectType('Button') and type(child.setPlayState)=='function' and type(child.SetBox)=='function' then
+            local function fitPlayBtn(btn)
+                if btn._sqFitting then return end
+                btn._sqFitting=true
+                btn:SetScale(0.70)
+                local edge=block.rightEdgeFrame
+                btn:ClearAllPoints()
+                if edge and edge:IsShown() then
+                    btn:SetPoint('TOPRIGHT',edge,'BOTTOMRIGHT',0,-2)
+                else
+                    btn:SetPoint('TOPRIGHT',block,'TOPRIGHT',-1,-1)
+                end
+                btn._sqFitting=nil
+            end
+            if not child._sqPlayFitted then
+                child._sqPlayFitted=true
+                hooksecurefunc(child,'SetPoint',function(btn) fitPlayBtn(btn) end)
+                child:HookScript('OnShow',function(btn) fitPlayBtn(btn) end)
+            end
+            fitPlayBtn(child)
+        end
+    end
+end
 function Drawer:InstallQuestEntries()
     if self.questEntries or not QuestObjectiveTracker then return end
     self.questEntries=QuestObjectiveTracker
@@ -27,6 +53,12 @@ function Drawer:InstallQuestEntries()
         block:SetPoint('LEFT',module,'LEFT',0,0)
         if not block.fixedWidth then block:SetPoint('RIGHT',module,'RIGHT',0,0) end
     end)
+    if type(self.questEntries.AddBlock)=='function' then
+        hooksecurefunc(self.questEntries,'AddBlock',function(_,block)
+            if not self.ready then return end
+            C_Timer.After(0,function() self:FitPlayButtons(block) end)
+        end)
+    end
     -- Release is posthooked, never replaced: restore owned alpha before a pooled
     -- region can be acquired by another module, and hide our pooled block button.
     hooksecurefunc(ObjectiveTrackerManager,'ReleaseFrame',function(_,frame)
@@ -118,6 +150,7 @@ function Drawer:FitQuestEntries()
             block:SetPoint('TOP',previous or module,previous and 'BOTTOM' or 'TOP',0,
                 previous and module.fromBlockOffsetY or 0)
             block:SetPoint('LEFT',module,'LEFT',0,0)
+            self:FitPlayButtons(block)
             if not block.fixedWidth then block:SetPoint('RIGHT',module,'RIGHT',0,0) end
             block.HeaderText:SetJustifyH('LEFT')
             for _,line in pairs(block.usedLines or {}) do

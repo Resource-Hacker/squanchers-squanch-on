@@ -176,6 +176,58 @@ function Drawer:Opened()
     if ns.CompanionReader and type(ns.CompanionReader.OnWorldMapShown) == 'function' then
         pcall(ns.CompanionReader.OnWorldMapShown, ns.CompanionReader)
     end
+    self:DockSpokenPlaces()
+end
+
+-- Move Spoken_Places's map side-tab toggle off the QuestDrawer edge onto a
+-- compact slot on the Minimap (beside the tracking magnifying glass), and open
+-- its lore panel on the clear outer side of the map instead of over Quests.
+function Drawer:DockSpokenPlaces()
+    local toggle = _G.SpokenPlacesPanelToggle
+    local panel = _G.SpokenPlacesPanel
+    local map = WorldMapFrame
+    local docked = self:Owns(map) and map and map:IsShown() and not map:IsMaximized()
+
+    if toggle and not toggle._sqMinimapHooked then
+        toggle._sqMinimapHooked = true
+        local function redockToggle()
+            if self._dockingSpoken then return end
+            C_Timer.After(0, function() self:DockSpokenPlaces() end)
+        end
+        hooksecurefunc(toggle, 'SetPoint', redockToggle)
+        hooksecurefunc(toggle, 'SetScale', redockToggle)
+        toggle:HookScript('OnShow', redockToggle)
+    end
+    if panel and not panel._sqMapSideHooked then
+        panel._sqMapSideHooked = true
+        local function redockPanel()
+            if self._dockingSpoken then return end
+            C_Timer.After(0, function() self:DockSpokenPlaces() end)
+        end
+        hooksecurefunc(panel, 'SetPoint', redockPanel)
+        panel:HookScript('OnShow', redockPanel)
+    end
+
+    if not docked then return end
+    self._dockingSpoken = true
+    if toggle and _G.Minimap then
+        local uiScale = UIParent:GetEffectiveScale()
+        local parentScale = toggle:GetParent() and toggle:GetParent():GetEffectiveScale() or uiScale
+        local targetRatio = 0.56
+        local desiredScale = (parentScale > 0 and uiScale > 0) and (targetRatio * uiScale / parentScale) or targetRatio
+        toggle:SetScale(desiredScale)
+        toggle:ClearAllPoints()
+        toggle:SetPoint('BOTTOMLEFT', _G.Minimap, 'BOTTOMLEFT', 28 / targetRatio, 4 / targetRatio)
+        toggle:SetFrameStrata('HIGH')
+        toggle:SetFrameLevel(30)
+    end
+    if panel and panel:IsShown() and leftward(panelRect()) then
+        local edge = map.BorderFrame or map
+        panel:ClearAllPoints()
+        panel:SetPoint('TOPRIGHT', edge, 'TOPLEFT', -4, 0)
+        panel:SetPoint('BOTTOMRIGHT', edge, 'BOTTOMLEFT', -4, 0)
+    end
+    self._dockingSpoken = nil
 end
 
 -- Only the windowed map without its quest log panel is this drawer: the
@@ -342,14 +394,15 @@ function Drawer:PlaceCloser()
     if InCombatLockdown() then self.pending = true; return end
     local skin = ns.DarkSkin
     local plate = skin.titlePlates[map.BorderFrame]
-    local readerCovering = ns.IsCompanionReaderOpen and ns:IsCompanionReaderOpen() or false
+    local unifiedReader = ns.CompanionReader ~= nil
     local open = self:Owns(map) and self.closeTarget and map:IsShown() and not map:IsMaximized()
     if plate then
-        plate:SetAlpha((open and readerCovering) and 0 or 1)
+        plate:SetAlpha((open and unifiedReader) and 0 or 1)
     end
     local dleft, dbottom = drawer:GetLeft(), drawer:GetBottom()
     local left, bottom, width, height
-    if open and not readerCovering and plate and plate:IsVisible() then left, bottom, width, height = plate:GetRect() end
+    if open and not unifiedReader and plate and plate:IsVisible() then left, bottom, width, height = plate:GetRect() end
+    self:DockSpokenPlaces()
     if left and dleft and dbottom then
         local k = plate:GetEffectiveScale() / drawer:GetEffectiveScale()
         closer:ClearAllPoints()
