@@ -1334,10 +1334,11 @@ function Skin:AlignChatTabs(dock)
             nativeTabStyle(tab, chat == selected, joined)
         end
     end
-    -- The voice control follows the last tab; nothing else anchors to it.
+    -- The voice control lives in the unified chatIconStrip when enabled;
+    -- otherwise it follows the last chat tab.
     local voice = ChatFrameChannelButton
     local last = dock.overflowButton and dock.overflowButton:IsShown() and dock.overflowButton or lastDynamic or lastStatic
-    if voice and voice.squancherPinned and last then
+    if voice and voice.squancherPinned and last and not self.chatIconStrip then
         voice:ClearAllPoints()
         voice:SetPoint("LEFT", last, "RIGHT", 2, 0)
     end
@@ -1685,7 +1686,9 @@ function Skin:Chat()
     local showVoice=self:ChatSetting("voice")
     for _,control in pairs({voice=voice,speech=TextToSpeechButton}) do
         if control.squancherPinned then
-            control:SetScale(self:ChatSetting("tabHeight")/math.max(1,control:GetHeight()))
+            if not self.chatIconStrip or control ~= voice then
+                control:SetScale(self:ChatSetting("tabHeight")/math.max(1,control:GetHeight()))
+            end
             if not showVoice or control.squancherVoiceHidden then
                 control.squancherVoiceHidden=not showVoice or nil
                 control:SetAlpha(showVoice and 1 or 0);control:EnableMouse(showVoice)

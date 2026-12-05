@@ -43,7 +43,7 @@
       "files": [
         {
           "path": "Camera.lua",
-          "sha256": "7b0b9693b36342085a1fee5a74acecac141c99a58a58164d5647160d1624e31e"
+          "sha256": "753b11200481d5da9eb28f53464c50616f74c9369ff9cf4f007501d1d540fb5e"
         },
         {
           "path": "LICENSES/DynamicCam-MIT.txt",
@@ -366,7 +366,7 @@
       "files": [
         {
           "path": "HordeReticle.lua",
-          "sha256": "2ae660edb4a1a557844ca9f2587a034c3ab3d0e98d964ae22a3ec96c5bcbd154"
+          "sha256": "daf2172f13d2485918f0f053489bf6a93f99c10242a8102505941324c7150cfb"
         },
         {
           "path": "HordeReticleData.lua",

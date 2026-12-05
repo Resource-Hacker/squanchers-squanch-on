@@ -34,11 +34,13 @@ It is made by a Horde Hunter for that character, and it shows:
 
 [**Install**](docs/LOCAL-ASSEMBLY.md)
 · [How the reticle works](docs/RETICLE.md)
+· [Living Companion & Knowledge Graph](#living-companion--character-knowledge-graph)
+· [Obsidience Integration Guide](https://resource-hacker.github.io/obsidience/integrations/wow-squanch-on/)
 · [Install and configure](#install-and-configure)
 · [Changelog](CHANGELOG.md)
 · [Report an issue](https://github.com/Resource-Hacker/squanchers-squanch-on/issues/new?template=bug_report.md)
 
-**1.0.4 · Forever interface 16001 · partly verified in game.**
+**1.1.0 · Forever interface 16001 · partly verified in game.**
 Everything is in one `SquanchOn/` folder: mouselook and reticle, camera, unit
 frames, nameplates, buff and debuff bars, chat, drawers, a bag window, a damage
 meter, tooltip presentation, one settings window, profiles, fonts and textures.
@@ -159,7 +161,7 @@ sight. [Exact marker meanings and current limits](docs/RETICLE.md#target-range-f
 
 | Camera with zoom curves | Chat header with the menu icons |
 | --- | --- |
-| ![Camera, Shoulder offset page showing the offset curve by zoom distance.](docs/images/ui-settings-camera.png) | ![Chat tabs, volume control, menu icons and Friends in one header strip.](docs/images/ui-chat-header.png) |
+| ![Camera, Shoulder offset page showing the offset curve by zoom distance.](docs/images/ui-settings-camera.png) | ![Chat tabs followed flush by the 14-icon forged-gold strip: Voice, Roleplay active toggle, Knowledge Reader toggle, micro-menu icons and Friends count.](docs/images/ui-chat-header.png) |
 
 ![Rows of preview nameplates: enemy and friendly NPCs and players, casts, elite and rare units, threat states, a quest unit and a selected friendly player with the target ring.](docs/images/ui-nameplate-preview.png)
 
@@ -176,6 +178,51 @@ sight. [Exact marker meanings and current limits](docs/RETICLE.md#target-range-f
 | Graphics sliders past the game's top level |
 | --- |
 | ![Squanch-On Graphics page: ground clutter, view distance and environment detail on a 1 to 20 scale.](docs/images/ui-settings-graphics.png) |
+
+## Living Companion & Character Knowledge Graph
+
+Squanch-On includes an optional in-game companion HUD crafted in the same
+dark-obsidian and forged-gold style: a Talking-Head speech bubble above chat, a
+flush right-side slide-out options drawer, an interactive Knowledge Reader and
+Character Knowledge Graph (`/sqreader`), a People & Allies Ledger (`/sqpeople`),
+a Subagent Inspector, Roleplay controls and Horde reticle voice-state feedback.
+
+**100% standalone and vendor-neutral.** Every companion UI surface — the
+forged-gold 14-icon chat bar, Talking-Head bubble, slide-out options drawer,
+Knowledge Reader, Character Knowledge Graph, People Ledger, Subagent Inspector
+and Roleplay controls — works cleanly standalone inside the single `SquanchOn/`
+folder with zero external addon dependencies. When paired with
+[Obsidience](https://github.com/Resource-Hacker/obsidience) (or any companion
+bridge implementing the open `SquanchOn` companion API), those surfaces
+automatically light up with live voice replies, memory recall, thinking beams
+and interactive choices.
+
+- **Full Setup & Usage Guide (Obsidience + Squanch-On):**
+  [Obsidience WoW Integration Guide](https://resource-hacker.github.io/obsidience/integrations/wow-squanch-on/)
+  ([GitHub Markdown source](https://github.com/Resource-Hacker/obsidience/blob/main/docs/integrations/wow-squanch-on.md))
+- **Interactive 3D Character Knowledge Graph (Live WebGL Demo):**
+  [Explore the live 3D Knowledge Graph](https://resource-hacker.github.io/obsidience/demo/) —
+  Squancher's Character Knowledge Graph orbits live as a clickable 3D satellite
+  in Obsidience's public Knowledge Graph demo.
+- **Obsidience Repository:**
+  [github.com/Resource-Hacker/obsidience](https://github.com/Resource-Hacker/obsidience)
+
+![Living Companion HUD in Durotar: Talking-Head speech bubble above chat, right-side flush slide-out options drawer with clickable or voice-selectable choices 1 to 3, forged-gold 14-icon chat header with active Roleplay and Knowledge Reader toggles, and archived companion chat.](docs/images/squanchon-companion-system.png)
+
+*Talking-Head speech bubble above chat, right-side flush slide-out options drawer (`[1]`–`[3]`, clickable or voice-selectable) and the 14-icon forged-gold chat header bar with active Roleplay toggle & Knowledge Reader toggle.*
+
+![Interactive in-game Character Knowledge Graph inside the Knowledge Reader: radial knowledge nodes, live cyan thinking beams during memory recall, Action Trace timeline on the left and node inspector on the lower right.](docs/images/squanchon-knowledge-graph.png)
+
+*Interactive in-game Character Knowledge Graph (`/sqreader`) with live thinking beams, Action Trace timeline and node inspector.*
+
+| People & Allies Ledger (`/sqpeople`) | Subagent Inspector |
+| --- | --- |
+| ![People and Allies Ledger showing tracked contacts, relationship stances, companion memory notes and persisted personal notes.](docs/images/squanchon-people-ledger.png) | ![Subagent Inspector showing 3D character portrait, Roleplay Stance, Guild toggle, Capabilities and Skills matrix, and Action Trace timeline.](docs/images/squanchon-subagent-inspector.png) |
+| *Tracked contacts with relationship stances, companion memory and persisted personal notes.* | *3D portrait, Roleplay Stance, Guild toggle, Capabilities & Skills matrix and turn history.* |
+
+![Three real in-game stills of Horde reticle voice-state chirps in Durotar: Blue Listening for wake word, Gold Thinking for knowledge and tools, and White Answered for spoken reply.](docs/images/squanchon-reticle-voice.png)
+
+*Reticle voice-state chirps keep your eyes on the crosshair: Blue listening → Gold thinking → White answered.*
 
 ## An interface built around that playstyle
 
@@ -269,6 +316,9 @@ GPL-2.0. [Package and component licenses](docs/COMPONENT-LICENSES.md).
 | `/sqms camera on` / `off` / `restore` | Drive the camera / stop / stop and put back the earlier camera CVars |
 | `/sqms camera takeover` / `release` | Disable DynamicCam in favor of Squanch-On's camera / hand the camera back |
 | `/sqms camera capture` | With DynamicCam still loaded: import its selected profile again |
+| `/sqreader` or `/sqknowledge` | Open the in-game Knowledge Reader & Character Knowledge Graph |
+| `/sqpeople` | Open the People & Allies Ledger |
+| `/sqcompanion` / `/sqvoice` | Living Companion drawer and voice-caption controls |
 
 Saved settings live in the normal `SavedVariables/SquanchOn.lua` file as
 `SquanchOnDB`: named profiles, the profile each character uses, and per-account

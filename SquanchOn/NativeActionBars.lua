@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Squancher's fixed layout, using Forever's original action buttons/controllers.
 -- Do not load alongside another action-bar replacement.
-local _, ns = ...
+local addonName, ns = ...
 local Bars = { buttons = {}, frames = {}, pending = false }
 ns.NativeActionBars = Bars
 
@@ -244,9 +244,218 @@ local function combatLocked(...)
     return false
 end
 
+local CHAT_ICON_DIR = "Interface\\AddOns\\" .. addonName .. "\\media\\chat-icons\\"
+local HEADER_ICON_BY_NAME = {
+    ChatFrameChannelButton = "voice.tga",
+    CharacterMicroButton = "character.tga",
+    ProfessionMicroButton = "professions.tga",
+    SpellbookMicroButton = "spellbook.tga",
+    PlayerSpellsMicroButton = "spellbook.tga",
+    TalentMicroButton = "talents.tga",
+    LegacyMicroButton = "legacy.tga",
+    AchievementMicroButton = "legacy.tga",
+    QuestLogMicroButton = "quests.tga",
+    LFDMicroButton = "lfg.tga",
+    CollectionsMicroButton = "collections.tga",
+    StoreMicroButton = "shop.tga",
+    MainMenuMicroButton = "menu.tga",
+    HelpMicroButton = "menu.tga",
+    GuildMicroButton = "guild.tga",
+    SocialsMicroButton = "guild.tga",
+    QuickJoinToastButton = "friends.tga",
+}
+
+local function hideNativeHeaderArt(button, isFriends)
+    if not button then return end
+    for _, region in ipairs({ button:GetRegions() }) do
+        if region ~= button.sqTileBg and region ~= button.sqTileIcon and region ~= button.sqTileHi and region ~= button.sqTilePush then
+            if isFriends and region == button.FriendCount then
+                region:SetAlpha(1)
+            elseif region.GetObjectType and region:GetObjectType() == "Texture" then
+                region:SetAlpha(0)
+            end
+        end
+    end
+    for _, key in ipairs({
+        "Icon", "Background", "PushedBackground", "FlashBorder", "FlashContent",
+        "MicroButtonPortrait", "Portrait", "MainMenuBarPerformanceBar",
+        "Emblem", "HighlightEmblem", "FriendsButton", "Highlight",
+        "NotificationOverlay", "NewFeatureIcon", "Badge",
+    }) do
+        local part = button[key]
+        if part then
+            if part.SetAlpha then part:SetAlpha(0) end
+            if key == "FlashBorder" or key == "FlashContent" or key == "MainMenuBarPerformanceBar" then
+                if part.Hide then part:Hide() end
+            end
+        end
+    end
+    for _, method in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+        local tex = button[method] and button[method](button)
+        if tex and tex.SetAlpha then tex:SetAlpha(0) end
+    end
+    for _, child in ipairs({ button:GetChildren() }) do
+        if child ~= button.sqHeaderTile and child ~= button.Toast and child ~= button.Toast2 then
+            local name = child.GetName and child:GetName() or ""
+            if not name:find("Toast") then
+                if child.SetAlpha then child:SetAlpha(0) end
+            end
+        end
+    end
+end
+
+local function refreshHeaderTileVisual(button)
+    local icon = button and button.sqTileIcon
+    if not icon then return end
+    local enabled = (not button.IsEnabled) or button:IsEnabled()
+    if button.SetAlpha and not button.squancherVoiceHidden then
+        button.sqAlphaGuard = true
+        button:SetAlpha(1)
+        button.sqAlphaGuard = nil
+    end
+    if enabled then
+        if icon.SetDesaturated then icon:SetDesaturated(false) end
+        icon:SetVertexColor(1, 1, 1, 1)
+    else
+        if icon.SetDesaturated then icon:SetDesaturated(true) end
+        icon:SetVertexColor(0.58, 0.56, 0.54, 0.36)
+    end
+end
+
+local function ensureHeaderTile(button, skin)
+    if not button then return nil end
+    local name = button.GetName and button:GetName() or ""
+    local iconFile = HEADER_ICON_BY_NAME[name]
+    if not iconFile then return nil end
+    local isFriends = (button == QuickJoinToastButton)
+
+    if not button.sqHeaderTile then
+        local tile = CreateFrame("Frame", nil, button)
+        tile:EnableMouse(false)
+        tile:SetPoint("CENTER", button, "CENTER", 0, 0)
+        button.sqHeaderTile = tile
+
+        -- Friends keeps its native FriendCount FontString on button's OVERLAY layer,
+        -- so paint bg/icon on button itself beneath FriendCount while SmallBorder frames the perimeter.
+        local texOwner = isFriends and button or tile
+        local bg = texOwner:CreateTexture(nil, "BACKGROUND", nil, -2)
+        bg:SetAllPoints(tile)
+        bg:SetColorTexture(0.05, 0.04, 0.03, 0.96)
+        button.sqTileBg = bg
+
+        local icon = texOwner:CreateTexture(nil, "ARTWORK", nil, 2)
+        icon:SetTexture(CHAT_ICON_DIR .. iconFile)
+        icon:SetTexCoord(0, 1, 0, 1)
+        button.sqTileIcon = icon
+
+        local push = texOwner:CreateTexture(nil, "OVERLAY", nil, 1)
+        push:SetAllPoints(tile)
+        push:SetColorTexture(0, 0, 0, 0.32)
+        push:Hide()
+        button.sqTilePush = push
+
+        local hi = texOwner:CreateTexture(nil, "OVERLAY", nil, 2)
+        hi:SetAllPoints(tile)
+        hi:SetColorTexture(1, 0.86, 0.50, 0.22)
+        hi:Hide()
+        button.sqTileHi = hi
+
+        if skin and type(skin.SmallBorder) == "function" then
+            tile.rim = skin:SmallBorder(tile)
+        end
+
+        button:HookScript("OnEnter", function() if button.sqTileHi then button.sqTileHi:Show() end end)
+        button:HookScript("OnLeave", function()
+            if button.sqTileHi then button.sqTileHi:Hide() end
+            if button.sqTilePush then button.sqTilePush:Hide() end
+        end)
+        button:HookScript("OnMouseDown", function() if button.sqTilePush then button.sqTilePush:Show() end end)
+        button:HookScript("OnMouseUp", function() if button.sqTilePush then button.sqTilePush:Hide() end end)
+        button:HookScript("OnEnable", function()
+            hideNativeHeaderArt(button, isFriends)
+            refreshHeaderTileVisual(button)
+        end)
+        button:HookScript("OnDisable", function()
+            hideNativeHeaderArt(button, isFriends)
+            refreshHeaderTileVisual(button)
+        end)
+        button:HookScript("OnShow", function()
+            hideNativeHeaderArt(button, isFriends)
+            refreshHeaderTileVisual(button)
+        end)
+        for _, fn in ipairs({
+            "SetNormalAtlas", "SetNormalTexture", "SetPushedAtlas", "SetPushedTexture",
+            "SetDisabledAtlas", "SetDisabledTexture", "SetHighlightAtlas", "SetHighlightTexture",
+        }) do
+            if type(button[fn]) == "function" then
+                hooksecurefunc(button, fn, function() hideNativeHeaderArt(button, isFriends) end)
+            end
+        end
+        hooksecurefunc(button, "SetAlpha", function(self, a)
+            if self.sqAlphaGuard or self.squancherVoiceHidden then return end
+            if a and a > 0 and a < 0.99 then
+                self.sqAlphaGuard = true
+                self:SetAlpha(1)
+                self.sqAlphaGuard = nil
+                refreshHeaderTileVisual(self)
+            end
+        end)
+    end
+
+    hideNativeHeaderArt(button, isFriends)
+    refreshHeaderTileVisual(button)
+    return button.sqHeaderTile
+end
+
+local function applyUniformTile(button, skin, artW, artH, seam, px)
+    local tile = ensureHeaderTile(button, skin)
+    if not tile then return end
+    local p = px or 1
+    local inset = math.max(1, p)
+    local isFriends = (button == QuickJoinToastButton)
+    tile:SetSize(math.max(4, artW), math.max(4, artH))
+    tile:ClearAllPoints()
+    tile:SetPoint("CENTER", button, "CENTER", (seam or 0) * 0.5, 0.5 * p)
+    tile:SetFrameLevel(button:GetFrameLevel() + 1)
+    if button.sqTileIcon then
+        local iconSz = math.max(4, math.min(artW, artH) - 2 * inset)
+        button.sqTileIcon:ClearAllPoints()
+        button.sqTileIcon:SetSize(iconSz, iconSz)
+        if isFriends then
+            -- Lift Friends bust slightly so the numeric count sits cleanly in the bottom-right corner.
+            button.sqTileIcon:SetPoint("CENTER", tile, "CENTER", 0, 0.5 * p)
+        else
+            button.sqTileIcon:SetPoint("CENTER", tile, "CENTER", 0, 0)
+        end
+    end
+    if isFriends and button.FriendCount then
+        local fc = button.FriendCount
+        fc:SetDrawLayer("OVERLAY", 7)
+        if ns.Media and ns.Media.Resolve then
+            fc:SetFont(ns.Media:Resolve("font", skin and skin.ChatSetting and skin:ChatSetting("tabFont") or "Bui Homizio"), 7.0, "OUTLINE")
+        end
+        fc:SetTextColor(1, 0.96, 0.84, 1)
+        if not fc.sqCountPinned then
+            fc.sqCountPinned = true
+            hooksecurefunc(fc, "SetPoint", function(self)
+                if self.sqPinning or not button.sqHeaderTile then return end
+                self.sqPinning = true
+                self:ClearAllPoints()
+                self:SetPoint("BOTTOMRIGHT", button.sqHeaderTile, "BOTTOMRIGHT", -1, 0.5)
+                self.sqPinning = nil
+            end)
+        end
+        fc.sqPinning = true
+        fc:ClearAllPoints()
+        fc:SetPoint("BOTTOMRIGHT", tile, "BOTTOMRIGHT", -1, 0.5)
+        fc.sqPinning = nil
+    end
+end
+
 -- The micro menu lives in the chat header strip, flush against the panel's
--- inner right rim with Friends as its last cell. Native buttons keep their
--- scripts; only parent, scale and anchors change.
+-- inner right rim with Friends as its last cell. Every header icon (Voice,
+-- Roleplay, Reader, micro buttons, and Friends) shares one uniform forged-gold
+-- square tile and gold-seamed cell geometry at scale 1.
 function Bars:LayoutMicroMenu()
     if combatLocked(MicroMenuContainer, MicroMenu, QuickJoinToastButton) then self.pending = true; return end
     local skin = ns.DarkSkin
@@ -262,32 +471,26 @@ function Bars:LayoutMicroMenu()
     if friends and not (friends:GetParent() == panel and friends:IsShown()) then friends = nil end
     if MicroMenuContainer:GetParent() ~= panel then MicroMenuContainer:SetParent(panel) end
     scale(MicroMenuContainer, 1)
+    scale(MicroMenu, 1)
     local strata, level = "LOW", panel:GetFrameLevel() + 8
     MicroMenuContainer:SetFrameStrata(strata); MicroMenuContainer:SetFrameLevel(level)
     MicroMenu:SetFrameStrata(strata); MicroMenu:SetFrameLevel(level + 1)
-    local buttons, rawWidth, rawHeight = {}, 0, 0
+    local buttons = {}
     for _, info in ipairs(MicroMenu:GenerateButtonInfos()) do
         local button = info.button
         if button then
             if shouldShowMicro(info) then
                 buttons[#buttons + 1] = button
                 button:Show()
+                scale(button, 1)
                 button:SetFrameStrata(strata); button:SetFrameLevel(level + 2)
-                rawWidth = rawWidth + button:GetWidth()
-                rawHeight = math.max(rawHeight, button:GetHeight())
                 observeHover(button)
             else
                 button:Hide()
             end
         end
     end
-    rawWidth, rawHeight = math.max(1, rawWidth), math.max(1, rawHeight)
-    -- Friends is one more cell of the same raw size as a micro button.
-    local cellWidth = #buttons > 0 and rawWidth / #buttons or rawHeight * 0.8
-    local totalWidth = rawWidth + (friends and cellWidth or 0)
-    -- Room between the left group (chat tabs, then the voice controls) and the
-    -- panel's inner right rim, in panel units. Cells fill the header height and
-    -- shrink before tabs yield; half height is the floor that keeps them usable.
+    -- Room between the left chat tabs and the panel's inner right rim, in panel units.
     local unit = panel:GetEffectiveScale()
     local leftRight = panel:GetLeft() * unit
     local function reach(frame)
@@ -298,69 +501,96 @@ function Bars:LayoutMicroMenu()
     for _, chat in ipairs(GeneralDockManager and GeneralDockManager.DOCKED_CHAT_FRAMES or {}) do
         reach(_G[chat:GetName() .. "Tab"])
     end
-    for _, control in ipairs({ ChatFrameChannelButton, TextToSpeechButton }) do
-        if control and control:GetParent() == panel then reach(control) end
+    if GeneralDockManager and GeneralDockManager.overflowButton and GeneralDockManager.overflowButton:IsShown() then
+        reach(GeneralDockManager.overflowButton)
+    end
+    local extraButtons = {}
+    local voice = ChatFrameChannelButton
+    if voice and voice:GetParent() == panel and voice:IsShown() and not voice.squancherVoiceHidden then
+        extraButtons[#extraButtons + 1] = voice
+    end
+    for _, extra in ipairs({ _G.SquanchOnRoleplayChatButton, _G.SquanchOnReaderChatButton }) do
+        if extra and extra:GetParent() == panel and extra:IsShown() then
+            extraButtons[#extraButtons + 1] = extra
+        end
     end
     local header = strip:GetHeight()
     if not header or header < 1 then header = 16 end
-    local room = (strip:GetRight() * strip:GetEffectiveScale() - leftRight) / unit - 4
-    -- Owner, 2026-11-12: the row fits the icons. The native buttons carry
-    -- transparent margins around their art (measured in game: the art spans
-    -- ~81% of a button's width at its widest and ~74% of its height), so the
-    -- art, not the button, fills the row less MARGIN pixels above and below,
-    -- and each cell is the art plus MARGIN pixels each side plus the seam.
-    local ART_W, ART_H, ART_UP = 0.81, 0.742, 0.042
-    local MARGIN = 2 -- screen pixels of space around each icon inside its cell (owner)
+    local MARGIN = 1 -- screen pixels of space around each tile inside its cell
     local px = PixelUtil.GetPixelToUIUnitFactor() / unit
     local seam = 2 * px
-    -- One more pixel below: the divider's faint top row would otherwise read
-    -- as touching the icons' dark bottom edge.
-    local useScale = (header - (2 * MARGIN + 1) * px) / (rawHeight * ART_H)
-    -- Whole screen pixels: art width rounded, plus one pixel each side and the
-    -- two-pixel seam. With every cell a whole number of pixels, each seam and
-    -- each icon lands on the same pixel offsets (no 0/1/2-pixel wobble).
-    local function artPixels(button, s) return math.max(1, math.floor(button:GetWidth() * ART_W * s / px + 0.5)) end
-    local function cellWidth(button, s) return (artPixels(button, s) + 2 * MARGIN + 2) * px end
-    -- Friends takes exactly the first icon's cell.
-    local friendCell = friends and buttons[1] and cellWidth(buttons[1], useScale) or 0
-    local total = friendCell
-    for _, button in ipairs(buttons) do total = total + cellWidth(button, useScale) end
-    if total > room and total > 0 then
-        useScale = useScale * room / total
-        friendCell = friends and buttons[1] and cellWidth(buttons[1], useScale) or 0
+    -- Fill the entire remaining header bar snugly from the last chat tab's right
+    -- seam flush to the panel's right rim (overlap by 1 seam so the junction with
+    -- the last tab's right edge stays a single crisp 2px gold seam, zero gap!).
+    local cellCount = #extraButtons + #buttons + (friends and 1 or 0)
+    local spanUnits = (strip:GetRight() * strip:GetEffectiveScale() - leftRight) / unit + seam
+    local spanPx = math.max(cellCount * (10 + 2 * MARGIN + 2), math.floor(spanUnits / px + 0.5))
+    local baseCellPx = cellCount > 0 and math.floor(spanPx / cellCount) or 24
+    local remPx = cellCount > 0 and (spanPx - baseCellPx * cellCount) or 0
+    -- Distribute any remainder pixels evenly across the strip (1px difference max)
+    -- so total cell width matches spanPx to the exact physical pixel.
+    local allCellWidths = {}
+    local err = 0
+    for i = 1, cellCount do
+        local wPx = baseCellPx
+        err = err + remPx
+        if err >= cellCount then
+            wPx = wPx + 1
+            err = err - cellCount
+        end
+        allCellWidths[i] = wPx * px
     end
-    scale(MicroMenu, useScale)
-    -- Cells left to right; each button's art is centred in the part of its
-    -- cell right of the seam, and raised art is lowered onto the row's centre.
+    local artHeight = math.max(8 * px, header - (2 * MARGIN + 1) * px)
+
     local x, cells = 0, {}
+    local microStart = #extraButtons
     for index, button in ipairs(buttons) do
-        local width = cellWidth(button, useScale)
-        local centre = x + seam + MARGIN * px + artPixels(button, useScale) * px / 2
-        -- Measured in game: one pixel up leaves one pixel between the art and
-        -- the row top and between the art and the divider.
-        point(button, "CENTER", MicroMenu, "LEFT", centre / useScale, -ART_UP * button:GetHeight() + px / useScale)
-        cells[index] = width
-        x = x + width
+        local w = allCellWidths[microStart + index] or (baseCellPx * px)
+        local artW = math.max(4 * px, w - seam - 2 * MARGIN * px)
+        button:SetSize(w, header)
+        point(button, "LEFT", MicroMenu, "LEFT", x, 0)
+        applyUniformTile(button, skin, artW, artHeight, seam, px)
+        cells[index] = w
+        x = x + w
     end
-    MicroMenu:SetSize(math.max(1, x / useScale), rawHeight)
+    MicroMenu:SetSize(math.max(1, x), header)
     MicroMenuContainer:SetSize(math.max(1, x), header)
     point(MicroMenu, "CENTER", MicroMenuContainer, "CENTER")
-    -- Cell widths in panel units, from the right rim leftward. The strip is the
-    -- row's only anchor: the chat alert container re-anchors Friends whenever a
-    -- toast shows or hides, and must not carry the micro buttons with it.
+
+    -- Cell widths in panel units, from the right rim leftward.
     local widths = {}
     if friends then
-        -- Friends' art has margins of its own (measured in game: it spans 81%
-        -- of its button's width and 89% of its height). The button is sized so
-        -- the art is exactly a micro icon's box, on the same pixels.
-        local FRIEND_W, FRIEND_H = 0.81, 0.893
-        local artWidth, artHeight = friendCell - seam - 2 * MARGIN * px, header - (2 * MARGIN + 1) * px
-        local width = artWidth / FRIEND_W
-        skin:PinChatFriends(width / useScale, artHeight / FRIEND_H / useScale, useScale, (MARGIN - 1) * px - (width - artWidth) / 2, px)  -- measured: one pixel right puts it two pixels off the seam, like the rest
-        widths[1] = friendCell
+        local fw = allCellWidths[cellCount] or (baseCellPx * px)
+        local artW = math.max(4 * px, fw - seam - 2 * MARGIN * px)
+        skin:PinChatFriends(fw, header, 1, 0, 0)
+        friends:SetFrameStrata(strata)
+        friends:SetFrameLevel(level + 2)
+        applyUniformTile(friends, skin, artW, artHeight, seam, px)
+        widths[1] = fw
     end
     point(MicroMenuContainer, "RIGHT", strip, "RIGHT", -(widths[1] or 0), 0)
     for index = #cells, 1, -1 do widths[#widths + 1] = cells[index] end
+    if #extraButtons > 0 then
+        local rightEdge = (widths[1] or 0) + x
+        for index = #extraButtons, 1, -1 do
+            local extra = extraButtons[index]
+            local ew = allCellWidths[index] or (baseCellPx * px)
+            local artW = math.max(4 * px, ew - seam - 2 * MARGIN * px)
+            scale(extra, 1)
+            extra:SetFrameStrata(strata)
+            extra:SetFrameLevel(level + 2)
+            extra:SetSize(ew, header)
+            extra:ClearAllPoints()
+            extra:SetPoint("RIGHT", strip, "RIGHT", -rightEdge, 0)
+            if type(extra.ApplyStripMetrics) == "function" then
+                extra:ApplyStripMetrics(artW, artHeight, seam, MARGIN * px, px)
+            else
+                applyUniformTile(extra, skin, artW, artHeight, seam, px)
+            end
+            widths[#widths + 1] = ew
+            rightEdge = rightEdge + ew
+        end
+    end
     skin:FitChatIconStrip(widths)
     for _, key in ipairs({"BorderArt", "BackgroundArt"}) do if MicroMenu[key] then MicroMenu[key]:SetAlpha(0) end end
     self.menuLayout = false

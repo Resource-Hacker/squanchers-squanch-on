@@ -11,6 +11,86 @@ local function point(frame,...)
  clear(frame)
  set(frame,...)
 end
+local function extractFriendCardMeta(card)
+ local ok, data = pcall(function() return card.GetElementData and card:GetElementData() or card.elementData end)
+ if ok and type(data) == 'table' then
+  -- Never tag Battle.net friends; only WoW character friends.
+  if data.bnetAccountID or data.isBNet or data.friendType == 'bnet' then return nil, nil end
+  local name = data.name or data.characterName or data.accountName
+  if type(name) == 'string' and name ~= '' then
+   return name, data.notes
+  end
+ end
+ local okN, txt = pcall(function() return card.Name and card.Name.GetText and card.Name:GetText() end)
+ if okN and type(txt) == 'string' and txt ~= '' then
+  -- Strip color escapes to inspect plain character name.
+  local clean = txt:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('^%s+', ''):gsub('%s+$', '')
+  -- Ignore Battle.net RealID / BattleTag cards containing '#' or '(BNet)'.
+  if clean ~= '' and not clean:find('#', 1, true) then
+   return clean, nil
+  end
+ end
+ return nil, nil
+end
+
+local function isTaggedCompanionFriend(name, notes)
+ if type(notes) == 'string' and notes:find('[Squancher Added]', 1, true) then
+  return true
+ end
+ if type(name) ~= 'string' or name == '' then return false end
+ local short = (name:match('^([^%-]+)') or name):lower()
+ if type(ns.IsCompanionAddedFriend) == 'function' then
+  local ok, res = pcall(ns.IsCompanionAddedFriend, ns, short)
+  if ok and res == true then return true end
+ end
+ local db = _G.SquanchOnDB
+ if type(db) == 'table' and type(db.companionFriends) == 'table' and db.companionFriends[short] then
+  return true
+ end
+ local api = _G.C_FriendList
+ if api and type(api.GetFriendInfo) == 'function' then
+  local ok, info = pcall(api.GetFriendInfo, short)
+  if ok and type(info) == 'table' and type(info.notes) == 'string'
+   and info.notes:find('[Squancher Added]', 1, true) then
+   return true
+  end
+ end
+ return false
+end
+
+local function updateCompanionFriendBadge(card)
+ local name, notes = extractFriendCardMeta(card)
+ local tagged = isTaggedCompanionFriend(name, notes)
+ local badge = card.squanchAddedBadge
+ if tagged then
+  if not badge then
+   badge = CreateFrame('Frame', nil, card)
+   badge:SetHeight(13)
+   badge:EnableMouse(false)
+   local bg = badge:CreateTexture(nil, 'BACKGROUND')
+   bg:SetColorTexture(0.08, 0.24, 0.28, 0.88)
+   bg:SetAllPoints(badge)
+   local border = badge:CreateTexture(nil, 'BORDER')
+   border:SetColorTexture(0.28, 0.82, 0.90, 0.55)
+   border:SetPoint('TOPLEFT', badge, 'TOPLEFT', 0, 0)
+   border:SetPoint('BOTTOMLEFT', badge, 'BOTTOMLEFT', 0, 0)
+   border:SetWidth(2)
+   local label = badge:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+   local font = ns.Media and ns.Media:Resolve('font', 'PT Sans Narrow') or 'Fonts\\FRIZQT__.TTF'
+   label:SetFont(font, 7.5, '')
+   label:SetTextColor(0.54, 0.92, 0.98, 0.96)
+   label:SetPoint('CENTER', badge, 'CENTER', 1, 0)
+   label:SetText('Squancher Added')
+   badge:SetWidth(math.ceil((label:GetStringWidth() or 68) + 10))
+   badge:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -36, 4)
+   card.squanchAddedBadge = badge
+  end
+  badge:Show()
+ elseif badge then
+  badge:Hide()
+ end
+end
+
 -- Native FriendsListSocialView mixes headers/spacers with recycled cards.
 -- Decorate only FriendsListSocialCardTemplate; keep its native art and input.
 function Drawer:StyleFriendCard(card)
@@ -18,6 +98,7 @@ function Drawer:StyleFriendCard(card)
  local rim=ns.DarkSkin:SmallBox(card)
  -- The card's own fill runs to the border's outer edge, under it.
  if card.Background then card.Background:ClearAllPoints();card.Background:SetAllPoints(rim) end
+ updateCompanionFriendBadge(card)
 end
 function Drawer:StyleFriendCards()
  local list=SocialUIFrame and SocialUIFrame.FriendsList

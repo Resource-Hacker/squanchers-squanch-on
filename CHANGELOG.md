@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.0 — 2026-12-04
+
+- Chat header: bespoke forged-gold 14-icon chat header strip
+  (`SquanchOn/media/chat-icons/*.tga`) aligned snugly flush edge-to-edge after
+  `Log`: Voice, Roleplay active toggle with pip, Knowledge Reader toggle, all
+  10 micro-menu icons and the Friends count badge.
+- Living Companion UI (`CompanionDrawer.lua`, `VoiceText.lua`): Talking-Head
+  speech bubble above chat, right-side flush slide-out options drawer
+  (`[1]..[N]`, clickable or voice-selectable), auto-hide and chat archive,
+  friend-add confirmation popup (`options/Roleplay.lua`, default
+  prompt-before-add with `"Squancher added"` friend tagging), and Horde reticle
+  voice-state chirps (Blue listening / Gold thinking / White answered in
+  `HordeReticle.lua` and `options/Reticle.lua`).
+- In-game Knowledge Reader & Character Knowledge Graph (`CompanionReader.lua`,
+  `/sqreader`, `/sqpeople`): unified dark-obsidian tabbed book with Reader,
+  interactive Character Knowledge Graph with live thinking beams and Action
+  Trace timeline, People & Allies Ledger, and Subagent Inspector.
+- Stability & camera fixes: resolved the `CompanionDrawer.lua` forward
+  declaration for `startCompanionRetract` eliminating update-loop Lua errors;
+  hardened dead/ghost target handling in `Camera.lua` so `TargetFocusEnemy`
+  never pulls the view onto a selected corpse while tracking live mouseover
+  units.
+
 ## 1.0.4 — 2026-11-24
 
 - Camera: zooming with a target selected turns the view onto it, and the view

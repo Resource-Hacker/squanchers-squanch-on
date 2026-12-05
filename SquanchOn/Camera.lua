@@ -849,7 +849,12 @@ local function wrap(angle) return (angle + 180) % 360 - 180 end
 -- Dead units are not turned onto, and what the view was turned onto and has died is let go.
 function carry.dead(unit)
   local ok, dead = pcall(UnitIsDead, unit)
-  return ok and not secret(dead) and dead == true
+  if ok and not secret(dead) and dead == true then return true end
+  if UnitIsDeadOrGhost then
+    local okg, ghost = pcall(UnitIsDeadOrGhost, unit)
+    if okg and not secret(ghost) and ghost == true then return true end
+  end
+  return false
 end
 -- Yards north and west of a unit, or nothing where the client keeps them back.
 local function position(unit)
@@ -963,7 +968,8 @@ end
 local function reticleUnit()
   local c = cfg.converge
   if c.held then return nil, c.distance, "target focus" end
-  local unit = gateOpen() and UnitExists("mouseover") and "mouseover" or UnitExists("target") and "target" or nil
+  local unit = gateOpen() and UnitExists("mouseover") and not carry.dead("mouseover") and "mouseover"
+    or UnitExists("target") and not carry.dead("target") and "target" or nil
   if unit and addon.Range then
     local ok, low, high = pcall(addon.Range.Bracket, addon.Range, unit)
     local yards = ok and (low and high and (low + high) / 2 or high or low and low * 1.2)
@@ -985,6 +991,22 @@ local function gaugeEnd()
     if saved.user and saved.point then C_SuperTrack.SetSuperTrackedUserWaypoint(true)
     elseif saved.quest and saved.quest ~= 0 then C_SuperTrack.SetSuperTrackedQuestID(saved.quest) end
   end)
+end
+
+function addon:NotifyUserWaypointChanged(point, superTracked)
+  if gauge.saved then
+    gauge.saved.point = point
+    gauge.saved.user = superTracked and true or false
+  end
+end
+
+function addon:GetOwnerUserWaypoint()
+  if gauge.saved then return gauge.saved.point end
+  return C_Map and C_Map.HasUserWaypoint and C_Map.HasUserWaypoint() and C_Map.GetUserWaypoint() or nil
+end
+
+function addon:GetCameraSwivelRadians()
+  return rad(conv and conv.applied or 0)
 end
 -- heading: degrees, where the view is taken to point.
 local function gaugeBegin(heading)
@@ -1175,8 +1197,8 @@ local function beginFocus(reticle)
   elseif reticle == "target" then
     -- The focus alone: the target is what it follows.
   elseif gateOpen() then return                      -- a zoom with the reticle open leaves the view where the reticle has it
-  elseif UnitExists("target") and not carry.dead("target") then
-    if not c.focus or UnitIsUnit("target", "player") then return end
+  elseif UnitExists("target") then
+    if carry.dead("target") or not c.focus or UnitIsUnit("target", "player") then return end
     if c.aim and aimUnit() then return end           -- a unit with a position is aimed at by a real turn
   else
     if not (c.stick and c.softStick) or gateOpen() then return end
@@ -1274,6 +1296,13 @@ local function stepCarry(zoom, elapsed)
   end
   local soft = c.heldGate and c.heldSoft and UnitExists("softenemy")
   if c.heldGate and c.heldSoft then
+    -- Defense-in-depth: WoW's TargetFocusEnemy always pulls the camera onto any
+    -- selected target (even a dead corpse) instead of softenemy. Never let it
+    -- stay enabled while a target exists.
+    if UnitExists("target") then
+      carry.idle()
+      return true
+    end
     -- The game's focus is let onto the soft target only once that is what the reticle is to follow: the very
     -- unit under it; or, with nothing under it and nothing selected, what stands straight ahead (the
     -- narrowest cone), as ever.
@@ -2487,18 +2516,21 @@ local function stepConverge(zoom, elapsed)
       if lock.guid then
         if lock.step(c, facing, steered, zoom, offset, elapsed) then return true end
       elseif not c.held then
-        -- The dead are not followed, and a dead target is as good as none.
+        -- The dead are not followed. Never engage beginFocus("soft") while ANY
+        -- target (including a dead corpse) is selected, because WoW's engine
+        -- TargetFocusEnemy always pulls the camera toward the selected target
+        -- instead of softenemy. When a corpse is still selected, track a live
+        -- mouseover unit via the non-TargetFocus path or keep the view free.
         local over = UnitExists("mouseover") and not carry.dead("mouseover")
-        local target = UnitExists("target") and not carry.dead("target")
+        local hasTarget = UnitExists("target")
+        local target = hasTarget and not carry.dead("target")
         if not over then conv.bare = (conv.bare or 0) + elapsed end   -- open on nothing, for this long
         local ok, same = pcall(UnitIsUnit, "mouseover", "target")
         if target and over and ok and not secret(same) and same then
-          beginFocus("target")                         -- opened on the target: the engine's focus follows it
-        elseif not target then
-          -- Nothing selected: what the engine's soft target takes, and nothing else. Followed by the
-          -- mouseover alone a unit was held worse than by the soft target, and the owner would rather have
-          -- no following than that one here (2026-11-24). Not again in a press whose unit has died: the
-          -- view goes back to where it rests instead of on to the next enemy in front.
+          beginFocus("target")                         -- opened on the living target: the engine's focus follows it
+        elseif not hasTarget then
+          -- Nothing selected (not even a corpse): what the engine's soft target takes, and nothing else.
+          -- Not again in a press whose unit has died: the view goes back to where it rests instead of on to the next enemy in front.
           if c.softFollow and not conv.spent then beginFocus("soft") end
         elseif over then
           -- Something else is selected: by the mouseover alone. The game does have a soft target beside

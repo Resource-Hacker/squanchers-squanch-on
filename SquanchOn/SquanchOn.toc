@@ -2,7 +2,7 @@
 ## Title: Squancher's Squanch-On
 ## Notes: Reticle-centered mouselook, hold-to-open mouseover and a unified native interface.
 ## Author: Squancher and contributors
-## Version: 1.0.4
+## Version: 1.1.0
 ## SavedVariables: SquanchOnDB
 ## AddonCompartmentFunc: SquanchOn_OnAddonCompartmentClick
 ## OptionalDeps: Plater, DynamicCam
@@ -75,6 +75,9 @@ NativeWindowPlacement.lua
 DrawerMotion.lua
 LayoutWindows.lua
 SocialDrawer.lua
+VoiceText.lua
+CompanionDrawer.lua
+CompanionReader.lua
 QuestDrawer.lua
 MapDrawer.lua
 MeterDrawer.lua
@@ -96,6 +99,7 @@ options/Graphics.lua
 options/Auras.lua
 options/Appearance.lua
 options/Chat.lua
+options/Roleplay.lua
 options/Windows.lua
 options/Profiles.lua
 options/About.lua

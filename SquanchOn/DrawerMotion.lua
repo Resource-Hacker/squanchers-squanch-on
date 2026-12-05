@@ -53,6 +53,7 @@ function Motion:Unfold()
 end
 
 local states = setmetatable({}, { __mode = 'k' }) -- frame -> state, or false
+local closeStates = setmetatable({}, { __mode = 'k' }) -- frame -> close retract state
 local rimGroups = setmetatable({}, { __mode = 'k' })
 
 -- Held at 0 for the unfold, then faded in. No SetToFinalAlpha: the region's own
@@ -286,7 +287,227 @@ end
 -- shell starts to grow (default none). Any error means an instant open.
 function Motion:Open(frame, anchor, shell, style, direction, delay)
     load()
+    self:CancelClose(frame)
     if not self.enabled or not frame or not frame.CreateAnimationGroup then return end
     local ok = pcall(open, frame, anchor, shell, style, direction, delay)
     if not ok and states[frame] then pcall(finish, states[frame]) end
+end
+
+local function finishClose(cs, runDone)
+    if not cs or not cs.running then return end
+    cs.running = nil
+    cs.proxy:SetScript('OnUpdate', nil)
+    cs.proxy:Hide()
+    local cb = cs.onDone
+    cs.onDone = nil
+    cs.onProgress = nil
+    if cs.frame and cs.frame.SetAlpha then
+        pcall(cs.frame.SetAlpha, cs.frame, 1)
+    end
+    if cs.frame and cs.frame.titlePlate and cs.frame.titlePlate.SetAlpha then
+        pcall(cs.frame.titlePlate.SetAlpha, cs.frame.titlePlate, 1)
+    end
+    for _, rim in ipairs(cs.rims or {}) do
+        if rim and rim.SetAlpha then pcall(rim.SetAlpha, rim, 1) end
+    end
+    cs.rims = nil
+    if runDone and type(cb) == 'function' then
+        pcall(cb)
+    end
+end
+
+function Motion:CancelClose(frame)
+    local cs = frame and closeStates[frame]
+    if cs and cs.running then
+        finishClose(cs, false)
+    end
+end
+
+function Motion:IsClosing(frame)
+    local cs = frame and closeStates[frame]
+    return cs ~= nil and cs.running == true
+end
+
+local function buildClose(frame, style)
+    local skin = ns.DarkSkin
+    local proxy = CreateFrame('Frame', nil, UIParent)
+    proxy:Hide()
+    proxy:EnableMouse(false)
+    proxy.ignoreInLayout = true
+    local fill = proxy:CreateTexture(nil, 'BACKGROUND', nil, -8)
+    local border = skin:Panel(proxy, style or 'compact', 0)
+    local cs = { frame = frame, proxy = proxy, fill = fill, border = border, style = style or 'compact' }
+    frame:HookScript('OnHide', function()
+        if cs.running and not cs.handingOff then
+            finishClose(cs, false)
+        end
+    end)
+    return cs
+end
+
+local function closeMotion(frame, anchor, shell, style, onDone, onProgress, direction)
+    shell = shell or frame
+    local skin = ns.DarkSkin
+    if not (skin and frame and frame:IsVisible()) then
+        if type(onDone) == 'function' then onDone() end
+        return
+    end
+    if states[frame] and states[frame].running then
+        finish(states[frame])
+    end
+    local fullH = shell:GetHeight() or 0
+    local fullW = shell:GetWidth() or 0
+    if fullH <= 2 or fullW <= 2 then
+        if type(onDone) == 'function' then onDone() end
+        return
+    end
+    local cs = closeStates[frame]
+    if cs == nil then
+        local ok, built = pcall(buildClose, frame, style or 'compact')
+        cs = ok and built or false
+        closeStates[frame] = cs
+    end
+    if not cs then
+        if type(onDone) == 'function' then onDone() end
+        return
+    end
+    if cs.running then
+        finishClose(cs, false)
+    end
+
+    local sideways = direction == 'left' or direction == 'right'
+    local proxy = cs.proxy
+    proxy:SetFrameStrata(frame:GetFrameStrata())
+    proxy:SetFrameLevel(math.max(0, frame:GetFrameLevel() + 2))
+    local uiScale = UIParent:GetEffectiveScale()
+    local sScale = shell:GetEffectiveScale()
+    local ratio = (uiScale and uiScale > 0) and (sScale / uiScale) or 1
+    proxy:SetScale(ratio)
+    proxy:ClearAllPoints()
+    if sideways then
+        local edge = direction == 'left' and 'RIGHT' or 'LEFT'
+        local aEdge = direction == 'left' and 'LEFT' or 'RIGHT'
+        if anchor and anchor:IsVisible() and anchor.GetRight and shell.GetLeft and anchor.GetTop and shell.GetTop then
+            local aScale = anchor:GetEffectiveScale()
+            local gapX, gapY = 0, 0
+            if sScale and sScale > 0 and aScale and aScale > 0 then
+                local aX = (direction == 'left') and anchor:GetLeft() or anchor:GetRight()
+                local sX = (direction == 'left') and shell:GetRight() or shell:GetLeft()
+                if aX and sX then gapX = (sX * sScale - aX * aScale) / sScale end
+                local aTop, sTop = anchor:GetTop(), shell:GetTop()
+                if aTop and sTop then gapY = (sTop * sScale - aTop * aScale) / sScale end
+            end
+            proxy:SetHeight(fullH)
+            proxy:SetPoint('TOP' .. edge, anchor, 'TOP' .. aEdge, gapX, gapY)
+        else
+            proxy:SetPoint('TOP' .. edge, shell, 'TOP' .. edge, 0, 0)
+            proxy:SetPoint('BOTTOM' .. edge, shell, 'BOTTOM' .. edge, 0, 0)
+        end
+        proxy:SetWidth(fullW)
+    elseif anchor and anchor:IsVisible() and anchor.GetTop and shell.GetBottom then
+        local aScale = anchor:GetEffectiveScale()
+        local aTop = anchor:GetTop()
+        local sBot = shell:GetBottom()
+        local gapY = 0
+        if aTop and sBot and sScale and sScale > 0 and aScale and aScale > 0 then
+            gapY = (sBot * sScale - aTop * aScale) / sScale
+        end
+        proxy:SetWidth(fullW)
+        proxy:SetPoint('BOTTOMLEFT', anchor, 'TOPLEFT', 0, gapY)
+        proxy:SetHeight(fullH)
+    else
+        proxy:SetPoint('BOTTOMLEFT', shell, 'BOTTOMLEFT', 0, 0)
+        proxy:SetPoint('BOTTOMRIGHT', shell, 'BOTTOMRIGHT', 0, 0)
+        proxy:SetHeight(fullH)
+    end
+    proxy:SetAlpha(0)
+    skin:StylePanelBackground(cs.fill, cs.border)
+
+    cs.running = true
+    cs.handingOff = false
+    cs.onDone = onDone
+    cs.onProgress = onProgress
+    cs.rims = ignoringRims(frame)
+    local duration = sideways and math.max(0.28, (Motion.grow or 0.32) * 0.95)
+        or math.max(0.42, (Motion.grow or 0.32) * 1.50)
+    local fadeShare = 0.28
+    local slideStart = 0.12
+    local _, _, _, fillAlpha = skin:FillColor()
+    fillAlpha = math.min(.98, tonumber(fillAlpha) or .66)
+    local elapsed = 0
+
+    proxy:SetScript('OnUpdate', function(_, delta)
+        if not cs.running then return end
+        elapsed = elapsed + math.min(0.05, math.max(0, delta or 0))
+        if elapsed >= duration then
+            finishClose(cs, true)
+            return
+        end
+        local p = elapsed / duration
+        local contentAlpha
+        if p < fadeShare then
+            local fp = p / fadeShare
+            contentAlpha = 1 - (fp * fp)
+            frame:SetAlpha(contentAlpha)
+            if frame.titlePlate and frame.titlePlate.SetAlpha then
+                pcall(frame.titlePlate.SetAlpha, frame.titlePlate, contentAlpha)
+            end
+            for _, rim in ipairs(cs.rims or {}) do
+                if rim and rim.SetAlpha then pcall(rim.SetAlpha, rim, contentAlpha) end
+            end
+        else
+            contentAlpha = 0
+            if frame:IsShown() then
+                cs.handingOff = true
+                frame:SetAlpha(0)
+                for _, rim in ipairs(cs.rims or {}) do
+                    if rim and rim.SetAlpha then pcall(rim.SetAlpha, rim, 0) end
+                end
+                if frame.titlePlate and frame.titlePlate.SetAlpha then
+                    pcall(frame.titlePlate.SetAlpha, frame.titlePlate, 0)
+                end
+                cs.handingOff = false
+            end
+        end
+
+        local slideP = math.max(0, math.min(1, (p - slideStart) / (1 - slideStart)))
+        -- Smooth cubic ease-in-out retract into the attached edge.
+        local eased = slideP * slideP * (3 - 2 * slideP)
+        local curExtent
+        if sideways then
+            curExtent = math.max(1, fullW * (1 - eased))
+            proxy:SetWidth(curExtent)
+        else
+            curExtent = math.max(1, fullH * (1 - eased))
+            proxy:SetHeight(curExtent)
+        end
+
+        -- Constant-opacity hand-over while content dissolves, then crisp dock into rim.
+        local proxyAlpha = (1 - contentAlpha) / (1 - fillAlpha * contentAlpha)
+        if slideP > 0.84 then
+            proxyAlpha = proxyAlpha * math.max(0, 1 - (slideP - 0.84) / 0.16)
+        end
+        proxy:SetAlpha(math.max(0, math.min(1, proxyAlpha)))
+
+        if type(cs.onProgress) == 'function' then
+            pcall(cs.onProgress, p, contentAlpha, curExtent, proxy)
+        end
+    end)
+    proxy:Show()
+end
+
+-- Reverse of Motion:Open — folds the drawer smoothly back into the chat edge
+-- (or its attached horizontal anchor when `direction` is 'left' or 'right')
+-- before calling `onDone` to hide it cleanly.
+function Motion:Close(frame, anchor, shell, style, onDone, onProgress, direction)
+    load()
+    if not self.enabled or not frame or not frame:IsVisible() then
+        if type(onDone) == 'function' then pcall(onDone) end
+        return
+    end
+    local ok = pcall(closeMotion, frame, anchor, shell, style, onDone, onProgress, direction)
+    if not ok then
+        self:CancelClose(frame)
+        if type(onDone) == 'function' then pcall(onDone) end
+    end
 end

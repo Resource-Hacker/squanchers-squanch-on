@@ -1,0 +1,4647 @@
+-- SPDX-License-Identifier: MIT
+-- Chat-top Companion Option Drawer and native Player Voice Subtitle Strip.
+-- Vendor-neutral public API on _G.SquanchOn for any external companion or TTS bridge.
+local _, ns = ...
+
+local Drawer = {}
+ns.CompanionDrawer = Drawer
+
+local MAX_OPTIONS = 4
+local MAX_PER_SPEAKER = 4
+local VOICE_STALE_TTL = 25.0
+local VOICE_STALE_TTL_LEAD = 60.0
+local VOICE_SKIP_HOLD = 0.45
+local VOICE_FADE_IN = 0.15
+local VOICE_LINGER = 4.50
+local VOICE_SWITCH_LINGER = 0.40
+local VOICE_FADE_OUT = 0.35
+local VOICE_DEFAULT_CPS = 14.0
+local VOICE_LINE_SOUND_ID = 4192839
+local UTTERANCE_FORGET_TTL = 60.0
+local SAID_COLOR = "|cfff4f1ea"
+local UPCOMING_COLOR = "|cff8d8a84"
+local PROMPT_CLICK_GUARD = 2.0
+local VOICE_GAP_PLAIN = 4
+local VOICE_GAP_TITLEPLATE = 18
+local WAVE_PHASES = { 0.0, 2.1, 4.2 }
+local PORTRAIT_SIZE = 62
+local ANIM_IDLE = 0
+local ANIM_TALK = 60
+local TALK_RETRIGGER_INTERVAL = 2.0
+local WAVE_BADGE_FADE_OUT = 0.30
+local AUTOHIDE_LINGER = 10.0
+local AUTOHIDE_FOLLOWUP_LINGER = 16.0
+local AUTOHIDE_FADE_OUT = 0.45
+local NATIVE_VOICE_NAME = "SquanchOn Voice"
+local NATIVE_CHAT_MAX_TIMEOUT = 18.0
+local NATIVE_COMPANION_SAFETY_MARGIN = 4.0
+local NATIVE_START_TIMEOUT = 5.0
+
+-- ---------------------------------------------------------------------------
+-- Safe utility helpers (secret-value and combat safe)
+-- ---------------------------------------------------------------------------
+
+local function isSecret(v)
+    return _G.issecretvalue and _G.issecretvalue(v) or false
+end
+
+local function safeStr(v)
+    if isSecret(v) or type(v) ~= "string" then return nil end
+    return v
+end
+
+local function safeNum(v)
+    if isSecret(v) or type(v) ~= "number" then return nil end
+    if v ~= v or v == math.huge or v == -math.huge then return nil end
+    return v
+end
+
+local function trim(s)
+    if type(s) ~= "string" then return "" end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function nowMono()
+    return (_G.GetTime and safeNum(_G.GetTime())) or 0
+end
+
+local function isRestricted(frame)
+    return frame and frame.IsAnchoringRestricted and frame:IsAnchoringRestricted() or false
+end
+
+local function chatNotice(msg)
+    if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+        _G.DEFAULT_CHAT_FRAME:AddMessage("|cffd4af37Squanch-On:|r " .. tostring(msg))
+    end
+end
+
+local function shortSpeakerName(raw)
+    local s = safeStr(raw)
+    if not s or s == "" then return "" end
+    local name = string.match(s, "^([^%-]+)%-")
+    return trim(name or s)
+end
+
+local function stripChatEscapes(raw)
+    local s = safeStr(raw)
+    if not s or s == "" then return "" end
+    s = s:gsub("|H.-|h(.-)|h", "%1")
+    s = s:gsub("|T.-|t", "")
+    s = s:gsub("|A:.-|a", "")
+    s = s:gsub("|K.-|k", "")
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+    s = s:gsub("|cn[^:]+:", "")
+    s = s:gsub("|r", "")
+    s = s:gsub("|n", " ")
+    s = s:gsub("||", "|")
+    s = s:gsub("[\r\n\t]+", " ")
+    s = s:gsub("[%c]", "")
+    return trim(s)
+end
+
+-- ---------------------------------------------------------------------------
+-- Pure-Lua recursive-descent JSON decoder (pcall-guarded, UTF-16 surrogate safe)
+-- ---------------------------------------------------------------------------
+
+local function utf8Encode(cp)
+    if cp < 0x80 then
+        return string.char(cp)
+    elseif cp < 0x800 then
+        return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + (cp % 0x40))
+    elseif cp < 0x10000 then
+        return string.char(
+            0xE0 + math.floor(cp / 0x1000),
+            0x80 + (math.floor(cp / 0x40) % 0x40),
+            0x80 + (cp % 0x40)
+        )
+    elseif cp <= 0x10FFFF then
+        return string.char(
+            0xF0 + math.floor(cp / 0x40000),
+            0x80 + (math.floor(cp / 0x1000) % 0x40),
+            0x80 + (math.floor(cp / 0x40) % 0x40),
+            0x80 + (cp % 0x40)
+        )
+    end
+    return "?"
+end
+
+local JSON_SIMPLE_ESC = {
+    ['"'] = '"',
+    ["\\"] = "\\",
+    ["/"] = "/",
+    b = "\b",
+    f = "\f",
+    n = "\n",
+    r = "\r",
+    t = "\t",
+}
+
+local function decodeJsonStrict(str)
+    if type(str) ~= "string" then error("expected JSON string") end
+    local len, pos = #str, 1
+    local parseValue
+
+    local function skipWS()
+        local _, e = string.find(str, "^[ \t\r\n]+", pos)
+        if e then pos = e + 1 end
+    end
+
+    local function parseString()
+        pos = pos + 1 -- opening quote
+        local out, start = {}, pos
+        while pos <= len do
+            local b = string.byte(str, pos)
+            if b == 34 then -- '"'
+                if pos > start then out[#out + 1] = string.sub(str, start, pos - 1) end
+                pos = pos + 1
+                return table.concat(out)
+            elseif b == 92 then -- '\'
+                if pos > start then out[#out + 1] = string.sub(str, start, pos - 1) end
+                local esc = string.sub(str, pos + 1, pos + 1)
+                if esc == "" then error("unterminated escape") end
+                if esc == "u" then
+                    local hex = string.sub(str, pos + 2, pos + 5)
+                    local cp = (#hex == 4) and tonumber(hex, 16)
+                    if not cp then error("invalid unicode escape") end
+                    pos = pos + 6
+                    if cp >= 0xD800 and cp <= 0xDBFF and string.sub(str, pos, pos + 1) == "\\u" then
+                        local loHex = string.sub(str, pos + 2, pos + 5)
+                        local lo = (#loHex == 4) and tonumber(loHex, 16)
+                        if lo and lo >= 0xDC00 and lo <= 0xDFFF then
+                            cp = 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)
+                            pos = pos + 6
+                        end
+                    end
+                    out[#out + 1] = utf8Encode(cp)
+                else
+                    local repl = JSON_SIMPLE_ESC[esc]
+                    if not repl then error("invalid escape: " .. esc) end
+                    out[#out + 1] = repl
+                    pos = pos + 2
+                end
+                start = pos
+            elseif b < 32 then
+                error("unescaped control character in string")
+            else
+                pos = pos + 1
+            end
+        end
+        error("unterminated string")
+    end
+
+    local function parseNumber()
+        local s, e = string.find(str, "^%-?%d+%.?%d*[eE]?[%+%-]?%d*", pos)
+        if not s then error("invalid number at " .. pos) end
+        local raw = string.sub(str, s, e)
+        local n = tonumber(raw)
+        if not n then error("malformed number: " .. raw) end
+        pos = e + 1
+        return n
+    end
+
+    local function parseArray(depth)
+        pos = pos + 1
+        local arr, idx = {}, 0
+        skipWS()
+        if string.byte(str, pos) == 93 then pos = pos + 1; return arr end
+        while true do
+            idx = idx + 1
+            arr[idx] = parseValue(depth + 1)
+            skipWS()
+            local b = string.byte(str, pos)
+            if b == 93 then pos = pos + 1; return arr end
+            if b ~= 44 then error("expected ',' or ']' at " .. pos) end
+            pos = pos + 1
+        end
+    end
+
+    local function parseObject(depth)
+        pos = pos + 1
+        local obj = {}
+        skipWS()
+        if string.byte(str, pos) == 125 then pos = pos + 1; return obj end
+        while true do
+            skipWS()
+            if string.byte(str, pos) ~= 34 then error("expected string key at " .. pos) end
+            local k = parseString()
+            skipWS()
+            if string.byte(str, pos) ~= 58 then error("expected ':' at " .. pos) end
+            pos = pos + 1
+            obj[k] = parseValue(depth + 1)
+            skipWS()
+            local b = string.byte(str, pos)
+            if b == 125 then pos = pos + 1; return obj end
+            if b ~= 44 then error("expected ',' or '}' at " .. pos) end
+            pos = pos + 1
+        end
+    end
+
+    parseValue = function(depth)
+        if depth > 32 then error("JSON nesting too deep") end
+        skipWS()
+        local b = string.byte(str, pos)
+        if not b then error("unexpected end of JSON") end
+        if b == 123 then return parseObject(depth)
+        elseif b == 91 then return parseArray(depth)
+        elseif b == 34 then return parseString()
+        elseif b == 45 or (b >= 48 and b <= 57) then return parseNumber()
+        elseif string.sub(str, pos, pos + 3) == "true" then pos = pos + 4; return true
+        elseif string.sub(str, pos, pos + 4) == "false" then pos = pos + 5; return false
+        elseif string.sub(str, pos, pos + 3) == "null" then pos = pos + 4; return nil
+        else error("unexpected token at " .. pos) end
+    end
+
+    local result = parseValue(0)
+    skipWS()
+    if pos <= len then error("trailing JSON content at " .. pos) end
+    return result
+end
+
+local function decodeSpec(specOrJson)
+    if type(specOrJson) == "table" then
+        return specOrJson, nil
+    end
+    if type(specOrJson) == "string" then
+        local trimmed = trim(specOrJson)
+        if trimmed == "" then return nil, "empty JSON" end
+        local ok, decoded = pcall(decodeJsonStrict, trimmed)
+        if not ok then return nil, tostring(decoded) end
+        if type(decoded) ~= "table" then return nil, "JSON root must be an object" end
+        return decoded, nil
+    end
+    return nil, "expected table or JSON string"
+end
+
+Drawer.DecodeJson = decodeSpec
+ns.DecodeJson = decodeSpec
+
+-- ---------------------------------------------------------------------------
+-- Theme, fonts, and persistent voice preference helpers
+-- ---------------------------------------------------------------------------
+
+local function bodyFontPath()
+    if ns.UnitFrames and ns.UnitFrames.db and ns.UnitFrames.Font then
+        local path = ns.UnitFrames:Font(ns.UnitFrames.db.font)
+        if path then return path end
+    end
+    if ns.Media and ns.Media.Resolve then
+        return ns.Media:Resolve("font", "PT Sans Narrow")
+    end
+    return _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+end
+
+local function headingFont(size)
+    local skin = ns.DarkSkin
+    if skin and skin.HeadingFont then
+        return skin:HeadingFont(size)
+    end
+    return bodyFontPath(), size or 10, "OUTLINE"
+end
+
+local function rimRGB()
+    local c = ns.DarkSkin and ns.DarkSkin.rimColor
+    return (c and c[1]) or 0.90, (c and c[2]) or 0.684, (c and c[3]) or 0.378
+end
+
+local function bodyRGB()
+    local c = ns.DarkSkin and ns.DarkSkin.bodyTextColor
+    return (c and c[1]) or 0.90, (c and c[2]) or 0.90, (c and c[3]) or 0.86
+end
+
+local function getDB()
+    return ns.db or _G.SquanchOnDB
+end
+
+-- Bridge state (single active companion bridge; re-registration replaces cleanly)
+local bridge = {
+    onSelect = nil,
+    onVoiceControl = nil,
+    onVoiceFinished = nil,
+    isSilentVoiceId = nil,
+    onSpatialSpeak = nil,
+    onSpatialPose = nil,
+    onSpatialControl = nil,
+    onRoleplayChanged = nil,
+    onReaderToggle = nil,
+    extra = nil,
+    voiceActive = false,
+}
+
+function ns.NotifyCompanionBridge(eventName, ...)
+    if type(eventName) ~= "string" or eventName == "" then return end
+    local fn = bridge[eventName] or (bridge.extra and bridge.extra[eventName])
+    if type(fn) == "function" then
+        pcall(fn, ...)
+    end
+end
+
+-- Native in-game SAPI5 voice discovery & unified FIFO utterance tracking ("SquanchOn Voice")
+local nativeVoiceId = nil
+local ttsPending = {}       -- FIFO list of our SpeakText requests awaiting an utterance ID
+local ttsById = {}          -- [utteranceId] = req
+local ttsForgotAt = 0
+local activeTtsReq = nil    -- strictly 1 active TTS request at a time ("companion" or "chat")
+local voiceCpsByTag = {}    -- [voiceTag] = measured chars/sec
+local voiceHoldUntil = 0    -- 0.45s post-skip hold before next SpeakText
+
+local VOICE_CHANNEL_DEFAULTS = {
+    general = true,
+    trade   = false,
+    say     = true,
+    yell    = true,
+    party   = true,
+    raid    = false,
+    lead    = true,
+    warning = true,
+    whisper = true,
+    guild   = false,
+    emote   = false,
+}
+
+local CHANNEL_VOLUME = {
+    general   = 0.72,
+    trade     = 0.65,
+    say       = 1.0,
+    yell      = 1.0,
+    party     = 1.0,
+    raid      = 0.90,
+    lead      = 1.0,
+    warning   = 1.0,
+    whisper   = 1.0,
+    guild     = 0.85,
+    emote     = 0.90,
+    companion = 1.0,
+}
+
+local VOICE_RACE_MAP = {
+    orc = "orc",
+    magharorc = "orc",
+    troll = "troll",
+    zandalaritroll = "troll",
+    tauren = "tauren",
+    highmountaintauren = "tauren",
+    scourge = "scourge",
+    undead = "scourge",
+    forsaken = "scourge",
+    bloodelf = "bloodelf",
+    highelf = "bloodelf",
+    skyborne = "bloodelf",
+    voidelf = "bloodelf",
+    goblin = "goblin",
+    human = "human",
+    kultiran = "human",
+    dwarf = "dwarf",
+    darkirondwarf = "dwarf",
+    earthendwarf = "dwarf",
+    nightelf = "nightelf",
+    nightborne = "nightelf",
+    gnome = "gnome",
+    mechagnome = "gnome",
+}
+
+local VOICE_FALLBACK_POOL = {
+    "wow_orc_male",
+    "wow_troll_male",
+    "wow_tauren_male",
+    "wow_scourge_male",
+    "wow_orc_female",
+    "wow_bloodelf_female",
+}
+
+local sessionVoiceConfig = nil
+
+local function populateVoiceConfigDefaults(cfg, db)
+    if cfg.enabled == nil then
+        if type(db) == "table" and type(db.companionVoiceEnabled) == "boolean" then
+            cfg.enabled = db.companionVoiceEnabled
+        else
+            cfg.enabled = true
+        end
+    end
+    if type(cfg.volume) ~= "number" then
+        cfg.volume = 100
+    else
+        cfg.volume = clamp(math.floor(cfg.volume + 0.5), 10, 100)
+    end
+    if cfg.greetings == nil then cfg.greetings = true end
+    if cfg.skipForeign == nil then cfg.skipForeign = true end
+    if cfg.knownLanguages == nil then cfg.knownLanguages = false end
+    if type(cfg.channels) ~= "table" then
+        cfg.channels = {}
+    end
+    for k, defaultVal in pairs(VOICE_CHANNEL_DEFAULTS) do
+        if cfg.channels[k] == nil then
+            cfg.channels[k] = defaultVal
+        end
+    end
+    return cfg
+end
+
+local function ensureVoiceConfig()
+    local db = (type(_G.SquanchOnDB) == "table" and _G.SquanchOnDB)
+        or (type(ns.db) == "table" and ns.db)
+        or nil
+    if db then
+        if type(db.companionVoice) ~= "table" then
+            db.companionVoice = sessionVoiceConfig or {}
+        end
+        sessionVoiceConfig = db.companionVoice
+        return populateVoiceConfigDefaults(db.companionVoice, db)
+    end
+    if not sessionVoiceConfig then
+        sessionVoiceConfig = {}
+    end
+    return populateVoiceConfigDefaults(sessionVoiceConfig, nil)
+end
+
+local function isVoiceEnabled()
+    local cfg = ensureVoiceConfig()
+    return cfg.enabled ~= false
+end
+
+local function setVoiceEnabled(enabled)
+    local cfg = ensureVoiceConfig()
+    cfg.enabled = enabled and true or false
+    if type(_G.SquanchOnDB) == "table" then
+        _G.SquanchOnDB.companionVoiceEnabled = cfg.enabled
+    elseif type(ns.db) == "table" then
+        ns.db.companionVoiceEnabled = cfg.enabled
+    end
+end
+
+local function cvarNumber(name)
+    if type(_G.GetCVar) ~= "function" then return nil end
+    local ok, raw = pcall(_G.GetCVar, name)
+    if not ok then return nil end
+    return safeNum(tonumber(raw))
+end
+
+local function computeVoiceVolume(channelKey)
+    if cvarNumber("Sound_EnableAllSound") == 0 then
+        return 0
+    end
+    local masterShare = clamp(cvarNumber("Sound_MasterVolume") or 1.0, 0, 1)
+    local cfg = ensureVoiceConfig()
+    local baseVol = clamp(tonumber(cfg.volume) or 100, 10, 100)
+    local chanVol = CHANNEL_VOLUME[channelKey] or 1.0
+    return clamp(math.floor(baseVol * masterShare * chanVol + 0.5), 1, 100)
+end
+
+local function findNativeVoice()
+    if not (_G.C_VoiceChat and type(_G.C_VoiceChat.GetTtsVoices) == "function") then
+        return nil
+    end
+    local ok, voices = pcall(_G.C_VoiceChat.GetTtsVoices)
+    if not ok or type(voices) ~= "table" then return nil end
+    for _, v in ipairs(voices) do
+        if type(v) == "table" and safeStr(v.name) == NATIVE_VOICE_NAME and safeNum(v.voiceID) ~= nil then
+            return v.voiceID
+        end
+    end
+    return nil
+end
+
+local function refreshNativeVoice()
+    nativeVoiceId = findNativeVoice()
+    return nativeVoiceId
+end
+
+local function getNativeVoiceId()
+    if nativeVoiceId == nil then
+        nativeVoiceId = findNativeVoice()
+    end
+    return nativeVoiceId
+end
+
+local function removeFromList(list, target)
+    for i = #list, 1, -1 do
+        if list[i] == target then
+            table.remove(list, i)
+        end
+    end
+end
+
+local function forgetOldUtterances(now)
+    if now - ttsForgotAt < (UTTERANCE_FORGET_TTL * 0.5) then return end
+    ttsForgotAt = now
+    for id, req in pairs(ttsById) do
+        if req.done and (now - (req.claimed or 0)) > UTTERANCE_FORGET_TTL then
+            ttsById[id] = nil
+        end
+    end
+end
+
+local inOwnSpeakText = false
+local speakTextHooked = false
+
+local function ensureSpeakTextHook()
+    if speakTextHooked then return end
+    if type(_G.hooksecurefunc) == "function" and _G.C_VoiceChat and type(_G.C_VoiceChat.SpeakText) == "function" then
+        speakTextHooked = true
+        _G.hooksecurefunc(_G.C_VoiceChat, "SpeakText", function(voiceID, _, _, arg4, arg5)
+            if inOwnSpeakText then return end
+            if type(bridge.isSilentVoiceId) == "function" then
+                local okSilent, isSilent = pcall(bridge.isSilentVoiceId, voiceID)
+                if okSilent and isSilent == true then return end
+            end
+            local enumTts = type(_G.Enum) == "table" and _G.Enum.VoiceTtsDestination or nil
+            local vol = (type(enumTts) == "table") and safeNum(arg5) or safeNum(arg4)
+            if vol == 0 and (nativeVoiceId == nil or voiceID ~= nativeVoiceId) then
+                return
+            end
+            ttsPending[#ttsPending + 1] = {
+                kind = "external",
+                requested = nowMono(),
+                done = false,
+            }
+            while #ttsPending > 32 do
+                table.remove(ttsPending, 1)
+            end
+        end)
+    end
+end
+
+local function claimUtterance(id)
+    if type(id) ~= "number" then return nil end
+    local existing = ttsById[id]
+    if existing then return existing end
+    local now = nowMono()
+    forgetOldUtterances(now)
+    -- Prune stale external TTS entries whose events never arrived before popping.
+    while #ttsPending > 0 and ttsPending[1].kind == "external"
+        and (now - (ttsPending[1].requested or 0)) > 8.0 do
+        table.remove(ttsPending, 1)
+    end
+    local req = table.remove(ttsPending, 1)
+    if not req then return nil end
+    req.utteranceId = id
+    req.claimed = now
+    ttsById[id] = req
+    return req
+end
+
+local function callNativeSpeakText(voiceId, payload, volume, queueIfBusy)
+    if not (voiceId ~= nil and _G.C_VoiceChat and type(_G.C_VoiceChat.SpeakText) == "function") then
+        return false
+    end
+    ensureSpeakTextHook()
+    local vol = (type(volume) == "number") and volume or 100
+    if vol <= 0 then return false end
+    vol = clamp(math.floor(vol + 0.5), 1, 100)
+    local enumTts = type(_G.Enum) == "table" and _G.Enum.VoiceTtsDestination or nil
+    inOwnSpeakText = true
+    local ok
+    if type(enumTts) == "table" then
+        -- Legacy clients with Enum.VoiceTtsDestination: SpeakText(voiceID, text, dest, rate, volume)
+        local dest = queueIfBusy
+            and (enumTts.QueuedLocalPlayback or 4)
+            or (enumTts.LocalPlayback or 1)
+        ok = (pcall(_G.C_VoiceChat.SpeakText, voiceId, payload, dest, 0, vol)) == true
+    else
+        -- Modern / Forever clients: SpeakText(voiceID, text, rate, volume [, overlap])
+        ok = (pcall(_G.C_VoiceChat.SpeakText, voiceId, payload, 0, vol, true)) == true
+    end
+    inOwnSpeakText = false
+    return ok
+end
+
+local function callNativeStopSpeaking()
+    if _G.C_VoiceChat and type(_G.C_VoiceChat.StopSpeakingText) == "function" then
+        local ok = pcall(_G.C_VoiceChat.StopSpeakingText)
+        return ok == true
+    end
+    return false
+end
+
+local function hashSeed(seed)
+    local s = string.lower(trim(tostring(seed or "")))
+    local h = 5381
+    for i = 1, #s do
+        h = (h * 33 + string.byte(s, i)) % 2147483647
+    end
+    return h
+end
+
+local function resolveVoiceTag(race, sex, speaker)
+    local normRace = nil
+    if type(race) == "string" and race ~= "" then
+        local key = string.lower(race):gsub("[%s_%-]+", "")
+        normRace = VOICE_RACE_MAP[key]
+    end
+    local normGender = nil
+    if sex == 2 or sex == "2" or (type(sex) == "string" and string.lower(sex) == "male") then
+        normGender = "male"
+    elseif sex == 3 or sex == "3" or (type(sex) == "string" and string.lower(sex) == "female") then
+        normGender = "female"
+    end
+    if normRace and normGender then
+        return "wow_" .. normRace .. "_" .. normGender
+    end
+    local h = hashSeed(speaker)
+    if normRace then
+        return "wow_" .. normRace .. ((h % 2 == 0) and "_male" or "_female")
+    end
+    return VOICE_FALLBACK_POOL[(h % #VOICE_FALLBACK_POOL) + 1]
+end
+
+local function isCompanionNativeBusy()
+    return activeTtsReq ~= nil and not activeTtsReq.done and activeTtsReq.kind == "companion"
+end
+
+function ns:HasNativeVoice()
+    return getNativeVoiceId() ~= nil
+end
+
+function ns:IsNativeVoiceSpeaking()
+    return activeTtsReq ~= nil and not activeTtsReq.done
+end
+
+local function fireSelect(evt)
+    if type(bridge.onSelect) == "function" then
+        pcall(bridge.onSelect, evt)
+    end
+end
+
+local function fireVoiceControl(evt)
+    if type(bridge.onVoiceControl) == "function" then
+        pcall(bridge.onVoiceControl, evt)
+    end
+end
+
+local function fireVoiceFinished(evt)
+    if type(bridge.onVoiceFinished) == "function" then
+        pcall(bridge.onVoiceFinished, evt)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Shared chat-top anchoring and stacking
+-- ---------------------------------------------------------------------------
+
+local companionFrame = nil
+local companionOptionsFrame = nil
+local voiceFrame = nil
+local layoutQueued = false
+local layoutDeferred = false
+local hooksInstalled = { layoutChat = false, chatPanel = false }
+local layoutCompanionDrawer
+local layoutVoiceBar
+local pumpVoiceQueue
+local stopAllVoice
+local stopDueChatSkip
+local finishChatLine
+
+local function getChatAnchor()
+    local panel = ns.DarkSkin and ns.DarkSkin.chatPanel
+    if panel then return panel end
+    return _G.ChatFrame1
+end
+
+local function placeAboveTarget(frame, target, gapY)
+    gapY = gapY or 0
+    frame:SetClampedToScreen(false)
+    if target and not isRestricted(target) then
+        local fScale = frame:GetEffectiveScale()
+        local tScale = target:GetEffectiveScale()
+        local ratio = (fScale and fScale > 0 and tScale and tScale > 0) and (tScale / fScale) or 1
+        local w = (target:GetWidth() or 350) * ratio
+        if w < 220 then w = 350 end
+        frame:SetWidth(w)
+        frame:ClearAllPoints()
+        frame:SetPoint("BOTTOMLEFT", target, "TOPLEFT", 0, gapY)
+        return target, w
+    end
+
+    if target and ns.LayoutEditor and ns.LayoutEditor.Rect then
+        local ok, rect = pcall(ns.LayoutEditor.Rect, ns.LayoutEditor, target)
+        if ok and rect and rect.w and rect.w > 1 then
+            local _, ph, ux, uy = ns.LayoutEditor:Metrics()
+            local uiScale = _G.UIParent:GetEffectiveScale()
+            local fScale = frame:GetEffectiveScale()
+            local k = (fScale and fScale > 0 and uiScale and uiScale > 0) and (uiScale / fScale) or 1
+            local w = math.max(220, rect.w / ux * k)
+            frame:SetWidth(w)
+            frame:ClearAllPoints()
+            frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", rect.x / ux * k, (ph - rect.y) / uy * k + gapY)
+            layoutDeferred = true
+            return nil, w
+        end
+    end
+
+    local w = 350
+    frame:SetWidth(w)
+    frame:ClearAllPoints()
+    frame:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", 20, 220 + gapY)
+    return nil, w
+end
+
+local function queueLayout()
+    if layoutQueued then return end
+    layoutQueued = true
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0, function()
+            layoutQueued = false
+            if companionFrame and companionFrame:IsShown() then
+                layoutCompanionDrawer()
+            end
+            if voiceFrame and voiceFrame:IsShown() then
+                layoutVoiceBar()
+            end
+        end)
+    else
+        layoutQueued = false
+        if companionFrame and companionFrame:IsShown() then layoutCompanionDrawer() end
+        if voiceFrame and voiceFrame:IsShown() then layoutVoiceBar() end
+    end
+end
+
+local function ensureChatHooks()
+    local skin = ns.DarkSkin
+    if not skin then return end
+    if not hooksInstalled.layoutChat and type(skin.LayoutChat) == "function" then
+        hooksInstalled.layoutChat = true
+        hooksecurefunc(skin, "LayoutChat", queueLayout)
+    end
+    if not hooksInstalled.chatPanel and skin.chatPanel then
+        hooksInstalled.chatPanel = true
+        skin.chatPanel:HookScript("OnSizeChanged", queueLayout)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Waypoint helper (uses SquanchOn:SetWaypoint, falls back to native C_Map)
+-- ---------------------------------------------------------------------------
+
+local fallbackZoneCache = nil
+
+local function resolveFallbackMap(zoneOrId)
+    local mapApi = _G.C_Map
+    if not mapApi then return nil end
+    if not zoneOrId or zoneOrId == "" then
+        return mapApi.GetBestMapForUnit and mapApi.GetBestMapForUnit("player") or nil
+    end
+    local num = tonumber(zoneOrId)
+    if num and num > 0 then return num end
+    if not fallbackZoneCache then
+        fallbackZoneCache = {}
+        if mapApi.GetMapChildrenInfo then
+            local ok, children = pcall(mapApi.GetMapChildrenInfo, 947, nil, true)
+            if ok and type(children) == "table" then
+                for _, info in ipairs(children) do
+                    if info and info.mapID and info.name and info.name ~= "" then
+                        local k = string.lower(info.name)
+                        local existing = fallbackZoneCache[k]
+                        if not existing or (info.mapType == 3 and existing.mapType ~= 3) then
+                            fallbackZoneCache[k] = { mapID = info.mapID, mapType = info.mapType }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local needle = string.lower(trim(tostring(zoneOrId)))
+    local exact = fallbackZoneCache[needle]
+    if exact then return exact.mapID end
+    for k, entry in pairs(fallbackZoneCache) do
+        if string.find(k, needle, 1, true) then return entry.mapID end
+    end
+    return nil
+end
+
+local function applyWaypoint(wp, fallbackLabel)
+    if type(wp) ~= "table" then return false end
+    local mapId = wp.uiMapId or wp.uiMapID or wp.mapId or wp.mapID
+    local zone = wp.zone
+    local x, y = tonumber(wp.x), tonumber(wp.y)
+    if not (x and y) then return false end
+    local label = wp.label or fallbackLabel
+
+    if type(ns.SetWaypoint) == "function" then
+        local validMapId = tonumber(mapId)
+        if validMapId and validMapId > 0 then
+            local hasInfo = not (_G.C_Map and _G.C_Map.GetMapInfo) or _G.C_Map.GetMapInfo(validMapId) ~= nil
+            if hasInfo or not (zone and zone ~= "") then
+                local ok, res = pcall(ns.SetWaypoint, ns, validMapId, x, y, label)
+                if ok and res ~= false then return true end
+            end
+        end
+        if zone ~= nil and zone ~= "" then
+            local ok, res = pcall(ns.SetWaypoint, ns, zone, x, y, label)
+            if ok and res ~= false then return true end
+        end
+        if mapId == nil and (zone == nil or zone == "") then
+            local ok, res = pcall(ns.SetWaypoint, ns, nil, x, y, label)
+            if ok and res ~= false then return true end
+        end
+    end
+
+    local mapApi = _G.C_Map
+    local pointApi = _G.UiMapPoint
+    if not (mapApi and pointApi and mapApi.SetUserWaypoint and pointApi.CreateFromCoordinates) then
+        return false
+    end
+    local resolved = resolveFallbackMap(mapId) or resolveFallbackMap(zone)
+    if not resolved then return false end
+    local nx, ny = x, y
+    if nx > 1.0 or ny > 1.0 then nx, ny = nx / 100.0, ny / 100.0 end
+    nx = clamp(nx, 0.001, 0.999)
+    ny = clamp(ny, 0.001, 0.999)
+    local ok = pcall(function()
+        local point = pointApi.CreateFromCoordinates(resolved, nx, ny)
+        mapApi.SetUserWaypoint(point)
+        if _G.C_SuperTrack and _G.C_SuperTrack.SetSuperTrackedUserWaypoint then
+            _G.C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+        end
+        if type(ns.NotifyUserWaypointChanged) == "function" then
+            ns:NotifyUserWaypointChanged(point, true)
+        end
+    end)
+    return ok
+end
+
+-- ---------------------------------------------------------------------------
+-- Component A: SquancherCompanionDrawer
+-- ---------------------------------------------------------------------------
+
+local currentSpec = nil
+local lastSpec = nil
+local promptLockUntil = 0
+local optionCards = {}
+local suppressOnShowRefresh = false
+
+local companionSpeech = {
+    active = false,
+    nativeBound = false,
+    awaitingNativeStart = false,
+    awaitingSegmentStart = false,
+    nativeStartDeadline = 0,
+    estimatedDuration = 0,
+    speakStartAt = 0,
+    speakEndAt = 0,
+    nextTalkAt = 0,
+    elapsed = 0,
+    waveAlpha = 0,
+    autoHide = false,
+    lingerElapsed = 0,
+    fadeElapsed = 0,
+    mouseOver = false,
+    segments = nil,
+    segmentIndex = 0,
+    voiceId = nil,
+    voiceTag = nil,
+    volume = 100,
+    panelId = nil,
+    wantFollowUp = false,
+    activeReq = nil,
+}
+
+local function defaultTagForKind(kind)
+    if kind == "waypoint" then return "Waypoint"
+    elseif kind == "prompt" then return "Ask"
+    elseif kind == "chat" then return "Say"
+    end
+    return nil
+end
+
+local function normalizePortraitUnit(unit)
+    local u = trim(tostring(unit or ""))
+    if u == "" then return "player" end
+    return u
+end
+
+local function setModelAlpha(alpha)
+    local model = companionFrame and companionFrame.portraitModel
+    if model and model.SetModelAlpha then
+        pcall(model.SetModelAlpha, model, alpha)
+    end
+end
+
+local function applyPortraitAnimation()
+    local model = companionFrame and companionFrame.portraitModel
+    if not (model and model.SetAnimation) then return end
+    local anim = companionSpeech.active and ANIM_TALK or ANIM_IDLE
+    pcall(model.SetAnimation, model, anim)
+end
+
+local function refreshPortraitModel(unit)
+    if not (companionFrame and companionFrame.portraitModel) then return end
+    local model = companionFrame.portraitModel
+    local u = normalizePortraitUnit(unit or (currentSpec and currentSpec.portraitUnit) or companionFrame.portraitUnit)
+    companionFrame.portraitUnit = u
+    companionFrame.portraitInitialized = true
+
+    if model.SetUnit then pcall(model.SetUnit, model, u) end
+    if model.SetPortraitZoom then pcall(model.SetPortraitZoom, model, 0.88) end
+    if model.SetCamDistanceScale then pcall(model.SetCamDistanceScale, model, 1.12) end
+    if model.SetPosition then pcall(model.SetPosition, model, 0, 0, -0.04) end
+    if model.SetFacing then pcall(model.SetFacing, model, 0.18) end
+    applyPortraitAnimation()
+end
+
+local function styleHeaderDivider(divider, rimR, rimG, rimB)
+    if not divider then return end
+    if _G.CreateColor and divider.left and divider.right and divider.left.SetGradient then
+        local clear = _G.CreateColor(rimR, rimG, rimB, 0)
+        local gold = _G.CreateColor(rimR, rimG, rimB, 0.55)
+        local ok1 = pcall(divider.left.SetGradient, divider.left, "HORIZONTAL", clear, gold)
+        local ok2 = pcall(divider.right.SetGradient, divider.right, "HORIZONTAL", gold, clear)
+        if ok1 and ok2 then return end
+    end
+    if divider.left and divider.left.SetColorTexture then
+        divider.left:SetColorTexture(rimR, rimG, rimB, 0.40)
+    end
+    if divider.right and divider.right.SetColorTexture then
+        divider.right:SetColorTexture(rimR, rimG, rimB, 0.40)
+    end
+end
+
+local onCompanionUpdate
+local startCompanionRetract
+
+local origSetCompanionVoiceState = ns.SetCompanionVoiceState
+function ns:SetCompanionVoiceState(state, ttl)
+    local res
+    if type(origSetCompanionVoiceState) == "function" then
+        res = origSetCompanionVoiceState(self, state, ttl)
+    end
+    if ns.CompanionReader and type(ns.CompanionReader.OnVoiceStateChanged) == "function" then
+        pcall(ns.CompanionReader.OnVoiceStateChanged, ns.CompanionReader, state, ttl)
+    end
+    return res
+end
+
+local function setReticleVoiceState(state, ttl)
+    if type(ns.SetCompanionVoiceState) == "function" then
+        pcall(ns.SetCompanionVoiceState, ns, state, ttl)
+    elseif ns.HordeReticle and type(ns.HordeReticle.SetVoiceState) == "function" then
+        pcall(ns.HordeReticle.SetVoiceState, ns.HordeReticle, state, ttl)
+    end
+end
+
+local function abortActiveCompanionReq(stopAudio)
+    local req = companionSpeech.activeReq
+    if req then
+        req.done = true
+        if req.utteranceId == nil then
+            removeFromList(ttsPending, req)
+        end
+        if activeTtsReq == req then
+            activeTtsReq = nil
+        end
+        companionSpeech.activeReq = nil
+        if stopAudio then
+            callNativeStopSpeaking()
+        end
+    end
+end
+
+local function completeNativeCompanionSpeech(invokeCallback)
+    local panelId = companionSpeech.panelId
+    local wantFollowUp = companionSpeech.wantFollowUp == true
+    local wasNative = companionSpeech.nativeBound == true
+    abortActiveCompanionReq(false)
+
+    companionSpeech.awaitingNativeStart = false
+    companionSpeech.awaitingSegmentStart = false
+    companionSpeech.nativeBound = false
+    companionSpeech.active = false
+    companionSpeech.segments = nil
+    companionSpeech.segmentIndex = 0
+    companionSpeech.panelId = nil
+    companionSpeech.wantFollowUp = false
+    companionSpeech.lingerElapsed = 0
+    companionSpeech.fadeElapsed = 0
+
+    if companionFrame then
+        local model = companionFrame.portraitModel
+        if model and model.SetAnimation then
+            pcall(model.SetAnimation, model, ANIM_IDLE)
+        end
+        if companionFrame:IsShown() and (companionSpeech.waveAlpha > 0 or companionSpeech.autoHide) then
+            companionFrame:SetScript("OnUpdate", onCompanionUpdate)
+        end
+    end
+
+    if invokeCallback and wasNative then
+        fireVoiceFinished({
+            target = "squancher",
+            panel_id = panelId or "",
+            open_follow_up = wantFollowUp,
+        })
+    end
+
+    if wantFollowUp then
+        setReticleVoiceState("listening", 19.5)
+    else
+        setReticleVoiceState("idle")
+    end
+
+    if wasNative and not wantFollowUp and pumpVoiceQueue then
+        pumpVoiceQueue()
+    end
+end
+
+local function buildCompanionSegments(spec, speechPayload)
+    local segments = {}
+    if type(spec) == "table" and type(spec.speechSegments) == "table" and #spec.speechSegments > 0 then
+        for _, rawSeg in ipairs(spec.speechSegments) do
+            local clean = stripChatEscapes(tostring(rawSeg or ""))
+            if clean ~= "" then
+                segments[#segments + 1] = clean
+            end
+        end
+        if #segments > 0 then
+            return segments
+        end
+    end
+    if type(speechPayload) == "string" and speechPayload ~= "" then
+        if ns.VoiceText and type(ns.VoiceText.SplitSentences) == "function" then
+            local split = ns.VoiceText.SplitSentences(speechPayload)
+            if type(split) == "table" and #split > 0 then
+                return split
+            end
+        end
+        return { speechPayload }
+    end
+    return segments
+end
+
+local function speakCompanionSegment(segIndex, explicitDur)
+    local segs = companionSpeech.segments
+    if type(segs) ~= "table" then return false end
+    local seg = segs[segIndex]
+    if type(seg) ~= "string" or seg == "" then return false end
+
+    local now = nowMono()
+    local estDur
+    if #segs == 1 and explicitDur and explicitDur > 0 then
+        estDur = explicitDur
+    else
+        estDur = clamp(#seg * 0.068, 1.4, 15.0)
+    end
+
+    local req = {
+        kind = "companion",
+        panelId = companionSpeech.panelId or "",
+        segmentIndex = segIndex,
+        requested = now,
+        started = nil,
+        done = false,
+        utteranceId = nil,
+        claimed = nil,
+        duration = estDur,
+        hasExactDuration = false,
+        deadline = now + estDur * 1.5 + 5,
+        skip = false,
+    }
+    ttsPending[#ttsPending + 1] = req
+    activeTtsReq = req
+    companionSpeech.activeReq = req
+    companionSpeech.segmentIndex = segIndex
+    companionSpeech.estimatedDuration = estDur
+    companionSpeech.nativeStartDeadline = now + NATIVE_START_TIMEOUT
+    companionSpeech.speakEndAt = now + estDur + NATIVE_COMPANION_SAFETY_MARGIN
+
+    if segIndex == 1 then
+        companionSpeech.awaitingNativeStart = true
+        companionSpeech.awaitingSegmentStart = false
+        companionSpeech.active = false
+    else
+        -- Keep ANIM_TALK and waveBadge continuously active across the <1ms segment transition.
+        companionSpeech.awaitingNativeStart = false
+        companionSpeech.awaitingSegmentStart = true
+        companionSpeech.active = true
+        companionSpeech.waveAlpha = 1
+    end
+
+    local payload = "OBSSPEAK:" .. (companionSpeech.voiceTag or "squancher") .. ":" .. seg
+    local ok = callNativeSpeakText(companionSpeech.voiceId, payload, companionSpeech.volume, false)
+    if not ok then
+        req.done = true
+        removeFromList(ttsPending, req)
+        if activeTtsReq == req then activeTtsReq = nil end
+        if companionSpeech.activeReq == req then companionSpeech.activeReq = nil end
+        return false
+    end
+    return true
+end
+
+onCompanionUpdate = function(self, delta)
+    delta = clamp(safeNum(delta) or 0, 0, 0.25)
+    companionSpeech.elapsed = companionSpeech.elapsed + delta
+    local now = (_G.GetTime and safeNum(_G.GetTime())) or (companionSpeech.speakStartAt + companionSpeech.elapsed)
+
+    if companionSpeech.awaitingNativeStart then
+        if now < companionSpeech.nativeStartDeadline then
+            return
+        end
+        -- Safety guard: VOICE_CHAT_TTS_PLAYBACK_STARTED never arrived.
+        completeNativeCompanionSpeech(true)
+    elseif companionSpeech.awaitingSegmentStart then
+        if now >= companionSpeech.nativeStartDeadline then
+            completeNativeCompanionSpeech(true)
+        end
+    end
+
+    local stillSpeaking = companionSpeech.active and (now < companionSpeech.speakEndAt)
+
+    if stillSpeaking then
+        if self.portraitWaveBars then
+            for i = 1, 3 do
+                local barTex = self.portraitWaveBars[i]
+                if barTex then
+                    local h = 2 + 7 * math.abs(math.sin(companionSpeech.elapsed * 8.0 + WAVE_PHASES[i]))
+                    barTex:SetHeight(h)
+                end
+            end
+        end
+        if now >= companionSpeech.nextTalkAt then
+            companionSpeech.nextTalkAt = now + TALK_RETRIGGER_INTERVAL
+            local model = self.portraitModel
+            if model and model.SetAnimation then
+                pcall(model.SetAnimation, model, ANIM_TALK)
+            end
+        end
+        return
+    end
+
+    if companionSpeech.active then
+        if companionSpeech.nativeBound then
+            -- Safety ceiling: VOICE_CHAT_TTS_PLAYBACK_FINISHED missed; clean up and notify.
+            completeNativeCompanionSpeech(true)
+        else
+            companionSpeech.active = false
+            local model = self.portraitModel
+            if model and model.SetAnimation then
+                pcall(model.SetAnimation, model, ANIM_IDLE)
+            end
+            if companionSpeech.wantFollowUp then
+                companionSpeech.wantFollowUp = false
+                setReticleVoiceState("listening", 19.5)
+            else
+                setReticleVoiceState("idle")
+            end
+        end
+    end
+
+    if companionSpeech.waveAlpha > 0 then
+        companionSpeech.waveAlpha = math.max(0, companionSpeech.waveAlpha - delta / WAVE_BADGE_FADE_OUT)
+        if self.waveBadge then
+            if companionSpeech.waveAlpha <= 0.01 then
+                companionSpeech.waveAlpha = 0
+                self.waveBadge:SetAlpha(0)
+                self.waveBadge:Hide()
+            else
+                self.waveBadge:SetAlpha(companionSpeech.waveAlpha)
+            end
+        end
+    end
+
+    if companionSpeech.autoHide then
+        local hovered
+        if type(self.IsMouseOver) == "function" then
+            hovered = (self:IsMouseOver() and true or false)
+                or (companionOptionsFrame ~= nil and companionOptionsFrame:IsShown() and companionOptionsFrame:IsMouseOver() and true or false)
+        else
+            hovered = companionSpeech.mouseOver == true
+        end
+        if hovered then
+            if companionSpeech.closing then
+                companionSpeech.closing = false
+                if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+                    ns.DrawerMotion:CancelClose(self)
+                end
+                self:SetAlpha(1)
+                setModelAlpha(1)
+                if voiceFrame and voiceFrame:IsShown() then layoutVoiceBar() end
+            end
+            if companionSpeech.fadeElapsed > 0 then
+                companionSpeech.fadeElapsed = 0
+                self:SetAlpha(1)
+                setModelAlpha(1)
+            end
+            companionSpeech.lingerElapsed = 0
+        elseif not companionSpeech.closing then
+            companionSpeech.lingerElapsed = companionSpeech.lingerElapsed + delta
+            local lingerLimit = companionSpeech.lingerLimit or AUTOHIDE_LINGER
+            if companionSpeech.lingerElapsed >= lingerLimit then
+                startCompanionRetract(self)
+            end
+        end
+    elseif companionSpeech.waveAlpha <= 0 then
+        self:SetScript("OnUpdate", nil)
+    end
+end
+
+local function resolveDialogueText(spec)
+    if type(spec) ~= "table" then return "" end
+    local speech = trim(tostring(spec.speech or ""))
+    if speech ~= "" then return speech end
+    local summary = trim(tostring(spec.summary or ""))
+    if summary ~= "" then return summary end
+    if type(spec.speechSegments) == "table" and #spec.speechSegments > 0 then
+        local parts = {}
+        for _, seg in ipairs(spec.speechSegments) do
+            local s = trim(tostring(seg or ""))
+            if s ~= "" then parts[#parts + 1] = s end
+        end
+        return table.concat(parts, " ")
+    end
+    return ""
+end
+
+local lastArchivedSpeechKey = nil
+
+local function archiveCompanionSpeechToChat(spec)
+    if type(spec) ~= "table" then return end
+    local text = resolveDialogueText(spec)
+    if text == "" then return end
+    local speaker = trim(tostring(spec.speaker or ""))
+    if speaker == "" then
+        speaker = (_G.UnitName and safeStr(_G.UnitName("player"))) or "Companion"
+    end
+    local key = tostring(spec.id or "") .. "|" .. speaker .. "|" .. text
+    if key == lastArchivedSpeechKey then return end
+    lastArchivedSpeechKey = key
+    if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+        _G.DEFAULT_CHAT_FRAME:AddMessage("|cffe6c260[" .. speaker .. "]:|r " .. text)
+    end
+end
+
+local function retractOptionsDrawer(immediate)
+    local optFrame = companionOptionsFrame
+    if not (optFrame and optFrame:IsShown()) then return end
+    if immediate or not (ns.DrawerMotion and ns.DrawerMotion.Close) then
+        if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+            ns.DrawerMotion:CancelClose(optFrame)
+        end
+        optFrame:SetAlpha(1)
+        optFrame:Hide()
+        return
+    end
+    ns.DrawerMotion:Close(optFrame, companionFrame, optFrame, "compact", function()
+        optFrame:SetAlpha(1)
+        optFrame:Hide()
+    end, nil, "right")
+end
+
+startCompanionRetract = function(frame)
+    if not frame or not frame:IsShown() or companionSpeech.closing then return end
+    local specSnapshot = currentSpec
+    retractOptionsDrawer(false)
+    if ns.DrawerMotion and ns.DrawerMotion.Close then
+        companionSpeech.closing = true
+        local anchor = getChatAnchor()
+        ns.DrawerMotion:Close(frame, anchor, frame, "compact", function()
+            companionSpeech.closing = false
+            setModelAlpha(1)
+            archiveCompanionSpeechToChat(specSnapshot)
+            frame:Hide()
+        end, function(_, contentAlpha, _, proxy)
+            setModelAlpha(contentAlpha)
+            if voiceFrame and voiceFrame:IsShown() and proxy and proxy:IsShown() then
+                placeAboveTarget(voiceFrame, proxy, VOICE_GAP_PLAIN)
+            end
+        end)
+    else
+        archiveCompanionSpeechToChat(specSnapshot)
+        frame:Hide()
+    end
+end
+
+local function startCompanionSpeech(frame, spec, shownCount)
+    local dialogueText = resolveDialogueText(spec)
+    local explicitDur = safeNum(tonumber(spec.speakDuration))
+    local rawSpeech = trim(tostring(spec.speech or ""))
+    local speechPayload = stripChatEscapes(rawSpeech)
+    local segments = buildCompanionSegments(spec, speechPayload)
+    local voiceId = getNativeVoiceId()
+    local vol = computeVoiceVolume("companion")
+    local wantNative = (spec.speakInGame == true and #segments > 0 and voiceId ~= nil and vol > 0)
+    local wantSpeak = (spec.speaking == true)
+        or (spec.speaking ~= false and dialogueText ~= "" and explicitDur ~= nil and explicitDur > 0)
+
+    local duration = (explicitDur and explicitDur > 0)
+        and explicitDur
+        or math.min(22, math.max(2.0, #dialogueText * 0.062))
+
+    local now = nowMono()
+    companionSpeech.elapsed = 0
+    companionSpeech.lingerElapsed = 0
+    companionSpeech.lingerLimit = (spec.openFollowUp == true) and AUTOHIDE_FOLLOWUP_LINGER or AUTOHIDE_LINGER
+    companionSpeech.fadeElapsed = 0
+    companionSpeech.closing = false
+    companionSpeech.autoHide = (shownCount == 0 and spec.autoHide == true)
+    if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+        ns.DrawerMotion:CancelClose(frame)
+    end
+    companionSpeech.nativeBound = false
+    companionSpeech.awaitingNativeStart = false
+    companionSpeech.awaitingSegmentStart = false
+    companionSpeech.nativeStartDeadline = 0
+    companionSpeech.estimatedDuration = duration
+    companionSpeech.segments = nil
+    companionSpeech.segmentIndex = 0
+    companionSpeech.panelId = nil
+    companionSpeech.wantFollowUp = false
+
+    frame:SetAlpha(1)
+    setModelAlpha(1)
+
+    local startedNative = false
+    if wantNative then
+        -- Clear any active ambient player-chat subtitle & audio before companion speaks.
+        if stopAllVoice then
+            stopAllVoice(false, true)
+        end
+        if companionSpeech.activeReq then
+            abortActiveCompanionReq(true)
+        end
+
+        local voiceTag = trim(tostring(spec.voice or ""))
+        if voiceTag == "" then voiceTag = "squancher" end
+
+        companionSpeech.nativeBound = true
+        companionSpeech.segments = segments
+        companionSpeech.voiceId = voiceId
+        companionSpeech.voiceTag = voiceTag
+        companionSpeech.volume = vol
+        companionSpeech.panelId = tostring(spec.id or "")
+        companionSpeech.wantFollowUp = (spec.openFollowUp == true)
+        companionSpeech.speakStartAt = now
+        companionSpeech.nextTalkAt = now + TALK_RETRIGGER_INTERVAL
+        companionSpeech.waveAlpha = 0
+        if frame.waveBadge then
+            frame.waveBadge:SetAlpha(0)
+            frame.waveBadge:Hide()
+        end
+
+        startedNative = speakCompanionSegment(1, explicitDur)
+        if startedNative then
+            setReticleVoiceState("speaking", duration + 6.0)
+        else
+            companionSpeech.nativeBound = false
+            companionSpeech.awaitingNativeStart = false
+            companionSpeech.awaitingSegmentStart = false
+            companionSpeech.nativeStartDeadline = 0
+            companionSpeech.segments = nil
+            companionSpeech.segmentIndex = 0
+            companionSpeech.panelId = nil
+            companionSpeech.wantFollowUp = false
+        end
+    end
+
+    if not startedNative then
+        if wantSpeak then
+            companionSpeech.active = true
+            companionSpeech.wantFollowUp = (spec.openFollowUp == true)
+            companionSpeech.speakStartAt = now
+            companionSpeech.speakEndAt = now + duration
+            companionSpeech.nextTalkAt = now + TALK_RETRIGGER_INTERVAL
+            companionSpeech.waveAlpha = 1
+            setReticleVoiceState("speaking", duration + 4.0)
+            if frame.waveBadge then
+                frame.waveBadge:SetAlpha(1)
+                frame.waveBadge:Show()
+            end
+        else
+            companionSpeech.active = false
+            companionSpeech.speakStartAt = now
+            companionSpeech.speakEndAt = now
+            companionSpeech.nextTalkAt = now
+            companionSpeech.waveAlpha = 0
+            if frame.waveBadge then
+                frame.waveBadge:SetAlpha(0)
+                frame.waveBadge:Hide()
+            end
+        end
+    end
+
+    if companionSpeech.awaitingNativeStart or companionSpeech.awaitingSegmentStart
+        or companionSpeech.active or companionSpeech.autoHide then
+        frame:SetScript("OnUpdate", onCompanionUpdate)
+    else
+        frame:SetScript("OnUpdate", nil)
+    end
+end
+
+local function styleCompanionTheme()
+    if not companionFrame then return end
+    local rimR, rimG, rimB = rimRGB()
+    local bR, bG, bB = bodyRGB()
+    local bodyFont = bodyFontPath()
+
+    companionFrame.speakerName:SetFont(headingFont(10))
+    companionFrame.speakerName:SetTextColor(rimR, rimG, rimB, 1)
+
+    companionFrame.speechText:SetFont(bodyFont, 9, "")
+    companionFrame.speechText:SetTextColor(bR, bG, bB, 1)
+
+    if companionFrame.portraitWaveBars then
+        for _, barTex in ipairs(companionFrame.portraitWaveBars) do
+            barTex:SetColorTexture(rimR, rimG, rimB, 0.95)
+        end
+    end
+    styleHeaderDivider(companionFrame.headerDivider, rimR, rimG, rimB)
+
+    companionFrame.footer:SetFont(bodyFont, 9, "")
+    if companionFrame.thinking then
+        companionFrame.footer:SetTextColor(rimR, rimG, rimB, 0.95)
+    else
+        companionFrame.footer:SetTextColor(bR * 0.65, bG * 0.65, bB * 0.62, 0.9)
+    end
+    if companionOptionsFrame then
+        if companionOptionsFrame.headerLabel then
+            companionOptionsFrame.headerLabel:SetFont(headingFont(9))
+            companionOptionsFrame.headerLabel:SetTextColor(rimR, rimG, rimB, 0.92)
+        end
+        if companionOptionsFrame.headerDivider then
+            styleHeaderDivider(companionOptionsFrame.headerDivider, rimR, rimG, rimB)
+        end
+        if companionOptionsFrame.footer then
+            companionOptionsFrame.footer:SetFont(bodyFont, 9, "")
+            if companionFrame.thinking then
+                companionOptionsFrame.footer:SetTextColor(rimR, rimG, rimB, 0.95)
+            else
+                companionOptionsFrame.footer:SetTextColor(bR * 0.65, bG * 0.65, bB * 0.62, 0.9)
+            end
+        end
+    end
+
+    for _, card in ipairs(optionCards) do
+        card.badge:SetFont(headingFont(9))
+        card.badge:SetTextColor(rimR, rimG, rimB, 0.95)
+        card.label:SetFont(bodyFont, 10, "")
+        card.label:SetTextColor(
+            clamp(bR * 0.6 + rimR * 0.48, 0, 1),
+            clamp(bG * 0.55 + rimG * 0.45, 0, 1),
+            clamp(bB * 0.48 + rimB * 0.36, 0, 1),
+            1
+        )
+        card.detail:SetFont(bodyFont, 9, "")
+        card.detail:SetTextColor(bR * 0.72, bG * 0.72, bB * 0.70, 0.95)
+        card.tagBg:SetColorTexture(rimR, rimG, rimB, 0.14)
+        card.tagText:SetFont(bodyFont, 8, "")
+        card.tagText:SetTextColor(clamp(rimR * 1.08, 0, 1), clamp(rimG * 1.12, 0, 1), clamp(rimB * 1.18, 0, 1), 0.95)
+    end
+end
+
+local function onOptionClicked(card)
+    local opt = card.optionData
+    if not (opt and currentSpec) then return end
+    local idx = card.optionIndex or 1
+    local kind = opt.kind
+    if not kind or kind == "" then
+        if type(opt.waypoint) == "table" then
+            kind = "waypoint"
+        elseif opt.chat ~= nil then
+            kind = "chat"
+        else
+            kind = "prompt"
+        end
+    end
+
+    local panelId = currentSpec.id or ""
+    local optionId = opt.id ~= nil and opt.id or idx
+    local label = tostring(opt.label or "")
+
+    if kind == "waypoint" or type(opt.waypoint) == "table" then
+        applyWaypoint(type(opt.waypoint) == "table" and opt.waypoint or opt, label)
+        if companionFrame and companionFrame:IsShown() then startCompanionRetract(companionFrame) end
+        fireSelect({
+            panel_id = panelId,
+            option_id = optionId,
+            label = label,
+            action = "waypoint",
+            waypoint = opt.waypoint,
+        })
+        return
+    end
+
+    if kind == "chat" or opt.chat ~= nil then
+        if companionFrame and companionFrame:IsShown() then startCompanionRetract(companionFrame) end
+        fireSelect({
+            panel_id = panelId,
+            option_id = optionId,
+            label = label,
+            action = "chat",
+            chat = opt.chat,
+        })
+        return
+    end
+
+    -- Prompt / follow-up action (2s double-click guard)
+    local now = nowMono()
+    if now < promptLockUntil then return end
+    promptLockUntil = now + PROMPT_CLICK_GUARD
+    if companionFrame then
+        companionFrame.thinking = true
+        companionFrame.footer:SetText("Thinking...")
+        local rimR, rimG, rimB = rimRGB()
+        companionFrame.footer:SetTextColor(rimR, rimG, rimB, 0.95)
+        if companionOptionsFrame and companionOptionsFrame.footer then
+            companionOptionsFrame.footer:SetText("Thinking...")
+            companionOptionsFrame.footer:SetTextColor(rimR, rimG, rimB, 0.95)
+        end
+    end
+    fireSelect({
+        panel_id = panelId,
+        option_id = optionId,
+        label = label,
+        action = "prompt",
+        prompt = tostring(opt.prompt or opt.label or ""),
+    })
+end
+
+local function createOptionCard(parent, idx)
+    local card = CreateFrame("Button", nil, parent)
+    card:EnableMouse(true)
+    card:RegisterForClicks("LeftButtonUp")
+    card.optionIndex = idx
+
+    local face = card:CreateTexture(nil, "BACKGROUND")
+    face:SetColorTexture(0.03, 0.03, 0.03, 0.85)
+    card.face = face
+
+    local skin = ns.DarkSkin
+    if skin and skin.SmallBox then
+        local rim = skin:SmallBox(card)
+        face:ClearAllPoints()
+        face:SetAllPoints(rim)
+        card.rim = rim
+    else
+        face:SetAllPoints(card)
+    end
+
+    local hover = card:CreateTexture(nil, "ARTWORK")
+    hover:SetColorTexture(1, 0.78, 0.42, 0.08)
+    hover:SetAllPoints(face)
+    hover:Hide()
+    card.hover = hover
+
+    local badge = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    badge:SetShadowColor(0, 0, 0, 1)
+    badge:SetShadowOffset(1, -1)
+    badge:SetJustifyH("LEFT")
+    badge:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -7)
+    badge:SetWidth(22)
+    badge:SetText("[" .. tostring(idx) .. "]")
+    card.badge = badge
+
+    local tagBg = card:CreateTexture(nil, "ARTWORK", nil, 1)
+    tagBg:SetPoint("TOPRIGHT", card, "TOPRIGHT", -7, -6)
+    tagBg:SetHeight(14)
+    card.tagBg = tagBg
+
+    local tagText = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    tagText:SetShadowColor(0, 0, 0, 1)
+    tagText:SetShadowOffset(1, -1)
+    tagText:SetJustifyH("CENTER")
+    tagText:SetPoint("CENTER", tagBg, "CENTER", 0, 0)
+    card.tagText = tagText
+
+    local label = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    label:SetShadowColor(0, 0, 0, 1)
+    label:SetShadowOffset(1, -1)
+    label:SetJustifyH("LEFT")
+    label:SetJustifyV("TOP")
+    label:SetWordWrap(true)
+    label:SetPoint("TOPLEFT", card, "TOPLEFT", 32, -6)
+    card.label = label
+
+    local detail = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    detail:SetShadowColor(0, 0, 0, 0.95)
+    detail:SetShadowOffset(1, -1)
+    detail:SetJustifyH("LEFT")
+    detail:SetJustifyV("TOP")
+    detail:SetWordWrap(true)
+    detail:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -2)
+    card.detail = detail
+
+    card:SetScript("OnEnter", function(self) self.hover:Show() end)
+    card:SetScript("OnLeave", function(self) self.hover:Hide() end)
+    card:SetScript("OnClick", onOptionClicked)
+    card:Hide()
+    return card
+end
+
+local function ensureCompanionFrame()
+    if companionFrame then return companionFrame end
+    ensureChatHooks()
+
+    local frame = CreateFrame("Frame", "SquancherCompanionDrawer", _G.UIParent)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetClampedToScreen(false)
+    frame:EnableMouse(true)
+    frame:Hide()
+
+    local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+    local skin = ns.DarkSkin
+    if skin and skin.Panel and skin.StylePanelBackground then
+        local border = skin:Panel(frame, "compact", 0)
+        skin:StylePanelBackground(fill, border)
+        frame.border = border
+    else
+        fill:SetColorTexture(0.055, 0.055, 0.055, 0.72)
+        fill:SetAllPoints(frame)
+    end
+    frame.fill = fill
+
+    local titleSource = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    titleSource:SetText("Companion")
+    frame.titleSource = titleSource
+    if skin and skin.TitlePlate then
+        frame.titlePlate = skin:TitlePlate(frame, titleSource)
+    end
+
+    local function onCloseClick()
+        local pid = currentSpec and currentSpec.id or ""
+        ns:CloseCompanionPanel()
+        fireSelect({
+            panel_id = pid,
+            option_id = 0,
+            label = "",
+            action = "close",
+        })
+    end
+
+    local closeBtn
+    if ns.OptionWidgets and ns.OptionWidgets.SmallButton then
+        closeBtn = ns.OptionWidgets:SmallButton(frame, "x", 20, onCloseClick)
+    else
+        closeBtn = CreateFrame("Button", nil, frame)
+        closeBtn:SetSize(20, 20)
+        local t = closeBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        t:SetFont(bodyFontPath(), 9, "")
+        t:SetPoint("CENTER")
+        t:SetText("x")
+        closeBtn:SetScript("OnClick", onCloseClick)
+    end
+    closeBtn:ClearAllPoints()
+    closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -7, -7)
+    frame.closeBtn = closeBtn
+
+    -- Live 3D Talking Head portrait box (62x62)
+    local portraitFrame = CreateFrame("Frame", nil, frame)
+    portraitFrame:SetSize(PORTRAIT_SIZE, PORTRAIT_SIZE)
+    portraitFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -12)
+    frame.portraitFrame = portraitFrame
+
+    local portraitBg = portraitFrame:CreateTexture(nil, "BACKGROUND")
+    portraitBg:SetColorTexture(0.02, 0.02, 0.025, 0.92)
+    if skin and skin.SmallBox then
+        local rim = skin:SmallBox(portraitFrame)
+        portraitBg:ClearAllPoints()
+        portraitBg:SetAllPoints(rim)
+        portraitFrame.rim = rim
+    else
+        portraitBg:SetAllPoints(portraitFrame)
+    end
+    frame.portraitBg = portraitBg
+
+    local portraitModel = CreateFrame("PlayerModel", nil, portraitFrame)
+    portraitModel:SetPoint("TOPLEFT", portraitFrame, "TOPLEFT", 2, -2)
+    portraitModel:SetPoint("BOTTOMRIGHT", portraitFrame, "BOTTOMRIGHT", -2, 2)
+    frame.portraitModel = portraitModel
+
+    -- 3-bar animated gold soundwave badge (bottom-right of portrait while speaking)
+    local waveBadge = CreateFrame("Frame", nil, portraitFrame)
+    waveBadge:SetSize(16, 13)
+    waveBadge:SetPoint("BOTTOMRIGHT", portraitFrame, "BOTTOMRIGHT", -3, 3)
+    if portraitModel.GetFrameLevel and waveBadge.SetFrameLevel then
+        pcall(waveBadge.SetFrameLevel, waveBadge, (portraitModel:GetFrameLevel() or 1) + 2)
+    end
+    local waveBg = waveBadge:CreateTexture(nil, "BACKGROUND")
+    waveBg:SetColorTexture(0.02, 0.02, 0.025, 0.78)
+    waveBg:SetAllPoints(waveBadge)
+    waveBadge.bg = waveBg
+
+    frame.portraitWaveBars = {}
+    for i = 1, 3 do
+        local barTex = waveBadge:CreateTexture(nil, "ARTWORK")
+        barTex:SetWidth(2)
+        barTex:SetHeight(3)
+        barTex:SetPoint("BOTTOMLEFT", waveBadge, "BOTTOMLEFT", 3 + (i - 1) * 4, 2)
+        frame.portraitWaveBars[i] = barTex
+    end
+    waveBadge:SetAlpha(0)
+    waveBadge:Hide()
+    frame.waveBadge = waveBadge
+
+    -- Speaker name + full wrapping spoken dialogue text
+    local speakerName = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    speakerName:SetShadowColor(0, 0, 0, 1)
+    speakerName:SetShadowOffset(1, -1)
+    speakerName:SetJustifyH("LEFT")
+    speakerName:SetWordWrap(false)
+    speakerName:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + PORTRAIT_SIZE + 10, -12)
+    frame.speakerName = speakerName
+
+    local speechText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    speechText:SetShadowColor(0, 0, 0, 1)
+    speechText:SetShadowOffset(1, -1)
+    speechText:SetJustifyH("LEFT")
+    speechText:SetJustifyV("TOP")
+    speechText:SetWordWrap(true)
+    speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + PORTRAIT_SIZE + 10, -29)
+    frame.speechText = speechText
+    frame.summary = speechText
+
+    -- Hairline fading gold divider between header band and option cards
+    local divider = CreateFrame("Frame", nil, frame)
+    divider:SetHeight(1)
+    divider.left = divider:CreateTexture(nil, "ARTWORK")
+    divider.right = divider:CreateTexture(nil, "ARTWORK")
+    if divider.left.SetTexture then divider.left:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    if divider.right.SetTexture then divider.right:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    divider.left:SetPoint("TOPLEFT")
+    divider.left:SetPoint("BOTTOMRIGHT", divider, "BOTTOM")
+    divider.right:SetPoint("TOPRIGHT")
+    divider.right:SetPoint("BOTTOMLEFT", divider, "BOTTOM")
+    divider:Hide()
+    frame.headerDivider = divider
+
+    local footer = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    footer:SetShadowColor(0, 0, 0, 1)
+    footer:SetShadowOffset(1, -1)
+    footer:SetJustifyH("LEFT")
+    footer:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, 8)
+    footer:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -12, 8)
+    footer:SetText("Click an option or answer by voice")
+    footer:Hide()
+    frame.footer = footer
+
+    -- Side-wing options drawer: unfolds gracefully out of the RIGHT edge of
+    -- Squancher's speech bubble when propositions/choices are offered.
+    local optFrame = CreateFrame("Frame", "SquancherCompanionOptionsDrawer", _G.UIParent)
+    optFrame:SetFrameStrata("MEDIUM")
+    optFrame:SetFrameLevel(math.max(1, (frame:GetFrameLevel() or 2) - 1))
+    optFrame:SetClampedToScreen(true)
+    optFrame:EnableMouse(true)
+    optFrame:Hide()
+
+    local optFill = optFrame:CreateTexture(nil, "BACKGROUND", nil, -8)
+    if skin and skin.Panel and skin.StylePanelBackground then
+        local optBorder = skin:Panel(optFrame, "compact", 0)
+        skin:StylePanelBackground(optFill, optBorder)
+        optFrame.border = optBorder
+    else
+        optFill:SetColorTexture(0.055, 0.055, 0.055, 0.72)
+        optFill:SetAllPoints(optFrame)
+    end
+    optFrame.fill = optFill
+
+    local optHeader = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    optHeader:SetShadowColor(0, 0, 0, 1)
+    optHeader:SetShadowOffset(1, -1)
+    optHeader:SetJustifyH("LEFT")
+    optHeader:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 10, -9)
+    optHeader:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -10, -9)
+    optHeader:SetText("Options")
+    optFrame.headerLabel = optHeader
+
+    local optDiv = CreateFrame("Frame", nil, optFrame)
+    optDiv:SetHeight(1)
+    optDiv.left = optDiv:CreateTexture(nil, "ARTWORK")
+    optDiv.right = optDiv:CreateTexture(nil, "ARTWORK")
+    if optDiv.left.SetTexture then optDiv.left:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    if optDiv.right.SetTexture then optDiv.right:SetTexture([[Interface\Buttons\WHITE8X8]]) end
+    optDiv.left:SetPoint("TOPLEFT")
+    optDiv.left:SetPoint("BOTTOMRIGHT", optDiv, "BOTTOM")
+    optDiv.right:SetPoint("TOPRIGHT")
+    optDiv.right:SetPoint("BOTTOMLEFT", optDiv, "BOTTOM")
+    optFrame.headerDivider = optDiv
+
+    local optFooter = optFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    optFooter:SetShadowColor(0, 0, 0, 1)
+    optFooter:SetShadowOffset(1, -1)
+    optFooter:SetJustifyH("LEFT")
+    optFooter:SetPoint("BOTTOMLEFT", optFrame, "BOTTOMLEFT", 10, 7)
+    optFooter:SetPoint("BOTTOMRIGHT", optFrame, "BOTTOMRIGHT", -10, 7)
+    optFooter:SetText("Click an option or answer by voice")
+    optFrame.footer = optFooter
+
+    optFrame:SetScript("OnEnter", function()
+        companionSpeech.mouseOver = true
+    end)
+    optFrame:SetScript("OnLeave", function()
+        companionSpeech.mouseOver = false
+    end)
+
+    for i = 1, MAX_OPTIONS do
+        optionCards[i] = createOptionCard(optFrame, i)
+    end
+    companionOptionsFrame = optFrame
+
+    frame:SetScript("OnShow", function()
+        if not suppressOnShowRefresh then
+            refreshPortraitModel()
+        end
+    end)
+
+    frame:SetScript("OnHide", function(self)
+        self:SetScript("OnUpdate", nil)
+        if companionOptionsFrame and companionOptionsFrame:IsShown() then
+            if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+                ns.DrawerMotion:CancelClose(companionOptionsFrame)
+            end
+            companionOptionsFrame:SetAlpha(1)
+            companionOptionsFrame:Hide()
+        end
+        local wasTalking = companionSpeech.active
+        abortActiveCompanionReq(true)
+        companionSpeech.active = false
+        companionSpeech.nativeBound = false
+        companionSpeech.awaitingNativeStart = false
+        companionSpeech.awaitingSegmentStart = false
+        companionSpeech.nativeStartDeadline = 0
+        companionSpeech.estimatedDuration = 0
+        companionSpeech.segments = nil
+        companionSpeech.segmentIndex = 0
+        companionSpeech.panelId = nil
+        companionSpeech.wantFollowUp = false
+        companionSpeech.autoHide = false
+        companionSpeech.closing = false
+        companionSpeech.mouseOver = false
+        companionSpeech.lingerElapsed = 0
+        companionSpeech.lingerLimit = AUTOHIDE_LINGER
+        companionSpeech.fadeElapsed = 0
+        companionSpeech.waveAlpha = 0
+        if wasTalking and self.portraitModel and self.portraitModel.SetAnimation then
+            pcall(self.portraitModel.SetAnimation, self.portraitModel, ANIM_IDLE)
+        end
+        if self.waveBadge then
+            self.waveBadge:SetAlpha(0)
+            self.waveBadge:Hide()
+        end
+        self:SetAlpha(1)
+        setModelAlpha(1)
+        if voiceFrame and voiceFrame:IsShown() then
+            layoutVoiceBar()
+        end
+    end)
+
+    frame:SetScript("OnEnter", function()
+        companionSpeech.mouseOver = true
+    end)
+    frame:SetScript("OnLeave", function()
+        companionSpeech.mouseOver = false
+    end)
+
+    companionFrame = frame
+    styleCompanionTheme()
+    return frame
+end
+
+layoutCompanionDrawer = function()
+    local frame = companionFrame
+    if not frame or not currentSpec then return nil, 0 end
+    ensureChatHooks()
+
+    local target = getChatAnchor()
+    local anchor, width = placeAboveTarget(frame, target, 0)
+    local textLeft = 12 + PORTRAIT_SIZE + 10
+
+    -- Speaker name + spoken dialogue text beside the 62x62 portrait
+    local speaker = trim(tostring(currentSpec.speaker or ""))
+    if speaker == "" then
+        speaker = (_G.UnitName and safeStr(_G.UnitName("player"))) or "Companion"
+    end
+    frame.speakerName:SetWidth(math.max(90, width - textLeft - 32))
+    frame.speakerName:SetText(speaker)
+    local speakerH = math.max(13, math.ceil(frame.speakerName:GetStringHeight() or 13))
+
+    local speechTopOffset = math.max(15, speakerH) + 3
+    frame.speechText:ClearAllPoints()
+    frame.speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", textLeft, -(12 + speechTopOffset))
+
+    local dialogueText = resolveDialogueText(currentSpec)
+    local textH = 0
+    if dialogueText ~= "" then
+        frame.speechText:SetWidth(math.max(110, width - textLeft - 14))
+        frame.speechText:SetText(dialogueText)
+        frame.speechText:Show()
+        textH = math.max(12, math.ceil(frame.speechText:GetStringHeight() or 12))
+    else
+        frame.speechText:SetText("")
+        frame.speechText:Hide()
+    end
+
+    -- Speech bubble stays sleek and compact above chat; options slide out to its right.
+    local headerH = math.max(64, math.max(speakerH + textH + 8, speechTopOffset + textH + 4))
+    local screenH = (_G.UIParent and _G.UIParent:GetHeight()) or 720
+    local speechH = clamp(12 + headerH + 10, 86, math.max(200, screenH * 0.42))
+    frame.headerDivider:Hide()
+    frame.footer:Hide()
+    frame:SetHeight(speechH)
+
+    -- Option cards live inside the right-side companionOptionsFrame wing.
+    local options = type(currentSpec.options) == "table" and currentSpec.options or {}
+    local shownCount = 0
+    for i = 1, MAX_OPTIONS do
+        if type(options[i]) == "table" then
+            shownCount = shownCount + 1
+        end
+    end
+
+    local optFrame = companionOptionsFrame
+    if optFrame then
+        if shownCount > 0 then
+            local optW = clamp(math.floor(width * 0.84), 248, 330)
+            local innerW = math.max(180, optW - 20)
+            local optTitle = trim(tostring(currentSpec.title or "Choices"))
+            if optTitle == "" or string.lower(optTitle) == string.lower(speaker) then
+                optTitle = "Choices"
+            end
+            if #optTitle > 34 then optTitle = string.sub(optTitle, 1, 31) .. "..." end
+            optFrame.headerLabel:SetWidth(innerW)
+            optFrame.headerLabel:SetText(optTitle)
+            local hdrH = math.max(12, math.ceil(optFrame.headerLabel:GetStringHeight() or 12))
+
+            local divY = 9 + hdrH + 5
+            local divH = 1
+            if _G.PixelUtil and _G.PixelUtil.GetPixelToUIUnitFactor and optFrame.GetEffectiveScale then
+                local okPx, px = pcall(_G.PixelUtil.GetPixelToUIUnitFactor)
+                local scale = safeNum(optFrame:GetEffectiveScale())
+                if okPx and safeNum(px) and scale and scale > 0 then
+                    divH = px / scale
+                end
+            end
+            optFrame.headerDivider:ClearAllPoints()
+            optFrame.headerDivider:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 10, -divY)
+            optFrame.headerDivider:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -10, -divY)
+            optFrame.headerDivider:SetHeight(divH)
+            optFrame.headerDivider:Show()
+
+            local oy = divY + 7
+            local cardSlot = 0
+            for i = 1, MAX_OPTIONS do
+                local card = optionCards[i]
+                if type(options[i]) == "table" then
+                    cardSlot = cardSlot + 1
+                    local opt = options[i]
+                    card.optionData = opt
+                    card.optionIndex = cardSlot
+                    card.badge:SetText("[" .. tostring(opt.id ~= nil and opt.id or cardSlot) .. "]")
+
+                    local tag = opt.tag
+                    if tag == nil then tag = defaultTagForKind(opt.kind) end
+                    tag = trim(tostring(tag or ""))
+                    local rightPad = 8
+                    if tag ~= "" then
+                        card.tagText:SetText(tag)
+                        local tw = math.ceil(card.tagText:GetStringWidth() or 24) + 10
+                        card.tagBg:SetWidth(tw)
+                        card.tagBg:Show()
+                        card.tagText:Show()
+                        rightPad = tw + 14
+                    else
+                        card.tagBg:Hide()
+                        card.tagText:Hide()
+                    end
+
+                    local labelW = math.max(80, innerW - 32 - rightPad)
+                    card.label:SetWidth(labelW)
+                    card.label:SetText(trim(tostring(opt.label or ("Option " .. cardSlot))))
+                    local labelH = math.max(12, math.ceil(card.label:GetStringHeight() or 12))
+
+                    local detailText = trim(tostring(opt.detail or ""))
+                    local detailH = 0
+                    if detailText ~= "" then
+                        card.detail:SetWidth(math.max(80, innerW - 18))
+                        card.detail:SetText(detailText)
+                        card.detail:Show()
+                        detailH = math.max(11, math.ceil(card.detail:GetStringHeight() or 11))
+                    else
+                        card.detail:SetText("")
+                        card.detail:Hide()
+                    end
+
+                    local cardH = math.max(28, 6 + labelH + (detailH > 0 and (2 + detailH) or 0) + 6)
+                    card:ClearAllPoints()
+                    card:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 10, -oy)
+                    card:SetSize(innerW, cardH)
+                    card.hover:Hide()
+                    card:Show()
+                    oy = oy + cardH + 5
+                else
+                    card.optionData = nil
+                    card:Hide()
+                end
+            end
+
+            optFrame.footer:Show()
+            local optH = clamp(oy + 20, math.min(speechH, 86), math.max(240, screenH * 0.58))
+            optFrame:ClearAllPoints()
+            optFrame:SetPoint("TOPLEFT", frame, "TOPRIGHT", 6, 0)
+            optFrame:SetSize(optW, optH)
+        else
+            for i = 1, MAX_OPTIONS do
+                optionCards[i].optionData = nil
+                optionCards[i]:Hide()
+            end
+        end
+    end
+
+    -- Keep voice bar cleanly stacked above if shown
+    if voiceFrame and voiceFrame:IsShown() then
+        layoutVoiceBar()
+    end
+    return anchor, shownCount
+end
+
+function ns:ShowCompanionPanel(specOrJson)
+    local spec, err = decodeSpec(specOrJson)
+    if not spec then return false, err end
+
+    if type(spec.activity) == "table" and ns.CompanionReader and type(ns.CompanionReader.SetActivity) == "function" then
+        pcall(ns.CompanionReader.SetActivity, ns.CompanionReader, spec.activity)
+    end
+
+    local frame = ensureCompanionFrame()
+    if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+        ns.DrawerMotion:CancelClose(frame)
+        if companionOptionsFrame then
+            ns.DrawerMotion:CancelClose(companionOptionsFrame)
+        end
+    end
+    companionSpeech.closing = false
+    local wasShown = frame:IsShown()
+    local optWasShown = companionOptionsFrame ~= nil and companionOptionsFrame:IsShown()
+    local prevSpec = currentSpec
+    local samePanel = wasShown and prevSpec ~= nil and spec.id ~= nil and prevSpec.id == spec.id
+    if wasShown and prevSpec and not samePanel then
+        archiveCompanionSpeechToChat(prevSpec)
+    end
+    currentSpec = spec
+    lastSpec = spec
+    promptLockUntil = 0
+    frame.thinking = false
+
+    local title = trim(tostring(spec.title or "Companion"))
+    if title == "" then title = "Companion" end
+    if #title > 48 then title = string.sub(title, 1, 45) .. "..." end
+    frame.titleSource:SetText(title)
+
+    local hint = trim(tostring(spec.hint or ""))
+    local hintText = hint ~= "" and hint or "Click an option or answer by voice"
+    frame.footer:SetText(hintText)
+    if companionOptionsFrame and companionOptionsFrame.footer then
+        companionOptionsFrame.footer:SetText(hintText)
+    end
+    styleCompanionTheme()
+
+    local anchor, shownCount = layoutCompanionDrawer()
+    startCompanionSpeech(frame, spec, shownCount)
+
+    if not wasShown then
+        suppressOnShowRefresh = true
+        frame:Show()
+        suppressOnShowRefresh = false
+        refreshPortraitModel(spec.portraitUnit)
+        if ns.DrawerMotion and ns.DrawerMotion.Open then
+            ns.DrawerMotion:Open(frame, anchor, frame, "compact")
+        end
+    else
+        local wantUnit = normalizePortraitUnit(spec.portraitUnit)
+        if (not frame.portraitInitialized) or (not samePanel) or frame.portraitUnit ~= wantUnit then
+            refreshPortraitModel(wantUnit)
+        else
+            applyPortraitAnimation()
+        end
+    end
+
+    -- Glide options wing gracefully out of the right edge of Squancher's speech bubble
+    if companionOptionsFrame then
+        if shownCount > 0 then
+            companionOptionsFrame:SetAlpha(1)
+            if not optWasShown or not samePanel then
+                if optWasShown then
+                    companionOptionsFrame:Hide()
+                end
+                companionOptionsFrame:Show()
+                if ns.DrawerMotion and ns.DrawerMotion.Open then
+                    ns.DrawerMotion:Open(
+                        companionOptionsFrame,
+                        frame,
+                        companionOptionsFrame,
+                        "compact",
+                        "right",
+                        wasShown and 0.04 or 0.14
+                    )
+                end
+            end
+        elseif optWasShown then
+            retractOptionsDrawer(false)
+        end
+    end
+
+    if voiceFrame and voiceFrame:IsShown() then
+        layoutVoiceBar()
+    end
+    return true
+end
+
+function ns:CloseCompanionPanel()
+    if companionFrame and companionFrame:IsShown() then
+        startCompanionRetract(companionFrame)
+    end
+end
+
+function ns:ToggleCompanionPanel()
+    if companionFrame and companionFrame:IsShown() then
+        companionFrame:Hide()
+        return false
+    end
+    if lastSpec then
+        return self:ShowCompanionPanel(lastSpec)
+    end
+    chatNotice("No companion panel active. Try /sqcompanion test.")
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Component B: SquancherVoiceBar (Native Chat-Top Player Voice Subtitle Strip)
+-- ---------------------------------------------------------------------------
+
+local CHANNEL_BY_KEY = {
+    general = { key = "general", tag = "General",   chatType = "CHANNEL1",     r = 1.00, g = 0.75, b = 0.75, priority = 0 },
+    trade   = { key = "trade",   tag = "Trade",     chatType = "CHANNEL2",     r = 1.00, g = 0.75, b = 0.55, priority = 0 },
+    say     = { key = "say",     tag = "Say",       chatType = "SAY",          r = 1.00, g = 1.00, b = 1.00, priority = 1 },
+    yell    = { key = "yell",    tag = "Yell",      chatType = "YELL",         r = 1.00, g = 0.25, b = 0.25, priority = 3 },
+    party   = { key = "party",   tag = "Party",     chatType = "PARTY",        r = 0.67, g = 0.67, b = 1.00, priority = 1 },
+    raid    = { key = "raid",    tag = "Raid",      chatType = "RAID",         r = 1.00, g = 0.50, b = 0.00, priority = 1 },
+    lead    = { key = "lead",    tag = "Raid Lead", chatType = "RAID_LEADER",  r = 1.00, g = 0.28, b = 0.04, priority = 2 },
+    warning = { key = "warning", tag = "Warning",   chatType = "RAID_WARNING", r = 1.00, g = 0.28, b = 0.00, priority = 2 },
+    whisper = { key = "whisper", tag = "Whisper",   chatType = "WHISPER",      r = 1.00, g = 0.50, b = 1.00, priority = 4 },
+    guild   = { key = "guild",   tag = "Guild",     chatType = "GUILD",        r = 0.25, g = 1.00, b = 0.25, priority = 1 },
+    emote   = { key = "emote",   tag = "Emote",     chatType = "EMOTE",        r = 1.00, g = 0.62, b = 0.25, priority = 1 },
+}
+
+local CHANNEL_ORDER = {
+    "general", "trade", "say", "yell", "party", "raid", "lead", "warning", "whisper", "guild", "emote",
+}
+
+local CHAT_EVENT_LIST = {
+    "CHAT_MSG_CHANNEL",
+    "CHAT_MSG_SAY",
+    "CHAT_MSG_YELL",
+    "CHAT_MSG_PARTY",
+    "CHAT_MSG_PARTY_LEADER",
+    "CHAT_MSG_RAID",
+    "CHAT_MSG_RAID_LEADER",
+    "CHAT_MSG_RAID_WARNING",
+    "CHAT_MSG_INSTANCE_CHAT",
+    "CHAT_MSG_INSTANCE_CHAT_LEADER",
+    "CHAT_MSG_WHISPER",
+    "CHAT_MSG_GUILD",
+    "CHAT_MSG_EMOTE",
+}
+
+local CHAT_EVENT_KIND = {
+    CHAT_MSG_CHANNEL              = "channel",
+    CHAT_MSG_SAY                  = "say",
+    CHAT_MSG_YELL                 = "yell",
+    CHAT_MSG_PARTY                = "party",
+    CHAT_MSG_PARTY_LEADER         = "party",
+    CHAT_MSG_RAID                 = "raid",
+    CHAT_MSG_RAID_LEADER          = "lead",
+    CHAT_MSG_RAID_WARNING         = "warning",
+    CHAT_MSG_INSTANCE_CHAT        = "instance",
+    CHAT_MSG_INSTANCE_CHAT_LEADER = "instanceLead",
+    CHAT_MSG_WHISPER              = "whisper",
+    CHAT_MSG_GUILD                = "guild",
+    CHAT_MSG_EMOTE                = "emote",
+}
+
+local TTS_UPDATE_FINE = { [0] = true, [6] = true, [9] = true }
+
+local mutedSpeakers = {} -- guid or lowercase short name -> lowercase short name or true
+local speakerQueues = {} -- [speakerKey] = { key = speakerKey, items = { line, ... } }
+local speakerCache = {}  -- [guid] = { guid, name, short, race, sex, classFile }
+local speakerByName = {} -- [lowerShort] = same entry
+local speakerCacheCount = 0
+local checkedBlizzTts = false
+local pumpingQueue = false
+local pumpQueueAgain = false
+
+local voiceState = {
+    current = nil,
+    elapsed = 0,
+    speakDuration = 3.0,
+    totalDuration = 4.0,
+    nativeBound = false,
+    nativeFinishedAt = nil,
+    nativeMaxTimeout = NATIVE_CHAT_MAX_TIMEOUT,
+    lastSaidCount = -1,
+    showingLoading = false,
+}
+
+local function channelPriority(key)
+    local meta = CHANNEL_BY_KEY[key]
+    return meta and meta.priority or 1
+end
+
+local function isLeadOrWarning(key)
+    return key == "lead" or key == "warning"
+end
+
+local function getChannelEnabled(key)
+    local cfg = ensureVoiceConfig()
+    if cfg.channels[key] ~= nil then
+        return cfg.channels[key] == true
+    end
+    return VOICE_CHANNEL_DEFAULTS[key] == true
+end
+
+local function toggleChannelEnabled(key)
+    local cfg = ensureVoiceConfig()
+    local nextVal = not getChannelEnabled(key)
+    cfg.channels[key] = nextVal
+    return nextVal
+end
+
+local function totalQueuedCount()
+    local total = 0
+    for _, q in pairs(speakerQueues) do
+        total = total + #q.items
+    end
+    return total
+end
+
+local function updateQueueBadge()
+    if not (voiceFrame and voiceFrame.queueBadge) then return end
+    local count = totalQueuedCount()
+    if count > 0 then
+        voiceFrame.queueBadge:SetText("+" .. tostring(count))
+        voiceFrame.queueBadge:Show()
+    else
+        voiceFrame.queueBadge:SetText("")
+        voiceFrame.queueBadge:Hide()
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Expanded session speaker race/gender/class cache
+-- ---------------------------------------------------------------------------
+
+local function recordSpeakerCache(guid, name, classFile, race, sex)
+    local cleanGuid = safeStr(guid)
+    local short = shortSpeakerName(name)
+    local lowerName = (short ~= "") and string.lower(short) or nil
+    if not cleanGuid and not lowerName then return nil end
+
+    local entry = (cleanGuid and speakerCache[cleanGuid]) or (lowerName and speakerByName[lowerName])
+    if not entry then
+        if speakerCacheCount >= 512 then
+            speakerCache = {}
+            speakerByName = {}
+            speakerCacheCount = 0
+        end
+        entry = {}
+        speakerCacheCount = speakerCacheCount + 1
+    end
+    if cleanGuid and cleanGuid ~= "" then
+        entry.guid = cleanGuid
+        speakerCache[cleanGuid] = entry
+    end
+    if short ~= "" then
+        entry.short = short
+        entry.name = name
+        speakerByName[lowerName] = entry
+    end
+    if safeStr(classFile) and classFile ~= "" then entry.classFile = classFile end
+    if safeStr(race) and race ~= "" then entry.race = race end
+    local numSex = safeNum(sex)
+    if numSex == 2 or numSex == 3 then entry.sex = numSex end
+    return entry
+end
+
+local function cacheUnitSpeaker(unit)
+    if not (_G.UnitExists and _G.UnitExists(unit)) then return end
+    if _G.UnitIsPlayer then
+        local okP, isPlayer = pcall(_G.UnitIsPlayer, unit)
+        if not okP or not isPlayer then return end
+    end
+    local guid = _G.UnitGUID and safeStr(_G.UnitGUID(unit)) or nil
+    local name = _G.UnitName and safeStr(_G.UnitName(unit)) or nil
+    local engRace = nil
+    if _G.UnitRace then
+        local okR, _, rFile = pcall(_G.UnitRace, unit)
+        if okR then engRace = safeStr(rFile) end
+    end
+    local engClass = nil
+    if _G.UnitClass then
+        local okC, _, cFile = pcall(_G.UnitClass, unit)
+        if okC then engClass = safeStr(cFile) end
+    end
+    local sex = nil
+    if _G.UnitSex then
+        local okS, s = pcall(_G.UnitSex, unit)
+        if okS then sex = safeNum(s) end
+    end
+    recordSpeakerCache(guid, name, engClass, engRace, sex)
+end
+
+local function cacheGroupRoster()
+    cacheUnitSpeaker("player")
+    if _G.IsInRaid and _G.IsInRaid() then
+        for i = 1, 40 do
+            cacheUnitSpeaker("raid" .. i)
+        end
+    else
+        for i = 1, 4 do
+            cacheUnitSpeaker("party" .. i)
+        end
+    end
+end
+
+local function resolveSpeakerMeta(guid, speakerName, classFile, chanMeta, explicitColor)
+    local r, g, b
+    if type(explicitColor) == "table" and tonumber(explicitColor.r or explicitColor[1]) then
+        r = tonumber(explicitColor.r or explicitColor[1])
+        g = tonumber(explicitColor.g or explicitColor[2]) or 0.9
+        b = tonumber(explicitColor.b or explicitColor[3]) or 0.86
+    end
+
+    local cleanGuid = safeStr(guid)
+    local short = shortSpeakerName(speakerName)
+    local lowerName = (short ~= "") and string.lower(short) or nil
+    local cached = (cleanGuid and speakerCache[cleanGuid]) or (lowerName and speakerByName[lowerName])
+
+    local resolvedClass = safeStr(classFile) or (cached and cached.classFile) or nil
+    local resolvedRace = (cached and cached.race) or nil
+    local resolvedSex = (cached and cached.sex) or nil
+
+    if cleanGuid and cleanGuid ~= "" and (not resolvedClass or not resolvedRace or not resolvedSex)
+        and type(_G.GetPlayerInfoByGUID) == "function" then
+        local ok, _, engClass, _, engRace, rawSex = pcall(_G.GetPlayerInfoByGUID, cleanGuid)
+        if ok then
+            resolvedClass = resolvedClass or safeStr(engClass)
+            resolvedRace = resolvedRace or safeStr(engRace)
+            local s = safeNum(rawSex)
+            if (s == 2 or s == 3) and not resolvedSex then
+                resolvedSex = s
+            end
+        end
+    end
+
+    if cleanGuid or lowerName then
+        recordSpeakerCache(cleanGuid, short ~= "" and short or speakerName, resolvedClass, resolvedRace, resolvedSex)
+    end
+
+    if not r and resolvedClass and resolvedClass ~= "" then
+        local cc = (_G.C_ClassColor and _G.C_ClassColor.GetClassColor and _G.C_ClassColor.GetClassColor(resolvedClass))
+            or (_G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[resolvedClass])
+        if cc and safeNum(cc.r) and safeNum(cc.g) and safeNum(cc.b) then
+            r, g, b = cc.r, cc.g, cc.b
+        end
+    end
+
+    if not r then
+        local cti = chanMeta and chanMeta.chatType and _G.ChatTypeInfo and _G.ChatTypeInfo[chanMeta.chatType]
+        if cti and safeNum(cti.r) and safeNum(cti.g) and safeNum(cti.b) then
+            r, g, b = cti.r, cti.g, cti.b
+        elseif chanMeta then
+            r, g, b = chanMeta.r, chanMeta.g, chanMeta.b
+        else
+            r, g, b = rimRGB()
+        end
+    end
+
+    return r, g, b, resolvedClass, resolvedRace, resolvedSex
+end
+
+local function speaksLanguage(language)
+    if language == nil or isSecret(language) or language == "" then return true end
+    if not (type(_G.GetNumLanguages) == "function" and type(_G.GetLanguageByIndex) == "function") then
+        return true
+    end
+    local okN, num = pcall(_G.GetNumLanguages)
+    if not okN or type(num) ~= "number" or num <= 0 then return true end
+    for i = 1, num do
+        local okL, lang = pcall(_G.GetLanguageByIndex, i)
+        if okL and lang == language then return true end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Subtitle bar visuals, word-by-word highlight & controls
+-- ---------------------------------------------------------------------------
+
+local function paintWords(words, saidCount)
+    local count = #words
+    if count == 0 then return "" end
+    if saidCount <= 0 then
+        return UPCOMING_COLOR .. table.concat(words, " ") .. "|r"
+    end
+    if saidCount >= count then
+        return SAID_COLOR .. table.concat(words, " ") .. "|r"
+    end
+    return SAID_COLOR .. table.concat(words, " ", 1, saidCount) .. "|r "
+        .. UPCOMING_COLOR .. table.concat(words, " ", saidCount + 1) .. "|r"
+end
+
+local function setVoiceBarIcon(iconTex, classFile, channelKey)
+    if not iconTex then return end
+    iconTex:SetTexCoord(0, 1, 0, 1)
+    if channelKey == "lead" then
+        iconTex:SetTexture([[Interface\GroupFrame\UI-Group-LeaderIcon]])
+        return
+    elseif channelKey == "warning" then
+        iconTex:SetTexture([[Interface\DialogFrame\UI-Dialog-Icon-AlertNew]])
+        return
+    end
+    local coords = classFile and _G.CLASS_ICON_TCOORDS and _G.CLASS_ICON_TCOORDS[classFile]
+    if coords then
+        iconTex:SetTexture([[Interface\Glues\CharacterCreate\UI-CharacterCreate-Classes]])
+        iconTex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+    else
+        iconTex:SetTexture([[Interface\FriendsFrame\UI-Toast-ChatInviteIcon]])
+    end
+end
+
+local function updateVoiceMuteVisual()
+    if not (voiceFrame and voiceFrame.muteBtn) then return end
+    local enabled = isVoiceEnabled()
+    local rimR, rimG, rimB = rimRGB()
+    local btn = voiceFrame.muteBtn
+    if enabled then
+        btn.label:SetText("V")
+        btn.label:SetTextColor(rimR, rimG, rimB, 0.95)
+    else
+        btn.label:SetText("M")
+        btn.label:SetTextColor(0.85, 0.35, 0.32, 0.95)
+    end
+end
+
+local function styleVoiceTheme()
+    if not voiceFrame then return end
+    local rimR, rimG, rimB = rimRGB()
+    local bR, bG, bB = bodyRGB()
+    local bodyFont = bodyFontPath()
+
+    voiceFrame.speakerText:SetFont(headingFont(10))
+    voiceFrame.channelText:SetFont(bodyFont, 8, "")
+    if voiceFrame.queueBadge then
+        voiceFrame.queueBadge:SetFont(bodyFont, 8, "")
+        voiceFrame.queueBadge:SetTextColor(rimR, rimG, rimB, 0.90)
+    end
+    voiceFrame.bodyText:SetFont(bodyFont, 10, "")
+    voiceFrame.bodyText:SetTextColor(bR, bG, bB, 1)
+
+    for _, barTex in ipairs(voiceFrame.waveBars) do
+        barTex:SetColorTexture(rimR, rimG, rimB, 0.95)
+    end
+    local cur = voiceState.current
+    if cur then
+        voiceFrame.progressBar:SetColorTexture(cur.chanR, cur.chanG, cur.chanB, 0.90)
+    else
+        voiceFrame.progressBar:SetColorTexture(rimR, rimG, rimB, 0.85)
+    end
+    voiceFrame.closeBtn.label:SetFont(bodyFont, 8, "")
+    voiceFrame.closeBtn.label:SetTextColor(bR * 0.75, bG * 0.75, bB * 0.72, 0.9)
+    voiceFrame.muteBtn.label:SetFont(bodyFont, 8, "")
+    updateVoiceMuteVisual()
+end
+
+local function stopVoiceAnim()
+    if voiceFrame then
+        if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+            ns.DrawerMotion:CancelClose(voiceFrame)
+        end
+        voiceFrame:SetScript("OnUpdate", nil)
+        voiceFrame:SetAlpha(1)
+        voiceFrame:Hide()
+    end
+    voiceState.current = nil
+    voiceState.elapsed = 0
+    voiceState.lingerElapsed = 0
+    voiceState.closing = false
+    voiceState.usedDrawerOpen = false
+    voiceState.nativeBound = false
+    voiceState.nativeFinishedAt = nil
+    voiceState.lastSaidCount = -1
+    voiceState.showingLoading = false
+end
+
+local function cancelVoiceRetract()
+    if voiceState.closing then
+        voiceState.closing = false
+        if voiceFrame and ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+            ns.DrawerMotion:CancelClose(voiceFrame)
+        end
+        if voiceFrame then
+            voiceFrame:SetAlpha(1)
+        end
+    end
+end
+
+local function startVoiceRetract(bar, cur)
+    if voiceState.closing then return end
+    if ns.DrawerMotion and ns.DrawerMotion.Close then
+        voiceState.closing = true
+        local anchor = (companionFrame and companionFrame:IsShown()) and companionFrame or getChatAnchor()
+        ns.DrawerMotion:Close(bar, anchor, bar, "compact", function()
+            voiceState.closing = false
+            if cur then cur.done = true end
+            stopVoiceAnim()
+            pumpVoiceQueue()
+        end)
+    else
+        if cur then cur.done = true end
+        stopVoiceAnim()
+        pumpVoiceQueue()
+    end
+end
+
+local function applyVoiceProgressVisuals(bar, cur, prog, speaking, t)
+    local trackW = bar.progressTrack and bar.progressTrack:GetWidth() or 0
+    if trackW > 1 and bar.progressBar then
+        bar.progressBar:SetWidth(math.max(1, trackW * clamp(prog, 0, 1)))
+    end
+    if cur.words and #cur.words > 0 then
+        local said
+        if prog >= 1 then
+            said = #cur.words
+        elseif speaking then
+            said = math.max(1, math.ceil(prog * #cur.words))
+        elseif prog > 0 then
+            said = math.ceil(prog * #cur.words)
+        else
+            said = 0
+        end
+        if said ~= voiceState.lastSaidCount then
+            voiceState.lastSaidCount = said
+            bar.bodyText:SetText(paintWords(cur.words, said))
+        end
+    end
+    if bar.waveBars then
+        for i = 1, 3 do
+            local barTex = bar.waveBars[i]
+            if speaking then
+                local h = 3 + 8 * math.abs(math.sin(t * 7.8 + WAVE_PHASES[i]))
+                barTex:SetHeight(h)
+                barTex:SetAlpha(0.95)
+            else
+                barTex:SetHeight(3)
+                barTex:SetAlpha(0.45)
+            end
+        end
+    end
+end
+
+local function onVoiceUpdate(self, delta)
+    local cur = voiceState.current
+    if not cur then
+        stopVoiceAnim()
+        return
+    end
+    delta = clamp(safeNum(delta) or 0, 0, 0.1)
+    voiceState.elapsed = voiceState.elapsed + delta
+    local t = voiceState.elapsed
+    local now = nowMono()
+
+    if voiceState.nativeBound then
+        if voiceState.nativeFinishedAt == nil then
+            local deadline = cur.req and cur.req.deadline or 0
+            local timedOut = (t >= (voiceState.nativeMaxTimeout or NATIVE_CHAT_MAX_TIMEOUT))
+                or (deadline > 0 and now >= deadline)
+            if timedOut then
+                finishChatLine(cur, "timeout")
+            else
+                if voiceState.usedDrawerOpen or t >= VOICE_FADE_IN then
+                    self:SetAlpha(1)
+                else
+                    self:SetAlpha(clamp(t / VOICE_FADE_IN, 0, 1))
+                end
+                local prog = 0
+                local speaking = false
+                if cur.started then
+                    speaking = true
+                    local dur = math.max(0.25, cur.estimate or voiceState.speakDuration or 2.0)
+                    prog = clamp((now - cur.started) / dur, 0, 0.98)
+                    if voiceState.showingLoading then
+                        voiceState.showingLoading = false
+                        local tag = cur.channelTag
+                        if tag and tag ~= "" then
+                            self.channelText:SetText("[" .. tag .. "]")
+                            self.channelText:SetTextColor(cur.chanR * 0.88, cur.chanG * 0.88, cur.chanB * 0.88, 0.88)
+                        end
+                    end
+                elseif t >= 0.5 and not voiceState.showingLoading then
+                    voiceState.showingLoading = true
+                    self.channelText:SetText("[loading...]")
+                    self.channelText:SetTextColor(0.62, 0.62, 0.62, 0.85)
+                end
+                applyVoiceProgressVisuals(self, cur, prog, speaking, t)
+                return
+            end
+        end
+
+        local hasMore = totalQueuedCount() > 0
+        local hovered = (type(self.IsMouseOver) == "function" and self:IsMouseOver()) or (voiceState.mouseOver == true)
+        if hasMore then
+            cancelVoiceRetract()
+            local sinceEnd = t - (voiceState.nativeFinishedAt or t)
+            if sinceEnd >= VOICE_SWITCH_LINGER then
+                voiceState.current = nil
+                pumpVoiceQueue()
+                return
+            end
+            self:SetAlpha(1)
+        elseif hovered then
+            cancelVoiceRetract()
+            voiceState.lingerElapsed = 0
+            self:SetAlpha(1)
+        elseif not voiceState.closing then
+            voiceState.lingerElapsed = (voiceState.lingerElapsed or 0) + delta
+            if voiceState.lingerElapsed >= VOICE_LINGER then
+                startVoiceRetract(self, cur)
+            else
+                self:SetAlpha(1)
+            end
+        end
+        applyVoiceProgressVisuals(self, cur, 1.0, false, t)
+        return
+    end
+
+    -- Non-native (subtitle-only) timer envelope
+    local speakEnd = VOICE_FADE_IN + voiceState.speakDuration
+    if t < speakEnd then
+        if voiceState.usedDrawerOpen or t >= VOICE_FADE_IN then
+            self:SetAlpha(1)
+        else
+            self:SetAlpha(clamp(t / VOICE_FADE_IN, 0, 1))
+        end
+        local prog = clamp((t - VOICE_FADE_IN) / math.max(0.1, voiceState.speakDuration), 0, 1)
+        applyVoiceProgressVisuals(self, cur, prog, true, t)
+        return
+    end
+
+    local hasMore = totalQueuedCount() > 0
+    local hovered = (type(self.IsMouseOver) == "function" and self:IsMouseOver()) or (voiceState.mouseOver == true)
+    if hasMore then
+        cancelVoiceRetract()
+        if (t - speakEnd) >= VOICE_SWITCH_LINGER then
+            cur.done = true
+            voiceState.current = nil
+            pumpVoiceQueue()
+            return
+        end
+        self:SetAlpha(1)
+    elseif hovered then
+        cancelVoiceRetract()
+        voiceState.lingerElapsed = 0
+        self:SetAlpha(1)
+    elseif not voiceState.closing then
+        voiceState.lingerElapsed = (voiceState.lingerElapsed or 0) + delta
+        if voiceState.lingerElapsed >= VOICE_LINGER then
+            startVoiceRetract(self, cur)
+        else
+            self:SetAlpha(1)
+        end
+    end
+
+    applyVoiceProgressVisuals(self, cur, 1.0, false, t)
+end
+
+local function createMicroButton(parent, labelText, onClick, tooltipText)
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(16, 15)
+    btn:EnableMouse(true)
+    btn:RegisterForClicks("LeftButtonUp")
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetColorTexture(0.03, 0.03, 0.03, 0.72)
+    if ns.DarkSkin and ns.DarkSkin.SmallBox then
+        local rim = ns.DarkSkin:SmallBox(btn)
+        bg:ClearAllPoints()
+        bg:SetAllPoints(rim)
+    else
+        bg:SetAllPoints(btn)
+    end
+    btn.bg = bg
+
+    local hl = btn:CreateTexture(nil, "ARTWORK")
+    hl:SetColorTexture(1, 0.78, 0.42, 0.14)
+    hl:SetAllPoints(bg)
+    hl:Hide()
+    btn.hl = hl
+
+    local lbl = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    lbl:SetShadowColor(0, 0, 0, 1)
+    lbl:SetShadowOffset(1, -1)
+    lbl:SetPoint("CENTER", btn, "CENTER", 0, 0)
+    lbl:SetText(labelText)
+    btn.label = lbl
+
+    btn:SetScript("OnEnter", function(self)
+        self.hl:Show()
+        if tooltipText and _G.GameTooltip then
+            _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            _G.GameTooltip:SetText(tooltipText, 1, 0.85, 0.55)
+            _G.GameTooltip:Show()
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        self.hl:Hide()
+        if _G.GameTooltip then _G.GameTooltip:Hide() end
+    end)
+    btn:SetScript("OnClick", onClick)
+    return btn
+end
+
+-- ---------------------------------------------------------------------------
+-- 3D spatial speaker & camera tracker (/say and /yell via optional bridge)
+-- Packed into a single table to stay well within Lua 5.1's 200-local limit.
+-- ---------------------------------------------------------------------------
+
+local spatial = {
+    MAX_SOURCES = 6,
+    POSE_INTERVAL = 0.066,
+    BUBBLE_DELAY = 0.03,
+    SINGLETON_UNITS = { "target", "mouseover", "focus", "softfriend", "softenemy" },
+    active = {},
+    nextId = 0,
+    epoch = 0,
+    ticker = nil,
+    accum = 0,
+}
+
+function spatial.round(v, places)
+    local n = safeNum(v)
+    if not n then return nil end
+    local mult = 10 ^ (places or 2)
+    if n >= 0 then
+        return math.floor(n * mult + 0.5) / mult
+    end
+    return math.ceil(n * mult - 0.5) / mult
+end
+
+function spatial.unitExists(unit)
+    if not (unit and type(_G.UnitExists) == "function") then return false end
+    local ok, ex = pcall(_G.UnitExists, unit)
+    return ok and not isSecret(ex) and (ex == true or ex == 1)
+end
+
+function spatial.unitIsUnit(u1, u2)
+    if not (u1 and u2 and type(_G.UnitIsUnit) == "function") then return false end
+    local ok, eq = pcall(_G.UnitIsUnit, u1, u2)
+    return ok and not isSecret(eq) and (eq == true or eq == 1)
+end
+
+function spatial.unitWorldPos(unit)
+    if not (unit and type(_G.UnitPosition) == "function") then return nil end
+    local ok, un, uw, uz, umap = pcall(_G.UnitPosition, unit)
+    if not ok then return nil end
+    local n, w = safeNum(un), safeNum(uw)
+    if not (n and w) then return nil end
+    return n, w, safeNum(uz) or 0, safeNum(umap)
+end
+
+function spatial.getListenerPose()
+    local px, py, pz, pmap = spatial.unitWorldPos("player")
+    local f = nil
+    if type(_G.GetPlayerFacing) == "function" then
+        local okF, rawF = pcall(_G.GetPlayerFacing)
+        if okF then f = safeNum(rawF) end
+    end
+    f = f or 0
+
+    local swivel = 0
+    if type(ns.GetCameraSwivelRadians) == "function" then
+        local okSw, rawSw = pcall(ns.GetCameraSwivelRadians, ns)
+        if okSw then swivel = safeNum(rawSw) or 0 end
+    end
+    local yaw = f + swivel
+
+    local zoom = 0
+    if type(_G.GetCameraZoom) == "function" then
+        local okZ, rawZ = pcall(_G.GetCameraZoom)
+        if okZ then zoom = safeNum(rawZ) or 0 end
+    end
+    local side = (zoom < 0.05) and 0 or ((cvarNumber("test_cameraOverShoulder") or 0) * 1.11)
+
+    local cn, cw, cz = nil, nil, nil
+    if px and py then
+        cn = px + 0.5 * math.cos(f) - zoom * math.cos(yaw) + side * math.sin(yaw)
+        cw = py + 0.5 * math.sin(f) - zoom * math.sin(yaw) - side * math.cos(yaw)
+        cz = (pz or 0) + 1.5
+    end
+
+    local indoors = false
+    if type(_G.IsIndoors) == "function" then
+        local okI, vI = pcall(_G.IsIndoors)
+        if okI and not isSecret(vI) and (vI == true or vI == 1) then
+            indoors = true
+        end
+    end
+
+    return {
+        px = px,
+        py = py,
+        pz = pz,
+        map = pmap,
+        cn = cn,
+        cw = cw,
+        cz = cz,
+        cam = (cn and cw and cz) and { spatial.round(cn, 2), spatial.round(cw, 2), spatial.round(cz, 2) } or nil,
+        facing = f,
+        yaw = yaw,
+        yawRounded = spatial.round(yaw, 4),
+        indoors = indoors,
+    }
+end
+
+function spatial.checkUnitMatch(unit, guid, lowerShort)
+    if not spatial.unitExists(unit) or spatial.unitIsUnit(unit, "player") then
+        return false, false
+    end
+    local ug = nil
+    if type(_G.UnitGUID) == "function" then
+        local okG, rawG = pcall(_G.UnitGUID, unit)
+        if okG then ug = safeStr(rawG) end
+    end
+    if guid and guid ~= "" then
+        if ug == guid then
+            return true, false
+        end
+        if ug ~= nil then
+            return false, false
+        end
+    end
+    if lowerShort and lowerShort ~= "" and type(_G.UnitName) == "function" then
+        local okN, rawN = pcall(_G.UnitName, unit)
+        if okN then
+            local short = shortSpeakerName(rawN)
+            if short ~= "" and string.lower(short) == lowerShort then
+                return (not guid or guid == ""), true
+            end
+        end
+    end
+    return false, false
+end
+
+function spatial.resolveUnit(guid, speakerName, hintUnit)
+    local short = shortSpeakerName(speakerName)
+    local lowerShort = (short ~= "") and string.lower(short) or nil
+
+    if hintUnit then
+        local exact, byName = spatial.checkUnitMatch(hintUnit, guid, lowerShort)
+        if exact or byName then
+            return hintUnit
+        end
+    end
+
+    if guid and guid ~= "" and type(_G.UnitTokenFromGUID) == "function" then
+        local okT, rawTok = pcall(_G.UnitTokenFromGUID, guid)
+        local tok = okT and safeStr(rawTok) or nil
+        if tok and tok ~= "" and spatial.unitExists(tok) and not spatial.unitIsUnit(tok, "player") then
+            return tok
+        end
+    end
+
+    local nameFallback = nil
+    local function tryToken(u)
+        local exact, byName = spatial.checkUnitMatch(u, guid, lowerShort)
+        if exact then return u end
+        if byName and not nameFallback then nameFallback = u end
+        return nil
+    end
+
+    for i = 1, #spatial.SINGLETON_UNITS do
+        local hit = tryToken(spatial.SINGLETON_UNITS[i])
+        if hit then return hit end
+    end
+
+    local inRaid = false
+    if type(_G.IsInRaid) == "function" then
+        local okR, r = pcall(_G.IsInRaid)
+        inRaid = okR and not isSecret(r) and (r == true or r == 1)
+    end
+    if inRaid then
+        for i = 1, 40 do
+            local hit = tryToken("raid" .. i)
+            if hit then return hit end
+        end
+    else
+        for i = 1, 4 do
+            local hit = tryToken("party" .. i)
+            if hit then return hit end
+        end
+    end
+
+    for i = 1, 40 do
+        local hit = tryToken("nameplate" .. i)
+        if hit then return hit end
+    end
+
+    return nameFallback
+end
+
+function spatial.measureNameplateDistance(unit)
+    if not (unit and _G.C_NamePlate and type(_G.C_NamePlate.GetNamePlateForUnit) == "function") then
+        return nil
+    end
+    if spatial.unitIsUnit(unit, "target") then
+        return nil
+    end
+    local okP, plate = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
+    if not (okP and type(plate) == "table" and type(plate.GetScale) == "function") then
+        return nil
+    end
+    local okS, rawScale = pcall(plate.GetScale, plate)
+    local scale = okS and safeNum(rawScale) or nil
+    if not scale then return nil end
+
+    local rf = ns.Nameplates and ns.Nameplates.rangefinder
+    if type(rf) == "table" and safeNum(rf.least) and safeNum(rf.far) and rf.far > 1 then
+        local least = rf.least
+        if scale < 0.9999 and scale > least + 0.0001 and (1 - least) > 0.001 then
+            return clamp(rf.far * (1 - scale) / (1 - least), 1, 120)
+        end
+        return nil
+    end
+
+    local maxScale = cvarNumber("nameplateMaxScale") or 1.0
+    local minScale = cvarNumber("nameplateMinScale") or 0.8
+    local maxDist = cvarNumber("nameplateMaxDistance") or 45
+    local minScaleDist = cvarNumber("nameplateMinScaleDistance") or 10
+    local far = math.min(maxDist, 45) - minScaleDist
+    if far > 1 and maxScale > minScale + 0.001 and scale < maxScale - 0.0001 and scale > minScale + 0.0001 then
+        return clamp(far * (maxScale - scale) / (maxScale - minScale), 1, 120)
+    end
+    return nil
+end
+
+function spatial.measureOutOfCombatDistance(unit)
+    if not unit then return nil end
+    if type(_G.InCombatLockdown) == "function" then
+        local okC, inCombat = pcall(_G.InCombatLockdown)
+        if okC and (inCombat == true or inCombat == 1) then
+            return nil
+        end
+    end
+
+    if ns.Range and type(ns.Range.Bracket) == "function" then
+        local okR, minY, maxY = pcall(ns.Range.Bracket, ns.Range, unit)
+        if okR then
+            minY, maxY = safeNum(minY), safeNum(maxY)
+            if minY and maxY then
+                return clamp((minY + maxY) * 0.5, 1, 120)
+            elseif maxY then
+                return clamp(maxY * 0.7, 1, 120)
+            elseif minY then
+                return clamp(minY + 10, 1, 120)
+            end
+        end
+    end
+
+    if type(_G.CheckInteractDistance) == "function" then
+        local ok3, r3 = pcall(_G.CheckInteractDistance, unit, 3)
+        if ok3 and not isSecret(r3) and r3 == true then return 8 end
+        local ok2, r2 = pcall(_G.CheckInteractDistance, unit, 2)
+        if ok2 and not isSecret(r2) and r2 == true then return 11 end
+        local ok4, r4 = pcall(_G.CheckInteractDistance, unit, 4)
+        if ok4 and not isSecret(r4) and r4 == true then return 26 end
+    end
+    return nil
+end
+
+function spatial.isBehindCamera(unit)
+    if not (unit and _G.C_NamePlateManager and type(_G.C_NamePlateManager.IsNamePlateUnitBehindCamera) == "function") then
+        return false
+    end
+    local ok, behind = pcall(_G.C_NamePlateManager.IsNamePlateUnitBehindCamera, unit)
+    return ok and not isSecret(behind) and behind == true
+end
+
+function spatial.collectFontStringText(...)
+    local n = select("#", ...)
+    for i = 1, n do
+        local reg = select(i, ...)
+        if type(reg) == "table" and type(reg.GetObjectType) == "function" then
+            local okT, ot = pcall(reg.GetObjectType, reg)
+            if okT and ot == "FontString" and type(reg.GetText) == "function" then
+                local okS, txt = pcall(reg.GetText, reg)
+                if okS then
+                    local s = safeStr(txt)
+                    if s and s ~= "" then return s end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function spatial.firstRegionText(ok, ...)
+    if not ok then return nil end
+    return spatial.collectFontStringText(...)
+end
+
+function spatial.collectChildText(...)
+    local n = select("#", ...)
+    for i = 1, n do
+        local child = select(i, ...)
+        if type(child) == "table" then
+            if child.String and type(child.String.GetText) == "function" then
+                local ok, txt = pcall(child.String.GetText, child.String)
+                if ok then
+                    local s = safeStr(txt)
+                    if s and s ~= "" then return s end
+                end
+            end
+            if type(child.GetRegions) == "function" then
+                local txt = spatial.firstRegionText(pcall(child.GetRegions, child))
+                if txt then return txt end
+            end
+        end
+    end
+    return nil
+end
+
+function spatial.firstChildText(ok, ...)
+    if not ok then return nil end
+    return spatial.collectChildText(...)
+end
+
+function spatial.getBubbleText(bubble)
+    if type(bubble) ~= "table" then return nil end
+    if bubble.String and type(bubble.String.GetText) == "function" then
+        local ok, txt = pcall(bubble.String.GetText, bubble.String)
+        if ok then
+            local s = safeStr(txt)
+            if s and s ~= "" then return s end
+        end
+    end
+    if type(bubble.GetChildren) == "function" then
+        local txt = spatial.firstChildText(pcall(bubble.GetChildren, bubble))
+        if txt then return txt end
+    end
+    if type(bubble.GetRegions) == "function" then
+        local txt = spatial.firstRegionText(pcall(bubble.GetRegions, bubble))
+        if txt then return txt end
+    end
+    return nil
+end
+
+function spatial.bubbleMatches(bubble, needleRaw, needleClean)
+    if type(bubble) ~= "table" then return false end
+    if type(bubble.IsForbidden) == "function" then
+        local okF, forb = pcall(bubble.IsForbidden, bubble)
+        if not okF or forb == true then return false end
+    end
+    if type(bubble.IsShown) == "function" then
+        local okSh, shown = pcall(bubble.IsShown, bubble)
+        if not okSh or shown ~= true then return false end
+    end
+    local txt = spatial.getBubbleText(bubble)
+    if not txt then return false end
+    if needleRaw ~= "" and trim(txt) == needleRaw then return true end
+    if needleClean ~= "" and stripChatEscapes(txt) == needleClean then return true end
+    return false
+end
+
+function spatial.findBubble(rawMessage, hintBubble)
+    local needleRaw = trim(rawMessage or "")
+    local needleClean = stripChatEscapes(rawMessage or "")
+    if needleRaw == "" and needleClean == "" then return nil end
+
+    if hintBubble and spatial.bubbleMatches(hintBubble, needleRaw, needleClean) then
+        return hintBubble
+    end
+
+    if not (_G.C_ChatBubbles and type(_G.C_ChatBubbles.GetAllChatBubbles) == "function") then
+        return nil
+    end
+    local okB, bubbles = pcall(_G.C_ChatBubbles.GetAllChatBubbles)
+    if not (okB and type(bubbles) == "table") then return nil end
+    for i = 1, #bubbles do
+        local b = bubbles[i]
+        if spatial.bubbleMatches(b, needleRaw, needleClean) then
+            return b
+        end
+    end
+    return nil
+end
+
+function spatial.measureBubbleAngles(bubble)
+    if type(bubble) ~= "table" then return nil, nil end
+    local wf = _G.WorldFrame
+    if not wf then return nil, nil end
+
+    local okBC, bx, by = pcall(bubble.GetCenter, bubble)
+    local okBS, bs = pcall(bubble.GetEffectiveScale, bubble)
+    bx = okBC and safeNum(bx) or nil
+    by = okBC and safeNum(by) or nil
+    bs = okBS and safeNum(bs) or nil
+    if not (bx and by and bs and bs > 0) then
+        ns._chatBubbleMeasurable = false
+        return nil, nil
+    end
+
+    local okWC, wcx, wcy = pcall(wf.GetCenter, wf)
+    local okWH, wh = pcall(wf.GetHeight, wf)
+    local okWS, ws = pcall(wf.GetEffectiveScale, wf)
+    wcx = okWC and safeNum(wcx) or nil
+    wcy = okWC and safeNum(wcy) or nil
+    wh = okWH and safeNum(wh) or nil
+    ws = okWS and safeNum(ws) or nil
+    if not (wcx and wcy and wh and wh > 0 and ws and ws > 0) then
+        return nil, nil
+    end
+
+    local vFovDeg = 0.6263 * (cvarNumber("cameraFov") or 90) + 0.52
+    local halfTan = math.tan(math.rad(vFovDeg) * 0.5)
+    if halfTan <= 1e-6 then return nil, nil end
+    local focal = (wh * ws * 0.5) / halfTan
+    if focal <= 1 then return nil, nil end
+
+    local dx = bx * bs - wcx * ws
+    local dy = by * bs - wcy * ws
+    local az = math.atan2(dx, focal)
+    local el = math.atan2(dy, math.sqrt(focal * focal + dx * dx))
+    ns._chatBubbleMeasurable = true
+    return az, el
+end
+
+function spatial.locateSpeaker(guid, speakerName, rawMessage, channelKey, listener, hintUnit, hintBubble)
+    local unit = spatial.resolveUnit(guid, speakerName, hintUnit)
+
+    -- Tier 1: Exact 3D world coordinates (party/raid/world units when exposed)
+    if unit then
+        local un, uw, uz, umap = spatial.unitWorldPos(unit)
+        if un and uw and (listener.map == nil or umap == nil or umap == listener.map) then
+            local sz = (uz or 0) + 1.5
+            local dist
+            if listener.cn and listener.cw then
+                local dn = un - listener.cn
+                local dw = uw - listener.cw
+                dist = math.sqrt(dn * dn + dw * dw)
+            else
+                dist = (channelKey == "yell") and 38 or 10
+            end
+            return {
+                tier = 1,
+                pos = { spatial.round(un, 2), spatial.round(uw, 2), spatial.round(sz, 2) },
+                dist = spatial.round(dist, 2),
+                unit = unit,
+            }
+        end
+    end
+
+    -- Tier 2: Non-grouped stranger / indoor fallback (nameplate scale + range + chat bubble angles)
+    local bubble = spatial.findBubble(rawMessage, hintBubble)
+    local az, el = nil, nil
+    if bubble then
+        az, el = spatial.measureBubbleAngles(bubble)
+    end
+    local behind = unit and spatial.isBehindCamera(unit) or false
+    local dist = nil
+    if unit then
+        dist = spatial.measureNameplateDistance(unit) or spatial.measureOutOfCombatDistance(unit)
+    end
+    if unit or bubble or dist or az then
+        return {
+            tier = 2,
+            dist = spatial.round(dist or ((channelKey == "yell") and 38 or 10), 2),
+            az = az and spatial.round(az, 4) or nil,
+            el = el and spatial.round(el, 4) or nil,
+            behind = behind or nil,
+            unit = unit,
+            bubble = bubble,
+        }
+    end
+
+    -- Tier 3: Channel prior only (no unit token and no chat bubble)
+    return {
+        tier = 3,
+        dist = (channelKey == "yell") and 45 or 10,
+    }
+end
+
+function spatial.estimateDuration(item)
+    if item.duration and item.duration > 0 then
+        return item.duration
+    end
+    local chars = item.chars or #(item.speakText or item.text or "")
+    local cps = (item.voice and voiceCpsByTag[item.voice]) or VOICE_DEFAULT_CPS
+    return clamp(chars / cps, 1.2, 14.0)
+end
+
+function spatial.fireControl(evt)
+    if type(bridge.onSpatialControl) == "function" then
+        pcall(bridge.onSpatialControl, evt)
+    end
+end
+
+function spatial.stopTicker()
+    spatial.accum = 0
+    if spatial.ticker then
+        spatial.ticker:SetScript("OnUpdate", nil)
+    end
+end
+
+function spatial.onPoseTick(_, elapsed)
+    spatial.accum = spatial.accum + clamp(safeNum(elapsed) or 0, 0, 0.25)
+    if spatial.accum < spatial.POSE_INTERVAL then return end
+    spatial.accum = 0
+
+    local now = nowMono()
+    for i = #spatial.active, 1, -1 do
+        if now >= (spatial.active[i].expiresAt or 0) then
+            table.remove(spatial.active, i)
+        end
+    end
+
+    if #spatial.active == 0 or type(bridge.onSpatialPose) ~= "function" then
+        spatial.stopTicker()
+        return
+    end
+
+    -- Avoid competing with an active companion utterance or unclaimed native SAPI5 slot.
+    if isCompanionNativeBusy() or #ttsPending > 0 then
+        return
+    end
+
+    local listener = spatial.getListenerPose()
+    local sources = {}
+    for i = 1, #spatial.active do
+        local src = spatial.active[i]
+        local loc = spatial.locateSpeaker(src.guid, src.speaker, src.rawMessage, src.channelKey, listener, src.unit, src.bubble)
+        src.unit = loc.unit
+        src.bubble = loc.bubble
+        sources[#sources + 1] = {
+            id = src.id,
+            tier = loc.tier,
+            pos = loc.pos,
+            dist = loc.dist,
+            az = loc.az,
+            el = loc.el,
+            behind = loc.behind,
+        }
+    end
+
+    pcall(bridge.onSpatialPose, {
+        op = "pose",
+        cam = listener.cam,
+        yaw = listener.yawRounded,
+        indoors = listener.indoors,
+        sources = sources,
+    })
+end
+
+function spatial.startTicker()
+    if #spatial.active == 0 then return end
+    if not spatial.ticker then
+        spatial.ticker = CreateFrame("Frame")
+    end
+    spatial.accum = 0
+    spatial.ticker:SetScript("OnUpdate", spatial.onPoseTick)
+end
+
+function spatial.removeById(id)
+    if id == nil then return false end
+    local removed = false
+    for i = #spatial.active, 1, -1 do
+        if spatial.active[i].id == id then
+            table.remove(spatial.active, i)
+            removed = true
+        end
+    end
+    if #spatial.active == 0 then
+        spatial.stopTicker()
+    end
+    return removed
+end
+
+function spatial.removeBySpeaker(guid, lowerName)
+    local stoppedIds = {}
+    for i = #spatial.active, 1, -1 do
+        local src = spatial.active[i]
+        if (guid and src.guid == guid)
+            or (lowerName and src.speaker and string.lower(src.speaker) == lowerName) then
+            table.remove(spatial.active, i)
+            stoppedIds[src.id] = true
+            spatial.fireControl({ op = "skip", id = src.id, speaker = src.speaker, guid = src.guid })
+        end
+    end
+    if #spatial.active == 0 then
+        spatial.stopTicker()
+    end
+    return stoppedIds
+end
+
+function spatial.stopAll(forceSend)
+    local hadActive = (#spatial.active > 0)
+    spatial.epoch = spatial.epoch + 1
+    for i = #spatial.active, 1, -1 do
+        spatial.active[i] = nil
+    end
+    spatial.stopTicker()
+    if hadActive or forceSend then
+        spatial.fireControl({ op = "stop" })
+    end
+end
+
+function spatial.dispatch(item, retriesLeft)
+    if not item or item.done or item.spatialStopped then return end
+    if item.spatialEpoch ~= spatial.epoch then return end
+    if not isVoiceEnabled() or isCompanionNativeBusy() then return end
+    if type(bridge.onSpatialSpeak) ~= "function" then return end
+
+    local lowerSp = item.speaker and string.lower(item.speaker) or nil
+    if (item.guid and mutedSpeakers[item.guid]) or (lowerSp and mutedSpeakers[lowerSp]) then
+        return
+    end
+
+    if #ttsPending > 0 and (retriesLeft or 0) > 0 and _G.C_Timer and type(_G.C_Timer.After) == "function" then
+        _G.C_Timer.After(0.05, function()
+            spatial.dispatch(item, retriesLeft - 1)
+        end)
+        return
+    end
+
+    local vol = computeVoiceVolume(item.channelKey or "say")
+    if vol <= 0 then return end
+    if type(item.speakText) ~= "string" or item.speakText == "" then return end
+
+    local listener = spatial.getListenerPose()
+    local loc = spatial.locateSpeaker(item.guid, item.speaker, item.rawMessage, item.channelKey, listener, nil, nil)
+
+    local id = item.spatialId
+    if not id then
+        spatial.nextId = spatial.nextId + 1
+        id = spatial.nextId
+        item.spatialId = id
+    end
+
+    local now = nowMono()
+    local estDur = spatial.estimateDuration(item)
+    while #spatial.active >= spatial.MAX_SOURCES do
+        table.remove(spatial.active, 1)
+    end
+    spatial.active[#spatial.active + 1] = {
+        id = id,
+        unit = loc.unit,
+        bubble = loc.bubble,
+        guid = item.guid,
+        speaker = item.speaker,
+        rawMessage = item.rawMessage,
+        channelKey = item.channelKey,
+        expiresAt = now + estDur + 2.5,
+    }
+    spatial.startTicker()
+
+    pcall(bridge.onSpatialSpeak, {
+        op = "speak",
+        id = id,
+        speaker = item.speaker,
+        guid = item.guid,
+        channel = item.channelKey,
+        voice = item.voice,
+        text = item.speakText,
+        vol = vol,
+        cam = listener.cam,
+        yaw = listener.yawRounded,
+        indoors = listener.indoors,
+        tier = loc.tier,
+        pos = loc.pos,
+        dist = loc.dist,
+        az = loc.az,
+        el = loc.el,
+        behind = loc.behind,
+    })
+end
+
+function spatial.schedule(item)
+    if not item or item.spatialDispatched or item.done or item.spatialStopped then return end
+    item.spatialDispatched = true
+    item.spatialPending = false
+    item.spatialEpoch = spatial.epoch
+    if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+        _G.C_Timer.After(spatial.BUBBLE_DELAY, function()
+            spatial.dispatch(item, 3)
+        end)
+    else
+        spatial.dispatch(item, 0)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Queue control: finish, race-free skip, mute, stop all
+-- ---------------------------------------------------------------------------
+
+finishChatLine = function(line, reason)
+    if not line or line.done then return end
+    line.done = true
+    local now = nowMono()
+
+    if reason == "finished" and line.started and line.chars and line.chars >= 20 and line.voice then
+        local secs = now - line.started
+        if secs > 0.5 then
+            local cps = clamp(line.chars / secs, 6.0, 30.0)
+            local known = voiceCpsByTag[line.voice]
+            voiceCpsByTag[line.voice] = known and (known * 0.6 + cps * 0.4) or cps
+        end
+    end
+
+    if line.req then
+        line.req.done = true
+        removeFromList(ttsPending, line.req)
+        if activeTtsReq == line.req then
+            activeTtsReq = nil
+        end
+    end
+
+    if voiceState.current == line then
+        if reason == "skipped" then
+            stopVoiceAnim()
+        else
+            voiceState.nativeFinishedAt = voiceState.elapsed
+            if voiceFrame then
+                applyVoiceProgressVisuals(voiceFrame, line, 1.0, false, voiceState.elapsed)
+            end
+        end
+    end
+end
+
+stopDueChatSkip = function()
+    local cur = voiceState.current
+    local req = cur and cur.req
+    if not (req and req.kind == "chat" and req.skip and not req.done and req.utteranceId ~= nil) then
+        return false
+    end
+    if #ttsPending > 0 then
+        return false
+    end
+    local stopped = callNativeStopSpeaking()
+    if not stopped then
+        req.skip = false
+        return false
+    end
+    voiceHoldUntil = nowMono() + VOICE_SKIP_HOLD
+    finishChatLine(cur, "skipped")
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(VOICE_SKIP_HOLD + 0.02, function()
+            pumpVoiceQueue()
+        end)
+    end
+    return true
+end
+
+local function toggleVoiceEnabled()
+    local nextState = not isVoiceEnabled()
+    setVoiceEnabled(nextState)
+    updateVoiceMuteVisual()
+    if not nextState then
+        stopAllVoice(false, false)
+    end
+    fireVoiceControl({ action = "toggle", enabled = nextState })
+    chatNotice("Player voice subtitles " .. (nextState and "enabled." or "muted."))
+    return nextState
+end
+
+local function skipCurrentVoice(notify)
+    local cur = voiceState.current
+    if not cur then
+        pumpVoiceQueue()
+        return
+    end
+    if notify then
+        fireVoiceControl({ action = "skip", speaker = cur.speaker, guid = cur.guid })
+    end
+    if cur.spatialId and not cur.spatialStopped then
+        cur.spatialStopped = true
+        spatial.removeById(cur.spatialId)
+        spatial.fireControl({ op = "skip", id = cur.spatialId, speaker = cur.speaker, guid = cur.guid })
+    end
+    if voiceState.nativeBound and cur.req and not cur.req.done and voiceState.nativeFinishedAt == nil then
+        cur.req.skip = true
+        stopDueChatSkip()
+        return
+    end
+    cur.done = true
+    stopVoiceAnim()
+    pumpVoiceQueue()
+end
+
+local function dropSpeakerFromQueues(guid, lowerName)
+    for key, q in pairs(speakerQueues) do
+        for i = #q.items, 1, -1 do
+            local item = q.items[i]
+            if (guid and item.guid == guid)
+                or (lowerName and item.speaker and string.lower(item.speaker) == lowerName) then
+                table.remove(q.items, i)
+            end
+        end
+        if #q.items == 0 then
+            speakerQueues[key] = nil
+        end
+    end
+    updateQueueBadge()
+end
+
+local function muteSpeaker(speakerName, guid)
+    local short = shortSpeakerName(speakerName)
+    local lowerName = (short ~= "") and string.lower(short) or nil
+    local cleanGuid = safeStr(guid)
+    if not lowerName and not cleanGuid then return false end
+
+    if cleanGuid and cleanGuid ~= "" then
+        mutedSpeakers[cleanGuid] = lowerName or true
+    end
+    if lowerName then
+        mutedSpeakers[lowerName] = lowerName
+        local cached = speakerByName[lowerName]
+        if cached and cached.guid then
+            mutedSpeakers[cached.guid] = lowerName
+            cleanGuid = cleanGuid or cached.guid
+        end
+    end
+
+    dropSpeakerFromQueues(cleanGuid, lowerName)
+    local stoppedSpatial = spatial.removeBySpeaker(cleanGuid, lowerName)
+
+    local cur = voiceState.current
+    if cur and ((cleanGuid and cur.guid == cleanGuid)
+        or (lowerName and cur.speaker and string.lower(cur.speaker) == lowerName)) then
+        if cur.spatialId and stoppedSpatial[cur.spatialId] then
+            cur.spatialStopped = true
+        end
+        skipCurrentVoice(false)
+    end
+
+    fireVoiceControl({ action = "mute_speaker", speaker = short ~= "" and short or speakerName, guid = cleanGuid })
+    chatNotice("Muted " .. tostring(short ~= "" and short or speakerName or "speaker") .. " for this session.")
+    return true
+end
+
+local function muteCurrentSpeaker()
+    local cur = voiceState.current
+    if not cur then return end
+    muteSpeaker(cur.speaker, cur.guid)
+end
+
+stopAllVoice = function(notify, immediateForCompanion)
+    for k in pairs(speakerQueues) do
+        speakerQueues[k] = nil
+    end
+    updateQueueBadge()
+    spatial.stopAll(true)
+
+    local cur = voiceState.current
+    if cur then
+        if cur.spatialId then
+            cur.spatialStopped = true
+        end
+        if immediateForCompanion then
+            if cur.req then
+                cur.req.done = true
+                if cur.req.utteranceId == nil then
+                    removeFromList(ttsPending, cur.req)
+                end
+                if activeTtsReq == cur.req then
+                    activeTtsReq = nil
+                end
+                callNativeStopSpeaking()
+            end
+            cur.done = true
+            stopVoiceAnim()
+        else
+            skipCurrentVoice(false)
+        end
+    else
+        stopVoiceAnim()
+    end
+
+    if notify then
+        fireVoiceControl({ action = "stop_all" })
+    end
+end
+
+local function ensureVoiceFrame()
+    if voiceFrame then return voiceFrame end
+    ensureChatHooks()
+
+    local bar = CreateFrame("Frame", "SquancherVoiceBar", _G.UIParent)
+    bar:SetFrameStrata("MEDIUM")
+    bar:SetClampedToScreen(false)
+    bar:EnableMouse(true)
+    bar:Hide()
+
+    local fill = bar:CreateTexture(nil, "BACKGROUND", nil, -8)
+    local skin = ns.DarkSkin
+    if skin and skin.Panel and skin.StylePanelBackground then
+        local border = skin:Panel(bar, "compact", 0)
+        skin:StylePanelBackground(fill, border)
+        bar.border = border
+    else
+        fill:SetColorTexture(0.055, 0.055, 0.055, 0.72)
+        fill:SetAllPoints(bar)
+    end
+    bar.fill = fill
+
+    -- 14x14 Class / Raid-Leader icon
+    local classIcon = bar:CreateTexture(nil, "ARTWORK")
+    classIcon:SetSize(14, 14)
+    classIcon:SetPoint("TOPLEFT", bar, "TOPLEFT", 10, -7)
+    bar.classIcon = classIcon
+
+    local speakerText = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    speakerText:SetShadowColor(0, 0, 0, 1)
+    speakerText:SetShadowOffset(1, -1)
+    speakerText:SetJustifyH("LEFT")
+    speakerText:SetWordWrap(false)
+    speakerText:SetPoint("LEFT", classIcon, "RIGHT", 5, 0)
+    bar.speakerText = speakerText
+
+    local channelText = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    channelText:SetShadowColor(0, 0, 0, 1)
+    channelText:SetShadowOffset(1, -1)
+    channelText:SetJustifyH("LEFT")
+    channelText:SetWordWrap(false)
+    channelText:SetPoint("LEFT", speakerText, "RIGHT", 6, 0)
+    bar.channelText = channelText
+
+    local closeBtn = createMicroButton(
+        bar,
+        "x",
+        function()
+            if _G.IsControlKeyDown and _G.IsControlKeyDown() then
+                stopAllVoice(true, false)
+            else
+                skipCurrentVoice(true)
+            end
+        end,
+        "Click: Skip  |  Right-Click bar: Skip  |  Shift+RClick: Mute speaker  |  Ctrl+RClick: Stop all"
+    )
+    closeBtn:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -7)
+    bar.closeBtn = closeBtn
+
+    local muteBtn = createMicroButton(
+        bar,
+        "V",
+        function() toggleVoiceEnabled() end,
+        "Toggle player voice subtitles (On / Muted)"
+    )
+    muteBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+    bar.muteBtn = muteBtn
+
+    -- 3-bar gold animated soundwave
+    local waveHost = CreateFrame("Frame", nil, bar)
+    waveHost:SetSize(12, 12)
+    waveHost:SetPoint("RIGHT", muteBtn, "LEFT", -6, 0)
+    bar.waveHost = waveHost
+    bar.waveBars = {}
+    for i = 1, 3 do
+        local tex = waveHost:CreateTexture(nil, "ARTWORK")
+        tex:SetWidth(2)
+        tex:SetHeight(4)
+        tex:SetPoint("BOTTOMLEFT", waveHost, "BOTTOMLEFT", (i - 1) * 4, 0)
+        bar.waveBars[i] = tex
+    end
+
+    -- +N queue count badge next to the soundwave
+    local queueBadge = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    queueBadge:SetShadowColor(0, 0, 0, 1)
+    queueBadge:SetShadowOffset(1, -1)
+    queueBadge:SetJustifyH("RIGHT")
+    queueBadge:SetWordWrap(false)
+    queueBadge:SetPoint("RIGHT", waveHost, "LEFT", -5, 0)
+    queueBadge:SetText("")
+    queueBadge:Hide()
+    bar.queueBadge = queueBadge
+
+    channelText:SetPoint("RIGHT", queueBadge, "LEFT", -6, 0)
+
+    local bodyText = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    bodyText:SetShadowColor(0, 0, 0, 1)
+    bodyText:SetShadowOffset(1, -1)
+    bodyText:SetJustifyH("LEFT")
+    bodyText:SetJustifyV("TOP")
+    bodyText:SetWordWrap(true)
+    bodyText:SetPoint("TOPLEFT", bar, "TOPLEFT", 10, -25)
+    bar.bodyText = bodyText
+
+    -- Subtle chat-colored 1px bottom progress track + bar
+    local progressTrack = bar:CreateTexture(nil, "ARTWORK", nil, 0)
+    progressTrack:SetColorTexture(0.02, 0.02, 0.02, 0.55)
+    progressTrack:SetHeight(1)
+    progressTrack:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 2, 1)
+    progressTrack:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", -2, 1)
+    bar.progressTrack = progressTrack
+
+    local progressBar = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+    progressBar:SetHeight(1)
+    progressBar:SetPoint("BOTTOMLEFT", progressTrack, "BOTTOMLEFT", 0, 0)
+    progressBar:SetWidth(1)
+    bar.progressBar = progressBar
+
+    bar:SetScript("OnEnter", function(self)
+        voiceState.mouseOver = true
+        cancelVoiceRetract()
+        local cur = voiceState.current
+        if not (cur and _G.GameTooltip) then return end
+        _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        _G.GameTooltip:SetText(cur.speaker or "Speaker", cur.r, cur.g, cur.b)
+        _G.GameTooltip:AddLine(cur.text or "", 1, 1, 1, true)
+        _G.GameTooltip:AddLine("Right-click: Skip line", 0.65, 0.63, 0.58, true)
+        _G.GameTooltip:AddLine("Shift+Right-click: Mute speaker", 0.65, 0.63, 0.58, true)
+        _G.GameTooltip:AddLine("Ctrl+Right-click: Stop all", 0.65, 0.63, 0.58, true)
+        _G.GameTooltip:Show()
+    end)
+
+    bar:SetScript("OnLeave", function()
+        voiceState.mouseOver = false
+        if _G.GameTooltip then _G.GameTooltip:Hide() end
+    end)
+
+    bar:SetScript("OnMouseUp", function(_, button)
+        if button ~= "RightButton" or not voiceState.current then return end
+        if _G.IsControlKeyDown and _G.IsControlKeyDown() then
+            stopAllVoice(true, false)
+        elseif _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
+            muteCurrentSpeaker()
+        else
+            skipCurrentVoice(true)
+        end
+    end)
+
+    voiceFrame = bar
+    styleVoiceTheme()
+    return bar
+end
+
+layoutVoiceBar = function()
+    local bar = voiceFrame
+    if not bar then return end
+    ensureChatHooks()
+
+    local target, gapY
+    if companionFrame and companionFrame:IsShown() then
+        target = companionFrame
+        local hasPlate = companionFrame.titlePlate and companionFrame.titlePlate:IsShown()
+        gapY = hasPlate and VOICE_GAP_TITLEPLATE or VOICE_GAP_PLAIN
+    else
+        target = getChatAnchor()
+        gapY = 0
+    end
+
+    local _, width = placeAboveTarget(bar, target, gapY)
+    local textW = math.max(140, width - 20)
+    bar.bodyText:SetWidth(textW)
+    local bodyH = math.max(12, math.ceil(bar.bodyText:GetStringHeight() or 12))
+    local totalH = clamp(25 + bodyH + 10, 44, 120)
+    bar:SetHeight(totalH)
+end
+
+local function estimateChatDuration(item)
+    if item.duration and item.duration > 0 then
+        return item.duration
+    end
+    local chars = item.chars or #(item.speakText or item.text or "")
+    local cps = (item.voice and voiceCpsByTag[item.voice]) or VOICE_DEFAULT_CPS
+    return clamp(chars / cps, 1.2, 14.0)
+end
+
+local function displayVoiceItem(item)
+    local bar = ensureVoiceFrame()
+    cancelVoiceRetract()
+    local wasShown = bar:IsShown()
+    local estDur = estimateChatDuration(item)
+    item.estimate = estDur
+    item.words = item.words or (ns.VoiceText and ns.VoiceText.Words(item.text)) or {}
+
+    voiceState.current = item
+    voiceState.elapsed = 0
+    voiceState.lingerElapsed = 0
+    voiceState.closing = false
+    voiceState.speakDuration = estDur
+    voiceState.totalDuration = VOICE_FADE_IN + estDur + VOICE_LINGER + VOICE_FADE_OUT
+    voiceState.nativeBound = false
+    voiceState.nativeFinishedAt = nil
+    voiceState.nativeMaxTimeout = math.max(NATIVE_CHAT_MAX_TIMEOUT, estDur * 1.5 + 6.0)
+    voiceState.lastSaidCount = -1
+    voiceState.showingLoading = false
+
+    setVoiceBarIcon(bar.classIcon, item.classFile, item.channelKey)
+    bar.speakerText:SetText(item.speaker or "Speaker")
+    bar.speakerText:SetTextColor(item.r, item.g, item.b, 1)
+
+    local tag = item.channelTag
+    if tag and tag ~= "" then
+        bar.channelText:SetText("[" .. tag .. "]")
+        bar.channelText:SetTextColor(item.chanR * 0.88, item.chanG * 0.88, item.chanB * 0.88, 0.88)
+        bar.channelText:Show()
+    else
+        bar.channelText:SetText("")
+        bar.channelText:Hide()
+    end
+
+    if #item.words > 0 then
+        bar.bodyText:SetText(paintWords(item.words, 0))
+        voiceState.lastSaidCount = 0
+    else
+        bar.bodyText:SetText(item.text)
+    end
+    bar.progressBar:SetColorTexture(item.chanR, item.chanG, item.chanB, 0.90)
+    bar.progressBar:SetWidth(1)
+    updateVoiceMuteVisual()
+    updateQueueBadge()
+    layoutVoiceBar()
+
+    if not wasShown and ns.DrawerMotion and ns.DrawerMotion.Open then
+        voiceState.usedDrawerOpen = true
+        bar:SetAlpha(1)
+        bar:Show()
+        local anchor = (companionFrame and companionFrame:IsShown()) and companionFrame or getChatAnchor()
+        ns.DrawerMotion:Open(bar, anchor, bar, "compact")
+    else
+        voiceState.usedDrawerOpen = wasShown and true or false
+        bar:SetAlpha(wasShown and 1 or 0)
+        bar:Show()
+    end
+    bar:SetScript("OnUpdate", onVoiceUpdate)
+
+    if item.spatialPending and not item.spatialDispatched and not item.done then
+        spatial.schedule(item)
+    end
+
+    local voiceId = item.nativeSpeak and getNativeVoiceId() or nil
+    local vol = computeVoiceVolume(item.channelKey or "say")
+    if voiceId ~= nil and vol > 0 and not isCompanionNativeBusy() then
+        local speakText = item.speakText
+        if type(speakText) == "string" and speakText ~= "" then
+            local voiceTag = item.voice or resolveVoiceTag(item.race, item.sex, item.speaker)
+            item.voice = voiceTag
+            local now = nowMono()
+            local req = {
+                kind = "chat",
+                chatLine = item,
+                requested = now,
+                started = nil,
+                done = false,
+                utteranceId = nil,
+                claimed = nil,
+                duration = estDur,
+                hasExactDuration = false,
+                deadline = now + estDur * 1.5 + 5,
+                skip = false,
+            }
+            item.req = req
+            item.requested = now
+            ttsPending[#ttsPending + 1] = req
+            activeTtsReq = req
+            voiceState.nativeBound = true
+            voiceState.nativeFinishedAt = nil
+
+            local ok = callNativeSpeakText(voiceId, "OBSSPEAK:" .. voiceTag .. ":" .. speakText, vol, false)
+            if not ok then
+                req.done = true
+                removeFromList(ttsPending, req)
+                if activeTtsReq == req then activeTtsReq = nil end
+                item.req = nil
+                voiceState.nativeBound = false
+            end
+        end
+    end
+end
+
+local function pruneStaleQueued(now)
+    for key, q in pairs(speakerQueues) do
+        while q.items[1] do
+            local head = q.items[1]
+            local ttl = isLeadOrWarning(head.channelKey) and VOICE_STALE_TTL_LEAD or VOICE_STALE_TTL
+            if (now - (head.at or now)) > ttl then
+                table.remove(q.items, 1)
+            else
+                break
+            end
+        end
+        if #q.items == 0 then
+            speakerQueues[key] = nil
+        end
+    end
+end
+
+local function pumpVoiceQueueOnce()
+    local now = nowMono()
+    pruneStaleQueued(now)
+    updateQueueBadge()
+
+    if voiceState.current ~= nil or isCompanionNativeBusy() or now < voiceHoldUntil then
+        return
+    end
+    if activeTtsReq ~= nil and not activeTtsReq.done then
+        return
+    end
+
+    local bestQueue, bestLine = nil, nil
+    for _, q in pairs(speakerQueues) do
+        local first = q.items[1]
+        if first then
+            local p = first.priority or 1
+            local bestP = bestLine and (bestLine.priority or 1) or -1
+            if not bestLine or p > bestP or (p == bestP and (first.at or 0) < (bestLine.at or 0)) then
+                bestQueue, bestLine = q, first
+            end
+        end
+    end
+
+    if not bestQueue or not bestLine then
+        return
+    end
+
+    table.remove(bestQueue.items, 1)
+    if #bestQueue.items == 0 then
+        speakerQueues[bestQueue.key] = nil
+    end
+    displayVoiceItem(bestLine)
+end
+
+pumpVoiceQueue = function()
+    if pumpingQueue then
+        pumpQueueAgain = true
+        return
+    end
+    pumpingQueue = true
+    repeat
+        pumpQueueAgain = false
+        pcall(pumpVoiceQueueOnce)
+    until not pumpQueueAgain
+    pumpingQueue = false
+end
+
+local function enqueueVoiceItem(item, urgent)
+    local now = nowMono()
+    item.at = item.at or now
+    item.priority = item.priority or channelPriority(item.channelKey)
+    item.speakerKey = item.speakerKey or item.guid or string.lower(item.speaker or "?")
+    item.chars = item.chars or #(item.speakText or item.text or "")
+
+    if urgent then
+        if voiceState.current and voiceState.current.req then
+            local oldReq = voiceState.current.req
+            oldReq.done = true
+            if oldReq.utteranceId == nil then
+                removeFromList(ttsPending, oldReq)
+            end
+            if activeTtsReq == oldReq then activeTtsReq = nil end
+            callNativeStopSpeaking()
+        end
+        displayVoiceItem(item)
+        return
+    end
+
+    local q = speakerQueues[item.speakerKey]
+    if not q then
+        q = { key = item.speakerKey, items = {} }
+        speakerQueues[item.speakerKey] = q
+    end
+
+    -- Insert after items of equal or higher priority, ahead of lower-priority ones.
+    local insertAt = 1
+    while q.items[insertAt] and (q.items[insertAt].priority or 1) >= item.priority do
+        insertAt = insertAt + 1
+    end
+    table.insert(q.items, insertAt, item)
+
+    -- Cap per-speaker queue at MAX_PER_SPEAKER (4), dropping oldest lowest-priority line.
+    while #q.items > MAX_PER_SPEAKER do
+        local dropIdx = 1
+        local dropP = q.items[1].priority or 1
+        for i = 2, #q.items do
+            local p = q.items[i].priority or 1
+            if p < dropP then
+                dropP = p
+                dropIdx = i
+            end
+        end
+        table.remove(q.items, dropIdx)
+    end
+
+    updateQueueBadge()
+    pumpVoiceQueue()
+end
+
+local function cleanPlayerChatText(raw, race, chanKey, allowFallback)
+    local cfg = ensureVoiceConfig()
+    if ns.VoiceText and type(ns.VoiceText.Clean) == "function" then
+        local spoken, display = ns.VoiceText.Clean(raw, race and { race = race } or nil, chanKey, {
+            greetings = cfg.greetings ~= false,
+            skipForeign = cfg.skipForeign ~= false,
+        })
+        if spoken and display then
+            return spoken, display
+        end
+        if not allowFallback then
+            return nil, nil
+        end
+    end
+    local plain = stripChatEscapes(raw)
+    if plain == "" then return nil, nil end
+    return plain, plain
+end
+
+function ns:ShowVoiceSubtitle(specOrJson)
+    local spec, err = decodeSpec(specOrJson)
+    if not spec then return false, err end
+
+    local rawText = tostring(spec.text or spec.message or "")
+    if trim(rawText) == "" then return false, "empty subtitle text" end
+
+    local speaker = shortSpeakerName(tostring(spec.speaker or spec.sender or "Speaker"))
+    if speaker == "" then speaker = "Speaker" end
+
+    local chanKey = string.lower(trim(tostring(spec.channel or "say")))
+    local chanMeta = CHANNEL_BY_KEY[chanKey] or CHANNEL_BY_KEY.say
+    local channelTag = trim(tostring(spec.channelTag or chanMeta.tag or spec.channel or ""))
+    local guid = safeStr(spec.guid)
+    local r, g, b, resolvedClass, resolvedRace, resolvedSex = resolveSpeakerMeta(guid, speaker, spec.classFile, chanMeta, spec.color)
+    local finalRace = safeStr(spec.race) or resolvedRace
+    local finalSex = spec.sex or resolvedSex
+
+    local spoken, display = cleanPlayerChatText(rawText, finalRace, chanMeta.key, true)
+    if not display or display == "" then return false, "empty subtitle text" end
+
+    local duration = tonumber(spec.duration)
+    if duration then duration = clamp(duration, 1.0, 20.0) end
+
+    local wantNative = (spec.speakInGame == true) and (getNativeVoiceId() ~= nil)
+    local voiceTag = safeStr(spec.voice) or (wantNative and resolveVoiceTag(finalRace, finalSex, speaker) or nil)
+
+    enqueueVoiceItem({
+        speaker = speaker,
+        text = display,
+        guid = guid,
+        classFile = resolvedClass,
+        race = finalRace,
+        sex = finalSex,
+        voice = voiceTag,
+        speakText = wantNative and spoken or nil,
+        nativeSpeak = (wantNative and spoken ~= nil and spoken ~= ""),
+        channelKey = chanMeta.key,
+        channelTag = channelTag,
+        priority = chanMeta.priority,
+        r = r, g = g, b = b,
+        chanR = chanMeta.r,
+        chanG = chanMeta.g,
+        chanB = chanMeta.b,
+        duration = duration,
+    }, spec.urgent == true)
+    return true
+end
+
+function ns:ClearVoiceSubtitle()
+    stopAllVoice(false, false)
+end
+
+function ns:RegisterCompanionBridge(handlers)
+    if handlers == nil then
+        bridge.onSelect = nil
+        bridge.onVoiceControl = nil
+        bridge.onVoiceFinished = nil
+        bridge.isSilentVoiceId = nil
+        bridge.onSpatialSpeak = nil
+        bridge.onSpatialPose = nil
+        bridge.onSpatialControl = nil
+        bridge.onRoleplayChanged = nil
+        bridge.onReaderToggle = nil
+        bridge.extra = nil
+        bridge.voiceActive = false
+        spatial.stopAll(false)
+        return
+    end
+    if type(handlers) ~= "table" then return end
+    bridge.onSelect = type(handlers.onSelect) == "function" and handlers.onSelect or nil
+    bridge.onVoiceControl = type(handlers.onVoiceControl) == "function" and handlers.onVoiceControl or nil
+    bridge.onVoiceFinished = type(handlers.onVoiceFinished) == "function" and handlers.onVoiceFinished or nil
+    bridge.isSilentVoiceId = type(handlers.isSilentVoiceId) == "function" and handlers.isSilentVoiceId or nil
+    bridge.onSpatialSpeak = type(handlers.onSpatialSpeak) == "function" and handlers.onSpatialSpeak or nil
+    bridge.onSpatialPose = type(handlers.onSpatialPose) == "function" and handlers.onSpatialPose or nil
+    bridge.onSpatialControl = type(handlers.onSpatialControl) == "function" and handlers.onSpatialControl or nil
+    bridge.onRoleplayChanged = type(handlers.onRoleplayChanged) == "function" and handlers.onRoleplayChanged or nil
+    bridge.onReaderToggle = type(handlers.onReaderToggle) == "function" and handlers.onReaderToggle or nil
+    local extra = {}
+    for k, v in pairs(handlers) do
+        if type(k) == "string" and type(v) == "function" and bridge[k] == nil then
+            extra[k] = v
+        end
+    end
+    bridge.extra = next(extra) and extra or nil
+    bridge.voiceActive = handlers.voiceActive == true
+    updateVoiceMuteVisual()
+end
+
+-- ---------------------------------------------------------------------------
+-- Live theme subscription & WoW event listeners
+-- ---------------------------------------------------------------------------
+
+if ns.DarkSkin and ns.DarkSkin.OnTheme then
+    ns.DarkSkin:OnTheme(function()
+        styleCompanionTheme()
+        styleVoiceTheme()
+    end)
+end
+
+local function finishTtsRequest(req, isFailed, reason)
+    if not req or req.done then return end
+    req.done = true
+    removeFromList(ttsPending, req)
+    if activeTtsReq == req then
+        activeTtsReq = nil
+    end
+
+    if req.kind == "companion" then
+        if companionSpeech.activeReq ~= req then
+            return
+        end
+        companionSpeech.activeReq = nil
+        if not isFailed and companionSpeech.segments and companionSpeech.segmentIndex < #companionSpeech.segments then
+            if speakCompanionSegment(companionSpeech.segmentIndex + 1, nil) then
+                return
+            end
+        end
+        completeNativeCompanionSpeech(true)
+    elseif req.kind == "chat" then
+        if req.chatLine then
+            finishChatLine(req.chatLine, reason or (isFailed and "failed" or "finished"))
+        end
+    end
+end
+
+local function handleNativeTtsUpdate(status, id)
+    local req = claimUtterance(safeNum(id))
+    local st = safeNum(status)
+    if req and st ~= nil and not TTS_UPDATE_FINE[st] then
+        finishTtsRequest(req, true, "status " .. tostring(st))
+    end
+    stopDueChatSkip()
+end
+
+local function handleNativeTtsStarted(...)
+    local count = select("#", ...)
+    local id, durationMS = nil, nil
+    if count >= 3 then
+        -- WoW Forever: (consumers, id, durationMS, destination)
+        id = safeNum(select(2, ...))
+        durationMS = safeNum(select(3, ...))
+    elseif count >= 1 then
+        -- Midnight / modern: (id)
+        id = safeNum((...))
+    end
+
+    local req = claimUtterance(id)
+    if req and not req.done then
+        if req.kind == "external" then
+            return
+        end
+        local now = nowMono()
+        req.started = now
+        if durationMS and durationMS > 0 then
+            req.duration = durationMS / 1000
+            req.hasExactDuration = true
+        end
+        req.deadline = now + req.duration * 1.5 + 5
+
+        if req.kind == "companion" and companionSpeech.activeReq == req then
+            companionSpeech.awaitingNativeStart = false
+            companionSpeech.awaitingSegmentStart = false
+            companionSpeech.active = true
+            companionSpeech.speakStartAt = now
+            companionSpeech.estimatedDuration = req.duration
+            companionSpeech.speakEndAt = now + req.duration + NATIVE_COMPANION_SAFETY_MARGIN
+            companionSpeech.nextTalkAt = now + TALK_RETRIGGER_INTERVAL
+            companionSpeech.waveAlpha = 1
+            setReticleVoiceState("speaking", req.duration + 6.0)
+            if companionFrame then
+                if companionFrame.waveBadge then
+                    companionFrame.waveBadge:SetAlpha(1)
+                    companionFrame.waveBadge:Show()
+                end
+                applyPortraitAnimation()
+                if companionFrame:IsShown() then
+                    companionFrame:SetScript("OnUpdate", onCompanionUpdate)
+                end
+            end
+        elseif req.kind == "chat" and req.chatLine and voiceState.current == req.chatLine then
+            req.chatLine.started = now
+            req.chatLine.estimate = req.duration
+            voiceState.speakDuration = req.duration
+            voiceState.nativeFinishedAt = nil
+            voiceState.nativeMaxTimeout = math.max(NATIVE_CHAT_MAX_TIMEOUT, req.duration * 1.5 + 6.0)
+            if voiceFrame then
+                applyVoiceProgressVisuals(voiceFrame, req.chatLine, 0.01, true, voiceState.elapsed)
+            end
+        end
+    end
+    stopDueChatSkip()
+end
+
+local function handleNativeTtsFinished(isFailed, ...)
+    local count = select("#", ...)
+    local id = nil
+    if isFailed then
+        -- VOICE_CHAT_TTS_PLAYBACK_FAILED: (id, status)
+        id = safeNum((...))
+    elseif count >= 3 then
+        -- WoW Forever: (consumers, id, ...)
+        id = safeNum(select(2, ...))
+    elseif count >= 1 then
+        id = safeNum((...))
+    end
+
+    local req = claimUtterance(id)
+    if req and not req.done then
+        finishTtsRequest(req, isFailed, isFailed and "failed" or "finished")
+    end
+    stopDueChatSkip()
+end
+
+local function muteBuiltInLineChime()
+    if type(_G.MuteSoundFile) == "function" then
+        pcall(_G.MuteSoundFile, VOICE_LINE_SOUND_ID)
+    end
+end
+
+local function disableBlizzardChatTtsOnce()
+    if checkedBlizzTts or not isVoiceEnabled() then return end
+    checkedBlizzTts = true
+    if type(_G.GetCVarBool) ~= "function" or type(_G.SetCVar) ~= "function" then return end
+    local ok, enabled = pcall(_G.GetCVarBool, "textToSpeech")
+    if ok and enabled then
+        pcall(_G.SetCVar, "textToSpeech", "0")
+        chatNotice("Turned off Blizzard Text to Speech to avoid double playback.")
+    end
+end
+
+local function handleIncomingChat(event, msg, author, language, _, _, _, _, channelNumber, _, _, _, guid)
+    if not isVoiceEnabled() then return end
+    local rawKind = CHAT_EVENT_KIND[event]
+    if not rawKind then return end
+
+    local cfg = ensureVoiceConfig()
+    if cfg.knownLanguages == true and not speaksLanguage(language) then
+        return
+    end
+
+    local chanKey = rawKind
+    if rawKind == "channel" then
+        local num = safeNum(channelNumber)
+        if num == 1 then
+            chanKey = "general"
+        elseif num == 2 then
+            chanKey = "trade"
+        else
+            return
+        end
+    elseif rawKind == "instance" then
+        chanKey = (_G.IsInRaid and _G.IsInRaid()) and "raid" or "party"
+    elseif rawKind == "instanceLead" then
+        chanKey = (_G.IsInRaid and _G.IsInRaid()) and "lead" or "party"
+    end
+
+    local chanMeta = CHANNEL_BY_KEY[chanKey]
+    if not chanMeta or not getChannelEnabled(chanMeta.key) then return end
+
+    local rawStr = safeStr(msg)
+    if not rawStr or rawStr == "" then return end
+    local strippedPreview = stripChatEscapes(rawStr)
+    if strippedPreview == "" then return end
+    local first = string.sub(strippedPreview, 1, 1)
+    if first == "!" or first == "/" then return end
+
+    local cleanGuid = safeStr(guid)
+    local speaker = shortSpeakerName(author)
+    if speaker == "" then return end
+
+    -- Skip self-messages
+    local selfGuid = _G.UnitGUID and safeStr(_G.UnitGUID("player"))
+    if selfGuid and cleanGuid and cleanGuid == selfGuid then return end
+    local selfName = _G.UnitName and safeStr(_G.UnitName("player"))
+    if not cleanGuid and selfName and string.lower(speaker) == string.lower(selfName) then return end
+
+    -- Skip session-muted speakers
+    local lowerSpeaker = string.lower(speaker)
+    if (cleanGuid and mutedSpeakers[cleanGuid]) or mutedSpeakers[lowerSpeaker] then
+        return
+    end
+
+    local r, g, b, classFile, race, sex = resolveSpeakerMeta(cleanGuid, speaker, nil, chanMeta, nil)
+    local spoken, display = cleanPlayerChatText(rawStr, race, chanMeta.key, false)
+    if not spoken or not display then return end
+
+    local isSpatial = (type(bridge.onSpatialSpeak) == "function")
+        and (chanMeta.key == "say" or chanMeta.key == "yell")
+    local hasNative = (not isSpatial) and (getNativeVoiceId() ~= nil)
+    local voiceTag = (isSpatial or hasNative) and resolveVoiceTag(race, sex, speaker) or nil
+    local item = {
+        speaker = speaker,
+        text = display,
+        rawMessage = isSpatial and rawStr or nil,
+        guid = cleanGuid,
+        classFile = classFile,
+        race = race,
+        sex = sex,
+        voice = voiceTag,
+        speakText = (isSpatial or hasNative) and spoken or nil,
+        nativeSpeak = (hasNative and spoken ~= ""),
+        channelKey = chanMeta.key,
+        channelTag = chanMeta.tag,
+        priority = chanMeta.priority,
+        r = r, g = g, b = b,
+        chanR = chanMeta.r,
+        chanG = chanMeta.g,
+        chanB = chanMeta.b,
+    }
+    if isSpatial and spoken ~= "" then
+        spatial.nextId = spatial.nextId + 1
+        item.spatialId = spatial.nextId
+        if isCompanionNativeBusy() then
+            item.spatialPending = true
+        else
+            spatial.schedule(item)
+        end
+    end
+    enqueueVoiceItem(item, false)
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("PLAYER_REGEN_ENABLED")
+pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
+pcall(events.RegisterEvent, events, "PLAYER_TARGET_CHANGED")
+pcall(events.RegisterEvent, events, "UPDATE_MOUSEOVER_UNIT")
+pcall(events.RegisterEvent, events, "UNIT_MODEL_CHANGED")
+pcall(events.RegisterEvent, events, "UNIT_PORTRAIT_UPDATE")
+pcall(events.RegisterEvent, events, "VOICE_CHAT_TTS_VOICES_UPDATE")
+pcall(events.RegisterEvent, events, "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE")
+pcall(events.RegisterEvent, events, "VOICE_CHAT_TTS_PLAYBACK_STARTED")
+pcall(events.RegisterEvent, events, "VOICE_CHAT_TTS_PLAYBACK_FINISHED")
+pcall(events.RegisterEvent, events, "VOICE_CHAT_TTS_PLAYBACK_FAILED")
+for _, evt in ipairs(CHAT_EVENT_LIST) do
+    pcall(events.RegisterEvent, events, evt)
+end
+
+local watchAccum = 0
+events:SetScript("OnUpdate", function(_, elapsed)
+    watchAccum = watchAccum + clamp(safeNum(elapsed) or 0, 0, 0.25)
+    if watchAccum < 0.20 then return end
+    watchAccum = 0
+    stopDueChatSkip()
+    if voiceState.current or totalQueuedCount() > 0 or voiceHoldUntil > 0 then
+        local now = nowMono()
+        local cur = voiceState.current
+        if cur and cur.req and not cur.req.done and cur.req.deadline and now >= cur.req.deadline then
+            finishChatLine(cur, "timeout")
+        end
+        if voiceHoldUntil > 0 and now >= voiceHoldUntil then
+            voiceHoldUntil = 0
+        end
+        pumpVoiceQueue()
+    end
+end)
+
+events:SetScript("OnEvent", function(_, event, ...)
+    if event == "PLAYER_LOGIN" then
+        ensureVoiceConfig()
+        ensureSpeakTextHook()
+        refreshNativeVoice()
+        muteBuiltInLineChime()
+        cacheGroupRoster()
+        ensureChatHooks()
+        queueLayout()
+        return
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        ensureVoiceConfig()
+        ensureSpeakTextHook()
+        refreshNativeVoice()
+        muteBuiltInLineChime()
+        disableBlizzardChatTtsOnce()
+        spatial.stopAll(false)
+        cacheGroupRoster()
+        ensureChatHooks()
+        queueLayout()
+        return
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        cacheGroupRoster()
+        return
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        cacheUnitSpeaker("target")
+        return
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        cacheUnitSpeaker("mouseover")
+        return
+    elseif event == "VOICE_CHAT_TTS_VOICES_UPDATE" then
+        refreshNativeVoice()
+        return
+    elseif event == "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE" then
+        pcall(handleNativeTtsUpdate, ...)
+        return
+    elseif event == "VOICE_CHAT_TTS_PLAYBACK_STARTED" then
+        pcall(handleNativeTtsStarted, ...)
+        return
+    elseif event == "VOICE_CHAT_TTS_PLAYBACK_FINISHED" then
+        pcall(handleNativeTtsFinished, false, ...)
+        return
+    elseif event == "VOICE_CHAT_TTS_PLAYBACK_FAILED" then
+        pcall(handleNativeTtsFinished, true, ...)
+        return
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        ensureChatHooks()
+        if layoutDeferred then
+            layoutDeferred = false
+            queueLayout()
+        end
+        return
+    elseif event == "UNIT_MODEL_CHANGED" or event == "UNIT_PORTRAIT_UPDATE" then
+        local unit = ...
+        local targetUnit = (companionFrame and companionFrame.portraitUnit) or "player"
+        if companionFrame and companionFrame:IsShown() and (unit == "player" or unit == targetUnit) then
+            refreshPortraitModel(targetUnit)
+        end
+        return
+    end
+    pcall(handleIncomingChat, event, ...)
+end)
+
+Drawer.PumpVoiceQueue = pumpVoiceQueue
+
+-- ---------------------------------------------------------------------------
+-- Slash commands: /sqcompanion and /sqvoice
+-- ---------------------------------------------------------------------------
+
+_G.SLASH_SQUANCHONCOMPANION1 = "/sqcompanion"
+_G.SlashCmdList["SQUANCHONCOMPANION"] = function(raw)
+    local cmd = string.lower(trim(raw or ""))
+    if cmd == "" or cmd == "toggle" then
+        ns:ToggleCompanionPanel()
+    elseif cmd == "close" or cmd == "hide" then
+        ns:CloseCompanionPanel()
+    elseif cmd == "test" or cmd == "demo" then
+        ns:ShowCompanionPanel({
+            id = "demo-panel",
+            title = "Next Destination",
+            speaker = (_G.UnitName and safeStr(_G.UnitName("player"))) or "Companion",
+            speech = "Two strong routes stand out from here. The Crossroads has fresh quests waiting, or we can check Wailing Caverns pre-quests before heading out.",
+            speaking = true,
+            speakInGame = true,
+            voice = "squancher",
+            speakDuration = 5.0,
+            options = {
+                {
+                    id = 1,
+                    label = "The Crossroads (The Barrens)",
+                    detail = "Lv 12-18 · Dense quest hub · 51.5, 30.3",
+                    kind = "waypoint",
+                    tag = "Waypoint",
+                    waypoint = { zone = "The Barrens", x = 51.5, y = 30.3, label = "The Crossroads" },
+                },
+                {
+                    id = 2,
+                    label = "Compare dungeon quests instead",
+                    detail = "Review available Wailing Caverns pre-quests before traveling",
+                    kind = "prompt",
+                    tag = "Research",
+                    prompt = "Compare available Wailing Caverns pre-quests for my level.",
+                },
+            },
+        })
+    else
+        chatNotice("Usage: /sqcompanion [toggle | close | test]")
+    end
+end
+
+_G.SLASH_SQUANCHONVOICE1 = "/sqvoice"
+_G.SlashCmdList["SQUANCHONVOICE"] = function(raw)
+    local msg = trim(raw or "")
+    local cmd, rest = string.match(msg, "^(%S+)%s*(.*)$")
+    cmd = string.lower(cmd or "")
+    rest = trim(rest or "")
+
+    if cmd == "" or cmd == "toggle" then
+        toggleVoiceEnabled()
+    elseif cmd == "on" or cmd == "enable" then
+        setVoiceEnabled(true)
+        updateVoiceMuteVisual()
+        fireVoiceControl({ action = "toggle", enabled = true })
+        chatNotice("Player voice subtitles enabled.")
+    elseif cmd == "off" or cmd == "disable" then
+        setVoiceEnabled(false)
+        updateVoiceMuteVisual()
+        stopAllVoice(false, false)
+        fireVoiceControl({ action = "toggle", enabled = false })
+        chatNotice("Player voice subtitles muted.")
+    elseif cmd == "skip" then
+        skipCurrentVoice(true)
+    elseif cmd == "stop" or cmd == "clear" then
+        stopAllVoice(true, false)
+    elseif cmd == "mute" then
+        if rest ~= "" then
+            muteSpeaker(rest, nil)
+        elseif voiceState.current then
+            muteCurrentSpeaker()
+        else
+            chatNotice("Usage: /sqvoice mute <name>")
+        end
+    elseif cmd == "unmute" then
+        if rest ~= "" then
+            local key = string.lower(shortSpeakerName(rest))
+            mutedSpeakers[key] = nil
+            for mk, mv in pairs(mutedSpeakers) do
+                if mv == key then mutedSpeakers[mk] = nil end
+            end
+            fireVoiceControl({ action = "unmute", speaker = rest })
+            chatNotice("Unmuted " .. rest .. ".")
+        else
+            for k in pairs(mutedSpeakers) do mutedSpeakers[k] = nil end
+            fireVoiceControl({ action = "unmute" })
+            chatNotice("Cleared all session-muted speakers.")
+        end
+    elseif cmd == "channel" or cmd == "channels" then
+        if rest ~= "" then
+            local k = string.lower(rest)
+            if CHANNEL_BY_KEY[k] then
+                local state = toggleChannelEnabled(k)
+                chatNotice("Voice channel [" .. CHANNEL_BY_KEY[k].tag .. "] " .. (state and "enabled." or "disabled."))
+            else
+                chatNotice("Unknown channel. Valid: general, trade, say, yell, party, raid, lead, warning, whisper, guild, emote")
+            end
+        else
+            local parts = {}
+            for _, k in ipairs(CHANNEL_ORDER) do
+                parts[#parts + 1] = CHANNEL_BY_KEY[k].tag .. "=" .. (getChannelEnabled(k) and "on" or "off")
+            end
+            chatNotice("Voice channels: " .. table.concat(parts, ", "))
+        end
+    elseif cmd == "greetings" then
+        local cfg = ensureVoiceConfig()
+        if rest == "on" then
+            cfg.greetings = true
+        elseif rest == "off" then
+            cfg.greetings = false
+        else
+            cfg.greetings = not (cfg.greetings ~= false)
+        end
+        chatNotice("Racial lore greetings " .. (cfg.greetings and "enabled." or "disabled."))
+    elseif cmd == "vol" or cmd == "volume" then
+        local cfg = ensureVoiceConfig()
+        local num = tonumber(rest)
+        if num then
+            cfg.volume = clamp(math.floor(num + 0.5), 10, 100)
+            chatNotice("Voice volume set to " .. tostring(cfg.volume) .. "%.")
+        else
+            chatNotice("Voice volume: " .. tostring(cfg.volume) .. "% (use /sqvoice vol 10-100).")
+        end
+    elseif cmd == "status" then
+        local cfg = ensureVoiceConfig()
+        local activeChans = {}
+        for _, k in ipairs(CHANNEL_ORDER) do
+            if getChannelEnabled(k) then
+                activeChans[#activeChans + 1] = k
+            end
+        end
+        local muteCount = 0
+        local seenMute = {}
+        for k, v in pairs(mutedSpeakers) do
+            local tag = (type(v) == "string") and v or k
+            if not seenMute[tag] then
+                seenMute[tag] = true
+                muteCount = muteCount + 1
+            end
+        end
+        chatNotice(string.format(
+            "Voice %s | SAPI5: %s | Vol: %d%% | Greetings: %s | SkipForeign: %s | Queue: %d | Muted: %d | Channels: %s",
+            isVoiceEnabled() and "ON" or "OFF",
+            getNativeVoiceId() ~= nil and "ready" or "unavailable",
+            cfg.volume or 100,
+            cfg.greetings ~= false and "on" or "off",
+            cfg.skipForeign ~= false and "on" or "off",
+            totalQueuedCount(),
+            muteCount,
+            table.concat(activeChans, ", ")
+        ))
+    elseif cmd == "test" or cmd == "demo" then
+        ns:ShowVoiceSubtitle({
+            speaker = "Thrall",
+            channel = "say",
+            classFile = "SHAMAN",
+            race = "Orc",
+            sex = 2,
+            speakInGame = true,
+            text = "Lok'tar ogar! The road through the Barrens awaits — keep your wits sharp.",
+        })
+    else
+        chatNotice("Usage: /sqvoice [toggle|on|off|skip|stop|mute <name>|unmute [name]|channel <name>|greetings|vol <10-100>|status|test]")
+    end
+end

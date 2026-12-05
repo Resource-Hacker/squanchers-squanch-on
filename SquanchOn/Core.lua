@@ -22,6 +22,15 @@ local defaults = {
   enabled = true,
   alwaysShowReticle = false,
   hordeReticleEnabled = true,
+  hordeReticleCompass = true,
+  hordeReticleCompassDistance = true,
+  hordeReticleCompassAutoClear = true,
+  hordeReticleCompassQuests = false,
+  hordeReticleCompassCombatDim = true,
+  hordeReticleInteractGold = true,
+  hordeReticleFriendlyGlow = true,
+  hordeReticleWorldObjects = true,
+  hordeReticleContextIcon = true,
   nativeCenteredMouseover = true,
   nativeCombinedClick = false,
   nativeLeftClick = true,
@@ -177,6 +186,8 @@ function addon:UpdateReticle()
     local preference = self.db.hordeReticleEnabled
     self.HordeReticle:SetEnabled(enabled)
     self.db.hordeReticleEnabled = preference
+  elseif enabled then
+    self.HordeReticle:Refresh()
   end
 end
 
@@ -1468,3 +1479,163 @@ frame:RegisterEvent("PLAYER_STARTED_MOVING")
 frame:RegisterEvent("PLAYER_STOPPED_MOVING")
 frame:RegisterEvent("PLAYER_STARTED_TURNING")
 frame:RegisterEvent("PLAYER_STOPPED_TURNING")
+
+-- User-facing native waypoint helper (/sqway, /way) with Camera.lua gauge sync.
+do
+  local zoneCache = nil
+
+  local function buildZoneCache()
+    if zoneCache then return zoneCache end
+    zoneCache = {}
+    local mapApi = _G.C_Map
+    if not (mapApi and mapApi.GetMapChildrenInfo) then return zoneCache end
+    local ok, children = pcall(mapApi.GetMapChildrenInfo, 947, nil, true)
+    if ok and type(children) == "table" then
+      for _, info in ipairs(children) do
+        if info and info.mapID and info.name and info.name ~= "" then
+          local key = string.lower(info.name)
+          local existing = zoneCache[key]
+          if not existing or (info.mapType == 3 and existing.mapType ~= 3) then
+            zoneCache[key] = { mapID = info.mapID, name = info.name, mapType = info.mapType }
+          end
+        end
+      end
+    end
+    return zoneCache
+  end
+
+  local function resolveMap(zoneOrId)
+    local mapApi = _G.C_Map
+    if not zoneOrId or zoneOrId == "" then
+      local current = mapApi and mapApi.GetBestMapForUnit and mapApi.GetBestMapForUnit("player")
+      if current then
+        local info = mapApi.GetMapInfo and mapApi.GetMapInfo(current)
+        return current, (info and info.name) or ("Map " .. tostring(current))
+      end
+      return nil, nil
+    end
+    local num = tonumber(zoneOrId)
+    if num and num > 0 then
+      local info = mapApi and mapApi.GetMapInfo and mapApi.GetMapInfo(num)
+      return num, (info and info.name) or ("Map " .. tostring(num))
+    end
+    local needle = string.lower((tostring(zoneOrId):gsub("^%s+", ""):gsub("%s+$", "")))
+    local cache = buildZoneCache()
+    local exact = cache[needle]
+    if exact then return exact.mapID, exact.name end
+    for key, entry in pairs(cache) do
+      if string.find(key, needle, 1, true) then
+        return entry.mapID, entry.name
+      end
+    end
+    return nil, nil
+  end
+
+  local function chatNotice(msg)
+    if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+      DEFAULT_CHAT_FRAME:AddMessage("|cffd4af37Squanch-On:|r " .. tostring(msg))
+    end
+  end
+
+  function addon:ClearWaypoint(silent)
+    if _G.C_SuperTrack and _G.C_SuperTrack.SetSuperTrackedUserWaypoint then
+      pcall(_G.C_SuperTrack.SetSuperTrackedUserWaypoint, false)
+    end
+    if _G.C_Map and _G.C_Map.ClearUserWaypoint then
+      pcall(_G.C_Map.ClearUserWaypoint)
+    end
+    if self.NotifyUserWaypointChanged then
+      self:NotifyUserWaypointChanged(nil, false)
+    end
+    if not silent then
+      chatNotice("Waypoint cleared.")
+    end
+    return true
+  end
+
+  function addon:SetWaypoint(mapOrZone, x, y, label)
+    local mapApi = _G.C_Map
+    local pointApi = _G.UiMapPoint
+    if not (mapApi and pointApi and mapApi.SetUserWaypoint and pointApi.CreateFromCoordinates) then
+      chatNotice("Native user waypoint API unavailable.")
+      return false
+    end
+    local mapID, mapName = resolveMap(mapOrZone)
+    if not mapID then
+      chatNotice("Unknown zone/map: " .. tostring(mapOrZone))
+      return false
+    end
+    if mapApi.CanSetUserWaypointOnMap and not mapApi.CanSetUserWaypointOnMap(mapID) then
+      chatNotice("Cannot place a user waypoint on " .. tostring(mapName) .. " (map " .. tostring(mapID) .. ").")
+      return false
+    end
+    local nx, ny = tonumber(x), tonumber(y)
+    if not (nx and ny) then
+      chatNotice("Invalid waypoint coordinates.")
+      return false
+    end
+    if nx > 1.0 or ny > 1.0 then
+      nx, ny = nx / 100.0, ny / 100.0
+    end
+    nx = math.max(0.001, math.min(0.999, nx))
+    ny = math.max(0.001, math.min(0.999, ny))
+
+    local point = pointApi.CreateFromCoordinates(mapID, nx, ny)
+    local ok, err = pcall(function()
+      mapApi.SetUserWaypoint(point)
+      if _G.C_SuperTrack and _G.C_SuperTrack.SetSuperTrackedUserWaypoint then
+        _G.C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+      end
+    end)
+    if not ok then
+      chatNotice("Failed to set waypoint: " .. tostring(err))
+      return false
+    end
+    if self.NotifyUserWaypointChanged then
+      self:NotifyUserWaypointChanged(point, true)
+    end
+
+    local cleanLabel = (label and tostring(label):gsub("^%s+", ""):gsub("%s+$", "")) or ""
+    local coordStr = string.format("%s (%.1f, %.1f)", mapName or ("Map " .. mapID), nx * 100, ny * 100)
+    if cleanLabel ~= "" then
+      chatNotice(string.format("Waypoint set: %s — %s", cleanLabel, coordStr))
+    else
+      chatNotice("Waypoint set: " .. coordStr)
+    end
+    return true
+  end
+
+  local function handleSlash(raw)
+    local msg = (raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local lower = string.lower(msg)
+    if msg == "" or lower == "help" then
+      chatNotice("Usage: /sqway <x> <y> [label] | /sqway <zone|mapID> <x> <y> [label] | /sqway clear")
+      return
+    end
+    if lower == "clear" or lower == "reset" then
+      addon:ClearWaypoint(false)
+      return
+    end
+
+    local cx, cy, clabel = string.match(msg, "^([%d%.]+)[,%s]+([%d%.]+)%s*(.*)$")
+    if cx and cy then
+      addon:SetWaypoint(nil, tonumber(cx), tonumber(cy), clabel)
+      return
+    end
+    local mid, mx, my, mlabel = string.match(msg, "^#?(%d+)%s+([%d%.]+)[,%s]+([%d%.]+)%s*(.*)$")
+    if mid and mx and my then
+      addon:SetWaypoint(tonumber(mid), tonumber(mx), tonumber(my), mlabel)
+      return
+    end
+    local zone, zx, zy, zlabel = string.match(msg, "^(.-)%s+([%d%.]+)[,%s]+([%d%.]+)%s*(.*)$")
+    if zone and zone ~= "" and zx and zy then
+      addon:SetWaypoint(zone, tonumber(zx), tonumber(zy), zlabel)
+      return
+    end
+    chatNotice("Could not parse waypoint: " .. msg)
+  end
+
+  SLASH_SQUANCHONWAYPOINT1 = "/sqway"
+  SLASH_SQUANCHONWAYPOINT2 = "/way"
+  SlashCmdList["SQUANCHONWAYPOINT"] = handleSlash
+end
