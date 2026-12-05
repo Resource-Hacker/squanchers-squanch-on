@@ -573,6 +573,11 @@ local function resolveEffectiveState(snap, now)
     if voiceState ~= "idle" and voiceExp > 0 and now > voiceExp then
         voiceState = "idle"
     end
+    local actExp = U.safeNum(snap.activityExpiresAt) or 0
+    if (actStatus == "listening" or actStatus == "thinking" or actStatus == "running" or actStatus == "tool" or actStatus == "speaking")
+        and actExp > 0 and now > actExp then
+        actStatus = "completed"
+    end
 
     local isVoiceActive = (voiceState == "listening" or voiceState == "thinking" or voiceState == "speaking")
     local isActActive = (actStatus == "listening" or actStatus == "thinking" or actStatus == "running" or actStatus == "tool" or actStatus == "speaking")
@@ -583,7 +588,7 @@ local function resolveEffectiveState(snap, now)
         key = "error"
     elseif actStatus == "tool" then
         key = "tool"
-    elseif voiceState == "speaking" or actStatus == "speaking" then
+    elseif voiceState == "speaking" or (actStatus == "speaking" and voiceState ~= "listening") then
         key = "speaking"
     elseif voiceState == "thinking" or actStatus == "thinking" or actStatus == "running" then
         key = "thinking"
@@ -2671,11 +2676,12 @@ function Mini:OnUpdate(dt)
     if Demo.active then
         Demo.step(now)
     else
-        -- Catch voice TTL expiry cleanly even without a push callback
+        -- Catch voice or activity TTL expiry cleanly even without a push callback
         local snap = State.snapshot
         if snap and State.wasLiveActive then
             local voiceExp = U.safeNum(snap.voiceExpiresAt) or 0
-            if voiceExp > 0 and now > voiceExp then
+            local actExp = U.safeNum(snap.activityExpiresAt) or 0
+            if (voiceExp > 0 and now > voiceExp) or (actExp > 0 and now > actExp) then
                 self:OnSnapshotChanged()
             end
         end
@@ -2707,6 +2713,13 @@ function Mini:OnUpdate(dt)
             overlay:SetAlpha(1.0)
         end
         -- Pause linger countdown while the user hovers either the minimap graph or the Action Trace panel
+        -- Verify live IsMouseOver so right-click camera drags that skip OnLeave cannot freeze linger.
+        if State.minimapHovered and overlay and type(overlay.IsMouseOver) == "function" and not overlay:IsMouseOver() then
+            State.minimapHovered = false
+        end
+        if State.traceHovered and Tip.frame and type(Tip.frame.IsMouseOver) == "function" and not Tip.frame:IsMouseOver() then
+            State.traceHovered = false
+        end
         if not State.minimapHovered and not State.traceHovered then
             State.lingerRemaining = State.lingerRemaining - dt
             if State.lingerRemaining <= 0 then

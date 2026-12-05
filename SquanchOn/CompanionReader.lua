@@ -406,6 +406,9 @@ local State = {
 
     voiceState = "idle",
     voiceExpiresAt = 0,
+    activityExpiresAt = 0,
+    lastUserEchoKey = nil,
+    lastUserEchoAt = 0,
     activity = {
         turnId = nil,
         status = "idle",
@@ -1890,6 +1893,12 @@ local function computeEffectiveVisualState()
 
     local act = State.activity
     local actStatus = string.lower(tostring(act.status or "idle"))
+    if (actStatus == "thinking" or actStatus == "running" or actStatus == "recall"
+        or actStatus == "tool" or actStatus == "speaking" or actStatus == "listening")
+        and State.activityExpiresAt > 0 and now >= State.activityExpiresAt then
+        Reader:_settleActiveActivity("completed")
+        actStatus = string.lower(tostring(act.status or "idle"))
+    end
     if actStatus == "thinking" or actStatus == "running" or actStatus == "recall" then
         return "thinking", act.phase ~= "" and string.upper(act.phase) or "THINKING", STATE_COLORS.thinking
     elseif actStatus == "tool" then
@@ -1965,6 +1974,61 @@ local function archiveTurn(act)
     end
 end
 
+function Reader:_settleActiveActivity(targetStatus)
+    local act = State.activity
+    if type(act) ~= "table" then return end
+    local cur = string.lower(tostring(act.status or "idle"))
+    if cur == "thinking" or cur == "running" or cur == "recall" or cur == "tool" or cur == "speaking" or cur == "listening" then
+        local hasBody = (trim(tostring(act.prompt or "")) ~= "")
+            or (trim(tostring(act.reply or "")) ~= "")
+            or (type(act.steps) == "table" and #act.steps > 0)
+        local finalStatus = (hasBody and targetStatus == "completed") and "completed" or "idle"
+        act.status = finalStatus
+        act.phase = (finalStatus == "completed") and "COMPLETED" or "IDLE"
+        if type(act.steps) == "table" then
+            for _, st in ipairs(act.steps) do
+                if type(st) == "table" then
+                    local ss = string.lower(tostring(st.state or ""))
+                    if ss == "running" or ss == "active" or ss == "pending" or ss == "" then
+                        st.state = "done"
+                    end
+                end
+            end
+        end
+        archiveTurn(act)
+    end
+    State.activityExpiresAt = 0
+end
+
+function Reader:EchoUserPromptToChat(turnId, prompt, source)
+    if State.demoActive then return false end
+    local src = string.lower(trim(tostring(source or "")))
+    if src == "proactive_chat" or src == "proactive" or src == "demo" then
+        return false
+    end
+    local clean = trim(tostring(prompt or ""):gsub("[\r\n]+", " "):gsub("%s+", " "))
+    if clean == "" then return false end
+    local now = nowMono()
+    local tid = trim(tostring(turnId or ""))
+    local key = (tid ~= "" and ("id:" .. tid)) or ("txt:" .. string.lower(clean))
+    if State.lastUserEchoKey == key then
+        return false
+    end
+    -- Also dedupe identical consecutive prompts within 15s when one source omitted turnId
+    if State.lastUserEchoText == string.lower(clean) and (now - (State.lastUserEchoAt or 0)) < 15 then
+        State.lastUserEchoKey = key
+        return false
+    end
+    State.lastUserEchoKey = key
+    State.lastUserEchoText = string.lower(clean)
+    State.lastUserEchoAt = now
+    if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+        _G.DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4ff[You]:|r " .. clean)
+        return true
+    end
+    return false
+end
+
 function Reader:SetActivity(payloadOrJson)
     local data, err = decodeInput(payloadOrJson)
     if not data then return false, err end
@@ -2032,6 +2096,7 @@ function Reader:SetActivity(payloadOrJson)
         suppliedRefs = activeRefs
     end
 
+    local now = nowMono()
     State.activity = {
         turnId = newTurnId,
         status = status,
@@ -2047,16 +2112,31 @@ function Reader:SetActivity(payloadOrJson)
         activeOp = trim(tostring(data.activeOp or data.active_op or (status == "tool" and "tool" or status == "speaking" and "speaking" or status == "error" and "error" or "recall"))),
         suppliedRefs = suppliedRefs,
         steps = steps,
-        updatedAt = nowMono(),
+        updatedAt = now,
     }
 
+    if State.activity.prompt ~= "" then
+        Reader:EchoUserPromptToChat(newTurnId, State.activity.prompt, State.activity.trigger)
+    end
+
     if status == "completed" or status == "done" or status == "idle" or status == "error" then
+        State.activityExpiresAt = 0
         if prevStatus == "thinking" or prevStatus == "running" or prevStatus == "tool" or prevStatus == "speaking" or #activeRefs > 0 then
-            State.lingerUntil = nowMono() + OPERATION_LINGER
+            State.lingerUntil = now + OPERATION_LINGER
         end
         archiveTurn(State.activity)
     else
-        State.lingerUntil = nowMono() + OPERATION_LINGER
+        local actTtl
+        if status == "speaking" then
+            local sd = tonumber(data.speakDuration or data.speak_duration)
+            actTtl = (sd and sd > 0) and clamp(sd + 8, 6, 45) or 32
+        elseif status == "listening" then
+            actTtl = 25
+        else
+            actTtl = 45
+        end
+        State.activityExpiresAt = now + actTtl
+        State.lingerUntil = now + OPERATION_LINGER
     end
 
     refreshHeaderStatus()
@@ -2081,16 +2161,28 @@ function Reader:OnVoiceStateChanged(state, ttl)
         norm = "idle"
     end
     local prev = State.voiceState
+    local now = nowMono()
     State.voiceState = norm
     if norm == "idle" then
         State.voiceExpiresAt = 0
-        if prev == "thinking" or prev == "speaking" then
-            State.lingerUntil = math.max(State.lingerUntil, nowMono() + OPERATION_LINGER)
+        -- Settle any active speaking/thinking/listening activity so Action Trace
+        -- and the Minimap Thinking Graph never stay stuck open after speech ends.
+        self:_settleActiveActivity("completed")
+        if prev == "thinking" or prev == "speaking" or prev == "listening" then
+            State.lingerUntil = math.max(State.lingerUntil, now + OPERATION_LINGER)
         end
     else
         local dur = tonumber(ttl) or (norm == "speaking" and 30 or norm == "thinking" and 24 or 20)
-        State.voiceExpiresAt = nowMono() + clamp(dur, 1, 120)
-        State.lingerUntil = math.max(State.lingerUntil, nowMono() + OPERATION_LINGER)
+        State.voiceExpiresAt = now + clamp(dur, 1, 120)
+        local curAct = string.lower(tostring(State.activity and State.activity.status or "idle"))
+        if norm == "listening" and curAct == "speaking" then
+            -- Speech finished and follow-up listening opened: drop stale SPEAKING
+            -- so HUD cleanly shows LISTENING instead of staying stuck on SPEAKING.
+            self:_settleActiveActivity("completed")
+        elseif norm == "speaking" and curAct == "speaking" then
+            State.activityExpiresAt = State.voiceExpiresAt
+        end
+        State.lingerUntil = math.max(State.lingerUntil, now + OPERATION_LINGER)
     end
     refreshHeaderStatus()
     refreshChatButtonVisual()
@@ -2133,6 +2225,7 @@ function Reader:GetMinimapGraphSnapshot()
         articles = State.articles,
         links = State.links,
         activity = State.activity,
+        activityExpiresAt = State.activityExpiresAt,
         voiceState = State.voiceState,
         voiceExpiresAt = State.voiceExpiresAt,
         lingerUntil = State.lingerUntil,

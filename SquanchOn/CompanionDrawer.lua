@@ -1604,8 +1604,38 @@ local lastArchivedSpeechKey = nil
 
 local function archiveCompanionSpeechToChat(spec)
     if type(spec) ~= "table" then return end
-    local text = resolveDialogueText(spec)
+    -- Ensure the user's cue is echoed as [You]: right before Squancher's reply
+    -- (deduped against CompanionReader:SetActivity so it never double-prints).
+    local act = type(spec.activity) == "table" and spec.activity or nil
+    local userPrompt = trim(tostring(spec.userPrompt or (act and act.prompt) or ""))
+    if userPrompt ~= "" then
+        local turnId = trim(tostring(spec.turnId or (act and (act.turnId or act.turn_id)) or spec.id or ""))
+        local src = trim(tostring((act and (act.trigger or act.source)) or spec.source or ""))
+        if ns.CompanionReader and type(ns.CompanionReader.EchoUserPromptToChat) == "function" then
+            pcall(ns.CompanionReader.EchoUserPromptToChat, ns.CompanionReader, turnId, userPrompt, src)
+        elseif _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+            local cleanCue = trim(userPrompt:gsub("[\r\n]+", " "):gsub("%s+", " "))
+            if cleanCue ~= "" then
+                _G.DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4ff[You]:|r " .. cleanCue)
+            end
+        end
+    end
+
+    -- Prefer clean speech text for chat readability, falling back to markdown-stripped display text.
+    local text = M.sanitizeDisplayText(tostring(spec.speech or ""))
+    if text == "" then
+        text = resolveDialogueText(spec)
+    end
     if text == "" then return end
+    text = text
+        :gsub("%*%*(.-)%*%*", "%1")
+        :gsub("__(.-)__", "%1")
+        :gsub("`(.-)`", "%1")
+        :gsub("[\r\n]+", " ")
+        :gsub("%s+", " ")
+    text = trim(text)
+    if text == "" then return end
+
     local speaker = trim(tostring(spec.speaker or ""))
     if speaker == "" then
         speaker = (_G.UnitName and safeStr(_G.UnitName("player"))) or "Companion"
@@ -2422,6 +2452,7 @@ local function ensureCompanionFrame()
             companionOptionsFrame:Hide()
         end
         local wasTalking = companionSpeech.active
+        local wasAwaiting = companionSpeech.awaitingNativeStart or companionSpeech.awaitingSegmentStart
         abortActiveCompanionReq(true)
         companionSpeech.active = false
         companionSpeech.nativeBound = false
@@ -2440,6 +2471,9 @@ local function ensureCompanionFrame()
         companionSpeech.lingerLimit = AUTOHIDE_LINGER
         companionSpeech.fadeElapsed = 0
         companionSpeech.waveAlpha = 0
+        if wasTalking or wasAwaiting then
+            setReticleVoiceState("idle")
+        end
         if wasTalking and self.portraitModel and self.portraitModel.SetAnimation then
             pcall(self.portraitModel.SetAnimation, self.portraitModel, ANIM_IDLE)
         end
@@ -2856,6 +2890,9 @@ function ns:ShowCompanionPanel(specOrJson)
     end
     currentSpec = spec
     lastSpec = spec
+    if not samePanel then
+        archiveCompanionSpeechToChat(spec)
+    end
     promptLockUntil = 0
     frame.thinking = false
 
