@@ -674,11 +674,12 @@ local function makeSwissArmyLayers()
   compassOrbit.distText = distText
   compassOrbit:Hide()
 
-  -- High-strata companion voice glow + breathing sonar ring centered directly on
-  -- the yellow wayfinder diamond socket (renders cleanly with or without a waypoint).
-  voiceOrbit = CreateFrame("Frame", "SquancherHordeReticleVoiceOrbit", group)
+  -- High-strata companion voice glow + breathing sonar ring centered on
+  -- mouseAnchor so it sits dead-center in the Horde diamond during mouselook
+  -- and glides smoothly with the free cursor when maps/menus are open.
+  voiceOrbit = CreateFrame("Frame", "SquancherHordeReticleVoiceOrbit", mouseAnchor)
   voiceOrbit:SetSize(d.width, d.height)
-  voiceOrbit:SetPoint("CENTER", base, "CENTER", 0, 0)
+  voiceOrbit:SetPoint("CENTER", mouseAnchor, "CENTER", 0, 0)
   voiceOrbit:SetFrameStrata("HIGH")
   voiceOrbit:SetFrameLevel(math.max(1, compassOrbit:GetFrameLevel() - 1))
   voiceOrbit.baseStrata = "HIGH"
@@ -1225,7 +1226,7 @@ local function renderCompass(now, elapsed, noCombatAlpha, targetTintR, targetTin
   end
 
   if compassCore.voiceHalo then
-    if hasVoice then
+    if hasVoice and not (module.IsCursorFollowing and module:IsCursorFollowing()) then
       compassCore.voiceHalo:SetBlendMode(isBlueState and "BLEND" or "ADD")
       local haloSize = (38 + 10 * vPulse) * (0.86 + 0.14 * vt)
       local haloAlpha = haloBase * 0.68 * vt * vPulse * (jewelActive and 0.50 or 1.0)
@@ -1249,13 +1250,13 @@ local function renderCompass(now, elapsed, noCombatAlpha, targetTintR, targetTin
 
       local hSize = (44 + 10 * vPulse) * (0.85 + 0.15 * vt)
       voiceOrbit.halo:ClearAllPoints()
-      voiceOrbit.halo:SetPoint("CENTER", voiceOrbit, "CENTER", socketX, socketY)
+      voiceOrbit.halo:SetPoint("CENTER", voiceOrbit, "CENTER", 0, 0)
       voiceOrbit.halo:SetSize(hSize, hSize)
       voiceOrbit.halo:SetVertexColor(vR, vG, vB, (isBlueState and 0.78 or haloBase) * vt * vPulse * dim)
 
       local innerSize = (13.5 + 2.4 * vPulse) * (0.90 + 0.10 * vt)
       voiceOrbit.innerRing:ClearAllPoints()
-      voiceOrbit.innerRing:SetPoint("CENTER", voiceOrbit, "CENTER", socketX, socketY)
+      voiceOrbit.innerRing:SetPoint("CENTER", voiceOrbit, "CENTER", 0, 0)
       voiceOrbit.innerRing:SetSize(innerSize, innerSize)
       voiceOrbit.innerRing:SetVertexColor(ringR, ringG, ringB, 0.94 * vt * vPulse * dim)
 
@@ -1265,7 +1266,7 @@ local function renderCompass(now, elapsed, noCombatAlpha, targetTintR, targetTin
       local waveSize = 13.0 + eased * ((visualState == "thinking") and 15.0 or 20.0)
       local waveAlpha = math.sin(phase * math.pi) * 0.92 * vt * dim
       voiceOrbit.waveRing:ClearAllPoints()
-      voiceOrbit.waveRing:SetPoint("CENTER", voiceOrbit, "CENTER", socketX, socketY)
+      voiceOrbit.waveRing:SetPoint("CENTER", voiceOrbit, "CENTER", 0, 0)
       voiceOrbit.waveRing:SetSize(waveSize, waveSize)
       voiceOrbit.waveRing:SetVertexColor(ringR, ringG, ringB, waveAlpha)
       voiceOrbit:Show()
@@ -1627,19 +1628,11 @@ end
 local function syncCursorFollowStrata(lifted)
   if cursorFollowStrataApplied == lifted then return end
   cursorFollowStrataApplied = lifted
-  for id, frame in pairs(module.frames) do
-    if id ~= "Pet Tracker" then
-      applyLayerStrata(frame, lifted)
-    end
-  end
-  applyLayerStrata(interactCrest, lifted)
-  applyLayerStrata(compassCore, lifted)
-  applyLayerStrata(compassOrbit, lifted)
+  -- Keep the Horde emblem fixed at screen center; lift only cursor-following
+  -- glows and companion comms indicators above open panels/map (below tooltips).
+  applyLayerStrata(module.frames["Mouseover Glow"], lifted)
+  applyLayerStrata(module.frames["Mouseover Dot"], lifted)
   applyLayerStrata(voiceOrbit, lifted)
-  applyLayerStrata(morphCore, lifted)
-  if not lifted and addon.UpdateAimPoint then
-    addon:UpdateAimPoint()
-  end
 end
 
 local function render(now, elapsed)
@@ -1654,18 +1647,6 @@ local function render(now, elapsed)
   mouseAnchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
 
   syncCursorFollowStrata(followCursor)
-  if followCursor and group then
-    local ox, oy = module:DiamondOffset()
-    local gScale = group:GetEffectiveScale()
-    if gScale and gScale > 0 then
-      local gx, gy = (x - ox) / gScale, (y - oy) / gScale
-      if module.aimX ~= gx or module.aimY ~= gy or module.aimRelativePoint ~= "BOTTOMLEFT" then
-        group:ClearAllPoints()
-        group:SetPoint("CENTER", UIParent, "BOTTOMLEFT", gx, gy)
-        module.aimX, module.aimY, module.aimRelativePoint = gx, gy, "BOTTOMLEFT"
-      end
-    end
-  end
 
   local ctx = module.mouseoverContext
   local inRange = module.mouseoverInRange

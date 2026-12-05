@@ -148,24 +148,11 @@ end
 function addon:UpdateAimPoint()
   local reticle = self.HordeReticle
   if not (reticle and reticle.group) then return end
+  local x, y = aimOffsets(self.db)
   -- The dot sits on the aim point; the emblem is centred so that its diamond
   -- surrounds the dot (HordeReticle:DiamondOffset, scale-1 screen units).
   local ox, oy = 0, 0
   if reticle.DiamondOffset then ox, oy = reticle:DiamondOffset() end
-  local scale = reticle.group:GetEffectiveScale()
-  if reticle.IsCursorFollowing and reticle:IsCursorFollowing() and _G.GetCursorPosition then
-    local cx, cy = GetCursorPosition()
-    if type(cx) == "number" and type(cy) == "number" and scale and scale > 0 then
-      local gx, gy = (cx - ox) / scale, (cy - oy) / scale
-      if reticle.aimX ~= gx or reticle.aimY ~= gy or reticle.aimRelativePoint ~= "BOTTOMLEFT" then
-        reticle.group:ClearAllPoints()
-        reticle.group:SetPoint("CENTER", UIParent, "BOTTOMLEFT", gx, gy)
-        reticle.aimX, reticle.aimY, reticle.aimRelativePoint = gx, gy, "BOTTOMLEFT"
-      end
-      return
-    end
-  end
-  local x, y = aimOffsets(self.db)
   local relativePoint, centerX, centerY = "CENTER", 0, 0
   if _G.GetCursorCenterPosition then
     local ok, cx, cy = pcall(GetCursorCenterPosition)
@@ -174,6 +161,7 @@ function addon:UpdateAimPoint()
     end
   end
   -- SetPoint offsets use the positioned frame's effective scale.
+  local scale = reticle.group:GetEffectiveScale()
   x, y = (centerX - ox) / scale + x, (centerY - oy) / scale + y
   if reticle.aimX ~= x or reticle.aimY ~= y or reticle.aimRelativePoint ~= relativePoint then
     reticle.group:ClearAllPoints()
