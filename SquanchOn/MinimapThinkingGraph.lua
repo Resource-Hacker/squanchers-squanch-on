@@ -1531,7 +1531,10 @@ end
 
 local function effectiveActivity(snap, isLive)
     local act = type(snap) == "table" and type(snap.activity) == "table" and snap.activity or nil
-    if not isLive and State.lastActivity then
+    if isLive then
+        return act or {}
+    end
+    if State.lastActivity then
         local hasSteps = act and type(act.steps) == "table" and #act.steps > 0
         local hasRefs = act and ((type(act.activeRefs) == "table" and #act.activeRefs > 0)
             or (type(act.suppliedRefs) == "table" and #act.suppliedRefs > 0))
@@ -2314,7 +2317,8 @@ function TraceTip:RefreshContent(now)
 
     local act = type(snap.activity) == "table" and snap.activity or nil
     local useCached = false
-    if not isLive and (not act or (type(act.steps) ~= "table" or #act.steps == 0) and U.trim(act.prompt) == "") and State.lastActivity then
+    local inspectingIdle = (not isLive) and (State.tipHoverOwner ~= nil or State.tipPinned)
+    if inspectingIdle and (not act or (type(act.steps) ~= "table" or #act.steps == 0) and U.trim(act.prompt) == "") and State.lastActivity then
         act = State.lastActivity
         useCached = true
     end
@@ -2658,8 +2662,16 @@ function Mini:OnSnapshotChanged()
         if State.wasLiveActive then
             State.wasLiveActive = false
             if State.phase == "fading_in" or State.phase == "active" then
-                State.phase = "lingering"
-                State.lingerRemaining = CONST.LINGER_S
+                local hasBody = (type(act.steps) == "table" and #act.steps > 0) or U.trim(act.prompt) ~= ""
+                if hasBody then
+                    State.phase = "lingering"
+                    State.lingerRemaining = CONST.LINGER_S
+                else
+                    -- Cancelled/empty wake trigger: fade out immediately instead of
+                    -- lingering and resurfacing the prior completed trace.
+                    State.phase = "fading_out"
+                    State.fadeProgress = (1.0 - U.clamp(State.alpha, 0, 1)) * CONST.FADE_OUT_S
+                end
             end
         end
         if Graph.overlay and Graph.overlay:IsShown() then

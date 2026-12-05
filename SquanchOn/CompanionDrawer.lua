@@ -1307,6 +1307,24 @@ local startCompanionRetract
 
 local origSetCompanionVoiceState = ns.SetCompanionVoiceState
 function ns:SetCompanionVoiceState(state, ttl, immediate)
+    local norm = string.lower(trim(tostring(state or "idle")))
+    if (norm == "thinking" or norm == "listening")
+        and companionFrame and companionFrame:IsShown()
+        and not companionSpeech.active
+        and not companionSpeech.awaitingNativeStart
+        and not companionSpeech.closing then
+        local elapsedSinceDone = nowMono() - (companionSpeech.completedAt or 0)
+        local optionsOpen = companionOptionsFrame ~= nil and companionOptionsFrame:IsShown()
+        -- On thinking (user finished speaking a new request/choice), always clear the
+        -- previous completed comment/choices so stale text doesn't linger while thinking.
+        -- On listening, clear any completed comment unless it just opened follow-up (<0.5s)
+        -- or active Choices are still within the follow-up answer window.
+        if norm == "thinking"
+            or (not optionsOpen and elapsedSinceDone > 0.5)
+            or (optionsOpen and elapsedSinceDone > 20.5) then
+            startCompanionRetract(companionFrame)
+        end
+    end
     local res
     if type(origSetCompanionVoiceState) == "function" then
         res = origSetCompanionVoiceState(self, state, ttl, immediate)
@@ -1356,6 +1374,7 @@ local function completeNativeCompanionSpeech(invokeCallback)
     companionSpeech.segmentIndex = 0
     companionSpeech.panelId = nil
     companionSpeech.wantFollowUp = false
+    companionSpeech.completedAt = nowMono()
     companionSpeech.lingerElapsed = 0
     companionSpeech.fadeElapsed = 0
 

@@ -2237,33 +2237,33 @@ function Reader:OnVoiceStateChanged(state, ttl)
         local isOldProactive = curTrig:sub(1, 9) == "proactive" or string.lower(curPrompt):sub(1, 10) == "[proactive"
         local actAge = (actObj and type(actObj.updatedAt) == "number" and actObj.updatedAt > 0) and (now - actObj.updatedAt) or 999
         if norm == "listening" then
-            -- New voice activation: archive any prior turn and clear stale/proactive
-            -- activity so Action Trace never displays an earlier proactive turn.
-            if actObj and (curAct == "speaking" or curAct == "completed" or curAct == "done" or curAct == "error" or curAct == "idle" or isOldProactive or actAge > 8) then
+            -- New voice trigger/listening: always archive any prior turn and clear
+            -- previous completed/proactive activity immediately.
+            if actObj then
                 if curAct == "speaking" then
                     self:_settleActiveActivity("completed")
-                elseif actObj.turnId then
+                elseif actObj.turnId or curPrompt ~= "" or (type(actObj.steps) == "table" and #actObj.steps > 0) then
                     archiveTurn(actObj)
                 end
-                State.activity = {
-                    turnId = nil,
-                    status = "listening",
-                    phase = "LISTENING",
-                    prompt = "",
-                    trigger = "voice",
-                    latencyMs = nil,
-                    reply = "",
-                    sentChat = {},
-                    activeRefs = {},
-                    activePeople = {},
-                    activeSkills = {},
-                    activeOp = "listening",
-                    suppliedRefs = {},
-                    steps = {},
-                    updatedAt = now,
-                }
-                State.activityExpiresAt = State.voiceExpiresAt
             end
+            State.activity = {
+                turnId = nil,
+                status = "listening",
+                phase = "LISTENING",
+                prompt = "",
+                trigger = "voice",
+                latencyMs = nil,
+                reply = "",
+                sentChat = {},
+                activeRefs = {},
+                activePeople = {},
+                activeSkills = {},
+                activeOp = "listening",
+                suppliedRefs = {},
+                steps = {},
+                updatedAt = now,
+            }
+            State.activityExpiresAt = State.voiceExpiresAt
         elseif norm == "thinking" then
             -- Preserve an already-arrived fresh voice activity packet, otherwise clear
             -- stale/proactive state so Action Trace never replays an older proactive turn.
