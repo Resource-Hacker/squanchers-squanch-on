@@ -652,15 +652,6 @@ function ns:HasNativeVoice()
     return getNativeVoiceId() ~= nil
 end
 
-function ns:IsNativeVoiceSpeaking()
-    if activeTtsReq ~= nil and not activeTtsReq.done then
-        return true
-    end
-    return companionSpeech.awaitingNativeStart == true
-        or companionSpeech.awaitingSegmentStart == true
-        or (companionSpeech.nativeBound == true and companionSpeech.active == true)
-end
-
 local function fireSelect(evt)
     if type(bridge.onSelect) == "function" then
         pcall(bridge.onSelect, evt)
@@ -1370,6 +1361,26 @@ function M.highlightCaseInsensitive(text, needle, replacement)
     return before .. replacement .. text:sub(e + 1)
 end
 
+-- Split prose sentences cleanly into Reddit-style double-spaced paragraphs (\n\n)
+-- while preserving decimals (54.0), abbreviations (Lv., Mr., Dr., St.), and ellipses.
+function M.redditSpaceProse(line)
+    if type(line) ~= "string" or #line < 24 then return line end
+    -- Protect common abbreviations and ellipses before splitting sentence boundaries
+    local protected = line
+        :gsub("%.%.%.", "\003ELLIPSIS\004")
+        :gsub("([Ll][Vv])%.", "%1\003DOT\004")
+        :gsub("([Mm][Rr][Ss]?)%.", "%1\003DOT\004")
+        :gsub("([Dd][Rr])%.", "%1\003DOT\004")
+        :gsub("([Ss][Tt])%.", "%1\003DOT\004")
+        :gsub("([Vv][Ss])%.", "%1\003DOT\004")
+        :gsub("([Ee]%.?[Gg])%.", "%1\003DOT\004")
+        :gsub("([Ii]%.?[Ee])%.", "%1\003DOT\004")
+    -- Break after sentence-ending punctuation (. ! ?) followed by spaces and a new sentence start
+    local spaced = protected:gsub("([%.!%?][\"']?)%s+([\"'%(%[]?[A-Z])", "%1\n\n%2")
+    spaced = spaced:gsub("\003ELLIPSIS\004", "..."):gsub("\003DOT\004", ".")
+    return spaced
+end
+
 -- Convert Squancher's prose/markdown into rich dark-fantasy Warcraft text
 -- with authentic WoW bracketed link aesthetics matching the right-hand options.
 function M.formatCompanionMarkdown(rawText, options)
@@ -1391,12 +1402,17 @@ function M.formatCompanionMarkdown(rawText, options)
                 local bullet = t:match("^[%-%*]%s+(.+)$")
                 if bullet then
                     t = "|TInterface\\COMMON\\Indicator-Yellow:9:9:0:0|t " .. bullet
+                else
+                    t = M.redditSpaceProse(t)
                 end
             end
             t = t:gsub("%*%*(.-)%*%*", "|cffffd873%1|r")
             t = t:gsub("%*([^%*]+)%*", "|cffe8d5ad%1|r")
             t = t:gsub("`([^`]+)`", "|cff71d5ff%1|r")
             t = t:gsub("%((%d+%.?%d*,%s*%d+%.?%d*)%)", "|cff70d6ff(%1)|r")
+            if #lines > 0 and lines[#lines] ~= "" then
+                lines[#lines + 1] = ""
+            end
             lines[#lines + 1] = t
         end
     end
@@ -1497,6 +1513,15 @@ local companionSpeech = {
     wantFollowUp = false,
     activeReq = nil,
 }
+
+function ns:IsNativeVoiceSpeaking()
+    if activeTtsReq ~= nil and not activeTtsReq.done then
+        return true
+    end
+    return companionSpeech.awaitingNativeStart == true
+        or companionSpeech.awaitingSegmentStart == true
+        or (companionSpeech.nativeBound == true and companionSpeech.active == true)
+end
 
 local function defaultTagForKind(kind)
     if kind == "waypoint" then return "Waypoint"
@@ -2017,14 +2042,29 @@ local function startCompanionSpeech(frame, spec, shownCount)
 
     local startedNative = false
     if wantNative then
-        -- Clear any active ambient player-chat subtitle & audio before companion speaks.
-        if stopAllVoice then
-            stopAllVoice(false, true)
-        end
+        -- Stop any prior companion/native SAPI5 speech FIRST, then clear spatial sources
+        -- (without firing spurious OBSPOS stops when no spatial voices are active), and
+        -- prune any unstarted pre-stop external entries so ttsPending FIFO stays 100% aligned.
+        local stoppedNative = false
         if companionSpeech.activeReq then
             abortActiveCompanionReq(true)
+            stoppedNative = true
         elseif companionSpeech.active or companionSpeech.awaitingNativeStart or activeTtsReq ~= nil then
             callNativeStopSpeaking()
+            stoppedNative = true
+        end
+        if stopAllVoice then
+            local hadCurVoice = (voiceState and voiceState.current ~= nil and voiceState.current.req ~= nil)
+            stopAllVoice(false, true)
+            if hadCurVoice then stoppedNative = true end
+        end
+        if stoppedNative then
+            for i = #ttsPending, 1, -1 do
+                local item = ttsPending[i]
+                if item and item.kind == "external" and item.utteranceId == nil then
+                    table.remove(ttsPending, i)
+                end
+            end
         end
 
         local voiceTag = trim(tostring(spec.voice or ""))
@@ -2045,7 +2085,23 @@ local function startCompanionSpeech(frame, spec, shownCount)
             frame.waveBadge:Hide()
         end
 
-        startedNative = speakCompanionSegment(1, explicitDur)
+        -- If StopSpeakingText() just fired on this frame, yield 85ms so WoW's async
+        -- stop settles cleanly before SpeakText() starts the new utterance.
+        if stoppedNative and _G.C_Timer and _G.C_Timer.After then
+            local wantPanelId = companionSpeech.panelId
+            companionSpeech.awaitingNativeStart = true
+            companionSpeech.nativeStartDeadline = now + NATIVE_START_TIMEOUT
+            startedNative = true
+            _G.C_Timer.After(0.085, function()
+                if companionSpeech.nativeBound and companionSpeech.panelId == wantPanelId then
+                    if not speakCompanionSegment(1, explicitDur) then
+                        completeNativeCompanionSpeech(true)
+                    end
+                end
+            end)
+        else
+            startedNative = speakCompanionSegment(1, explicitDur)
+        end
         if startedNative then
             setReticleVoiceState("speaking", duration + 6.0)
         else
@@ -3013,31 +3069,46 @@ layoutCompanionDrawer = function()
             end
         end
     else
-        -- Sleek compact Talking-Head bar above Chat Box when no options are active
-        if frame.speakerSubtitle then frame.speakerSubtitle:Hide() end
-        frame.headerDivider:Hide()
+        -- Full-height Companion drawer matching Character Panel / Map skyline even on normal replies
+        local zoneName = (_G.GetZoneText and safeStr(_G.GetZoneText())) or ""
+        local subText = (zoneName ~= "" and (zoneName .. "  ·  Living Companion")) or "Living Companion"
+        if frame.speakerSubtitle then
+            frame.speakerSubtitle:SetWidth(math.max(90, width - textLeft - 34))
+            frame.speakerSubtitle:SetText(subText)
+            frame.speakerSubtitle:Show()
+        end
+
+        local headerDivY = 12 + PORTRAIT_SIZE + 10
+        frame.headerDivider:ClearAllPoints()
+        frame.headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -headerDivY)
+        frame.headerDivider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -headerDivY)
+        frame.headerDivider:SetHeight(divH)
+        frame.headerDivider:Show()
+
         frame.linksDivider:Hide()
         frame.linksTitle:Hide()
         for i = 1, MAX_OPTIONS do
             if M.leftOptionLinks[i] then M.leftOptionLinks[i]:Hide() end
         end
 
-        local speechTopOffset = math.max(15, speakerH) + 3
+        local bodyTop = headerDivY + 14
+        local bodyW = math.max(160, width - 28)
         frame.speechText:ClearAllPoints()
-        frame.speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", textLeft, -(12 + speechTopOffset))
+        frame.speechText:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -bodyTop)
         local textH = 0
         if richDialogue ~= "" then
-            frame.speechText:SetWidth(math.max(110, width - textLeft - 14))
+            frame.speechText:SetWidth(bodyW)
             frame.speechText:SetText(richDialogue)
             frame.speechText:Show()
-            textH = math.max(12, math.ceil(frame.speechText:GetStringHeight() or 12))
+            textH = math.max(16, math.ceil(frame.speechText:GetStringHeight() or 16))
         else
             frame.speechText:SetText("")
             frame.speechText:Hide()
         end
 
-        local headerH = math.max(64, math.max(speakerH + textH + 8, speechTopOffset + textH + 4))
-        speechH = clamp(12 + headerH + 10, 86, math.max(200, screenH * 0.42))
+        local minContentH = bodyTop + textH + 22
+        local mirrorH = (reachH and reachH >= 200) and reachH or math.max(360, math.floor(screenH * 0.44))
+        speechH = clamp(math.max(minContentH, mirrorH), 260, math.max(460, screenH * 0.78))
         frame.footer:Hide()
         frame:SetHeight(speechH)
     end
@@ -3318,8 +3389,7 @@ function ns:ShowCompanionPanel(specOrJson)
     -- Mirror MapDrawer:Opened() — after Squancher's drawer pulls up to Map top,
     -- slide the right-side wing (AtlasLoot catalog OR Choices) smoothly out.
     local hasCatalog = type(spec.catalog) == "table" and type(spec.catalog.items) == "table" and #spec.catalog.items > 0
-    local catKind = hasCatalog and string.lower(trim(tostring(spec.catalog.kind or "loot"))) or ""
-    local preferLootFirst = hasCatalog and (shownCount == 0 or catKind ~= "upgrades")
+    local preferLootFirst = hasCatalog
     local wingDelay = wasShown and 0.04 or ((ns.DrawerMotion and ns.DrawerMotion.Unfold and ns.DrawerMotion:Unfold()) or 0.16)
 
     M.openActiveChoicesDrawer = function()
@@ -4853,7 +4923,7 @@ stopAllVoice = function(notify, immediateForCompanion)
         speakerQueues[k] = nil
     end
     updateQueueBadge()
-    spatial.stopAll(true)
+    spatial.stopAll(false)
 
     local cur = voiceState.current
     if cur then

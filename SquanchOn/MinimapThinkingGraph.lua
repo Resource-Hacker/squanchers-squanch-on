@@ -558,6 +558,7 @@ local function copyActivity(act)
         turnId = act.turnId,
         status = act.status,
         phase = act.phase,
+        partial = act.partial == true,
         prompt = act.prompt,
         trigger = act.trigger,
         latencyMs = act.latencyMs,
@@ -669,6 +670,9 @@ local function recordCachedTrace(snap)
         local hasRefs = (type(act.activeRefs) == "table" and #act.activeRefs > 0)
             or (type(act.suppliedRefs) == "table" and #act.suppliedRefs > 0)
         local hasPrompt = U.trim(act.prompt) ~= ""
+        if act.partial == true and not hasSteps and not hasRefs then
+            return
+        end
         if hasSteps or hasRefs or hasPrompt then
             State.lastActivity = copyActivity(act)
             State.lastVisualState = type(snap.visualState) == "table" and {
@@ -2151,6 +2155,75 @@ local function ensureTraceTooltip()
     rowsHost.emptyText:Hide()
     Tip.rowsHost = rowsHost
 
+    -- Prominent live heard-speech transcript card (fills open area underneath during listening / pre-step)
+    local heardBox = CreateFrame("Frame", nil, rowsHost)
+    heardBox:SetPoint("TOPLEFT", rowsHost, "TOPLEFT", 4, -4)
+    heardBox:SetPoint("TOPRIGHT", rowsHost, "TOPRIGHT", -4, -4)
+    heardBox:SetHeight(64)
+    heardBox:SetClipsChildren(true)
+    heardBox:EnableMouse(false)
+    heardBox:Hide()
+
+    heardBox.bg = heardBox:CreateTexture(nil, "BACKGROUND")
+    heardBox.bg:SetAllPoints(heardBox)
+    heardBox.bg:SetColorTexture(0.024, 0.068, 0.112, 0.86)
+
+    heardBox.topAccent = heardBox:CreateTexture(nil, "ARTWORK")
+    heardBox.topAccent:SetPoint("TOPLEFT", heardBox, "TOPLEFT", 0, 0)
+    heardBox.topAccent:SetPoint("TOPRIGHT", heardBox, "TOPRIGHT", 0, 0)
+    heardBox.topAccent:SetHeight(1.5)
+    heardBox.topAccent:SetColorTexture(0.24, 0.82, 1.00, 0.88)
+
+    heardBox.leftAccent = heardBox:CreateTexture(nil, "ARTWORK")
+    heardBox.leftAccent:SetPoint("TOPLEFT", heardBox, "TOPLEFT", 0, 0)
+    heardBox.leftAccent:SetPoint("BOTTOMLEFT", heardBox, "BOTTOMLEFT", 0, 0)
+    heardBox.leftAccent:SetWidth(2.5)
+    heardBox.leftAccent:SetColorTexture(0.24, 0.82, 1.00, 0.94)
+
+    heardBox.rightRule = heardBox:CreateTexture(nil, "BORDER")
+    heardBox.rightRule:SetPoint("TOPRIGHT", heardBox, "TOPRIGHT", 0, -1.5)
+    heardBox.rightRule:SetPoint("BOTTOMRIGHT", heardBox, "BOTTOMRIGHT", 0, 0)
+    heardBox.rightRule:SetWidth(1)
+    heardBox.rightRule:SetColorTexture(0.20, 0.48, 0.68, 0.36)
+
+    heardBox.botRule = heardBox:CreateTexture(nil, "BORDER")
+    heardBox.botRule:SetPoint("BOTTOMLEFT", heardBox, "BOTTOMLEFT", 2.5, 0)
+    heardBox.botRule:SetPoint("BOTTOMRIGHT", heardBox, "BOTTOMRIGHT", 0, 0)
+    heardBox.botRule:SetHeight(1)
+    heardBox.botRule:SetColorTexture(0.20, 0.48, 0.68, 0.36)
+
+    heardBox.dot = heardBox:CreateTexture(nil, "ARTWORK")
+    heardBox.dot:SetSize(4, 4)
+    heardBox.dot:SetPoint("TOPLEFT", heardBox, "TOPLEFT", 8, -8)
+    heardBox.dot:SetColorTexture(0.32, 0.90, 1.00, 1.0)
+
+    heardBox.kicker = U.createFontString(heardBox, 7.2, 0.34, 0.88, 1.00, false, "LEFT")
+    heardBox.kicker:SetPoint("TOPLEFT", heardBox, "TOPLEFT", 16, -6)
+    heardBox.kicker:SetPoint("TOPRIGHT", heardBox, "TOPRIGHT", -6, -6)
+    heardBox.kicker:SetWordWrap(false)
+    heardBox.kicker:SetText("HEARD LIVE")
+
+    heardBox.kickerRule = heardBox:CreateTexture(nil, "BORDER")
+    heardBox.kickerRule:SetPoint("TOPLEFT", heardBox, "TOPLEFT", 8, -17)
+    heardBox.kickerRule:SetPoint("TOPRIGHT", heardBox, "TOPRIGHT", -6, -17)
+    heardBox.kickerRule:SetHeight(1)
+    heardBox.kickerRule:SetColorTexture(0.22, 0.54, 0.76, 0.30)
+
+    heardBox.text = U.createFontString(heardBox, 10, 0.95, 0.97, 1.00, false, "LEFT")
+    heardBox.text:SetPoint("TOPLEFT", heardBox, "TOPLEFT", 8, -22)
+    heardBox.text:SetPoint("TOPRIGHT", heardBox, "TOPRIGHT", -6, -22)
+    if heardBox.text.SetJustifyV then
+        heardBox.text:SetJustifyV("TOP")
+    end
+    heardBox.text:SetWordWrap(true)
+    if heardBox.text.SetMaxLines then
+        heardBox.text:SetMaxLines(7)
+    end
+    if heardBox.text.SetSpacing then
+        heardBox.text:SetSpacing(2)
+    end
+    Tip.heardBox = heardBox
+
     for i = 1, CONST.TIP_MAX_ROWS do
         local row = CreateFrame("Frame", nil, rowsHost)
         row:SetHeight(34)
@@ -2365,6 +2438,12 @@ function TraceTip:RefreshContent(now)
     local panelW = (ns.MinimapPanel and U.safeNum(ns.MinimapPanel.width)) or CONST.DEFAULT_MAP_SIZE
     local innerW = math.max(120, panelW - 8)
 
+    local promptRaw = U.cleanLine(act.prompt)
+    local isStreaming = isLive and (stateKey == "listening" or act.partial == true)
+    local showHeardBox = (promptRaw ~= "") and (stepCount == 0) and (
+        isStreaming or stateKey == "thinking" or stateKey == "tool" or stateKey == "speaking"
+    )
+
     -- 1. Live status strip
     Tip.header.accent:SetColorTexture(sr, sg, sb, 0.85)
     local pillLabel = CONST.PILL_LABELS[stateKey] or "IDLE"
@@ -2383,12 +2462,28 @@ function TraceTip:RefreshContent(now)
         latText = U.formatDurationMs(steps[stepCount].ms)
     end
     Tip.header.latency:SetText(latText)
-    Tip.header.stepsCount:SetText(string.format("%d %s", stepCount, stepCount == 1 and "step" or "steps"))
+    if showHeardBox and isStreaming then
+        Tip.header.stepsCount:SetText("live")
+        Tip.header.stepsCount:SetTextColor(0.36, 0.88, 1.00, 1.0)
+    else
+        Tip.header.stepsCount:SetText(string.format("%d %s", stepCount, stepCount == 1 and "step" or "steps"))
+        Tip.header.stepsCount:SetTextColor(0.56, 0.70, 0.84, 1.0)
+    end
 
     -- 2. Prompt / Objective strip
-    local promptRaw = U.cleanLine(act.prompt)
     local promptDisplay
-    if promptRaw ~= "" then
+    if showHeardBox then
+        if isStreaming then
+            promptDisplay = "Listening · live words"
+            Tip.promptBox.text:SetTextColor(0.46, 0.86, 1.00, 1)
+        elseif stateKey == "speaking" then
+            promptDisplay = "Speaking response..."
+            Tip.promptBox.text:SetTextColor(1.00, 0.84, 0.42, 1)
+        else
+            promptDisplay = "Gathering context & tools..."
+            Tip.promptBox.text:SetTextColor(0.76, 0.64, 0.98, 1)
+        end
+    elseif promptRaw ~= "" then
         promptDisplay = '"' .. U.escapePipes(U.truncate(promptRaw, 110)) .. '"'
         Tip.promptBox.text:SetTextColor(0.90, 0.93, 0.97, 1)
     elseif stateKey == "listening" then
@@ -2408,7 +2503,7 @@ function TraceTip:RefreshContent(now)
     if measuredPromptH < 10 then
         measuredPromptH = (#promptDisplay > 28) and 22 or 12
     end
-    local promptH = U.clamp(math.ceil(measuredPromptH) + 8, 22, 42)
+    local promptH = showHeardBox and 20 or U.clamp(math.ceil(measuredPromptH) + 8, 22, 42)
     Tip.promptBox:SetHeight(promptH)
 
     -- 3. Vertical Action Trace Step Cards (up to 8 most recent steps)
@@ -2472,7 +2567,54 @@ function TraceTip:RefreshContent(now)
         Tip.rows[k]:Hide()
     end
 
-    if shownRows == 0 then
+    if shownRows == 0 and showHeardBox and Tip.heardBox then
+        Tip.rowsHost.emptyText:Hide()
+        local hb = Tip.heardBox
+        local pulse = 0.5 + 0.5 * math.sin((State.animTime or now) * 6.4)
+        if isStreaming then
+            local ar, ag, ab = 0.24, 0.82, 1.00
+            hb.topAccent:SetColorTexture(ar, ag, ab, 0.88)
+            hb.leftAccent:SetColorTexture(ar, ag, ab, 0.94)
+            hb.rightRule:SetColorTexture(0.20, 0.48, 0.68, 0.36)
+            hb.botRule:SetColorTexture(0.20, 0.48, 0.68, 0.36)
+            hb.kickerRule:SetColorTexture(0.22, 0.54, 0.76, 0.30)
+            hb.dot:SetColorTexture(0.32, 0.90, 1.00, 0.40 + 0.60 * pulse)
+            hb.kicker:SetText("HEARD LIVE")
+            hb.kicker:SetTextColor(0.34, 0.88, 1.00, 1.0)
+        else
+            local gr, gg, gb = 0.94, 0.76, 0.34
+            hb.topAccent:SetColorTexture(gr, gg, gb, 0.82)
+            hb.leftAccent:SetColorTexture(gr, gg, gb, 0.88)
+            hb.rightRule:SetColorTexture(0.56, 0.46, 0.24, 0.34)
+            hb.botRule:SetColorTexture(0.56, 0.46, 0.24, 0.34)
+            hb.kickerRule:SetColorTexture(0.62, 0.50, 0.26, 0.28)
+            hb.dot:SetColorTexture(0.94, 0.78, 0.36, 0.92)
+            hb.kicker:SetText("HEARD")
+            hb.kicker:SetTextColor(0.94, 0.78, 0.36, 1.0)
+        end
+
+        local heardTextW = math.max(90, innerW - 22)
+        local heardBody = U.escapePipes(U.truncate(promptRaw, 280))
+        if isStreaming then
+            local cr = math.floor((0.16 + 0.24 * pulse) * 255 + 0.5)
+            local cg = math.floor((0.42 + 0.52 * pulse) * 255 + 0.5)
+            local cb = math.floor((0.56 + 0.44 * pulse) * 255 + 0.5)
+            heardBody = heardBody .. string.format(" |cff%02x%02x%02x|| |r", cr, cg, cb)
+        end
+        hb.text:SetWidth(heardTextW)
+        hb.text:SetTextColor(0.95, 0.97, 1.00, 1.0)
+        hb.text:SetText(heardBody)
+
+        local measuredHeardH = U.safeNum(hb.text:GetStringHeight()) or 0
+        if measuredHeardH < 12 then
+            local approxLines = U.clamp(math.ceil(#promptRaw / math.max(12, math.floor(heardTextW / 6))), 1, 7)
+            measuredHeardH = approxLines * 13
+        end
+        local heardMinH = math.max(54, 22 + math.min(104, math.ceil(measuredHeardH)) + 10)
+        rowsY = heardMinH + 8
+        hb:Show()
+    elseif shownRows == 0 then
+        if Tip.heardBox then Tip.heardBox:Hide() end
         if stateKey == "listening" then
             Tip.rowsHost.emptyText:SetText("Listening for your voice...")
         elseif stateKey == "thinking" or stateKey == "tool" then
@@ -2483,6 +2625,7 @@ function TraceTip:RefreshContent(now)
         Tip.rowsHost.emptyText:Show()
         rowsY = 26
     else
+        if Tip.heardBox then Tip.heardBox:Hide() end
         Tip.rowsHost.emptyText:Hide()
     end
     Tip.rowsHost:SetHeight(rowsY)
@@ -2552,6 +2695,12 @@ function TraceTip:RefreshContent(now)
         botSummary = compName .. " · " .. U.cleanLine(skills[1])
     elseif latestStepSummary then
         botSummary = compName .. " · " .. latestStepSummary
+    elseif stateKey == "listening" then
+        botSummary = compName .. " · Listening"
+    elseif stateKey == "thinking" or stateKey == "tool" then
+        botSummary = compName .. " · Thinking"
+    elseif stateKey == "speaking" then
+        botSummary = compName .. " · Speaking"
     else
         botSummary = compName .. " · Standby"
     end
@@ -2563,6 +2712,15 @@ function TraceTip:RefreshContent(now)
     local qH = (qFrame and qFrame:IsShown() and U.safeNum(qFrame:GetHeight())) or 0
     local finalH = math.max(neededH, qH > 32 and qH or 170)
     tip:SetHeight(finalH)
+
+    if shownRows == 0 and showHeardBox and Tip.heardBox then
+        local availRowsH = math.max(rowsY, (finalH - 8) - (8 + 22 + promptH) - (metaH + 18) - 4)
+        Tip.rowsHost:SetHeight(availRowsH)
+        Tip.heardBox:ClearAllPoints()
+        Tip.heardBox:SetPoint("TOPLEFT", Tip.rowsHost, "TOPLEFT", 4, -4)
+        Tip.heardBox:SetPoint("TOPRIGHT", Tip.rowsHost, "TOPRIGHT", -4, -4)
+        Tip.heardBox:SetHeight(math.max(48, availRowsH - 8))
+    end
     State.tipDirty = false
     State.tipLastRefresh = now
 end
@@ -2576,6 +2734,17 @@ function TraceTip:UpdateVisibility(now)
             State.tipHoverSide = nil
         end
     end
+
+    local snap = State.snapshot or {}
+    local isLive, stateKey = resolveEffectiveState(snap, now)
+    local act = type(snap.activity) == "table" and snap.activity or {}
+    local hasHeardPrompt = U.cleanLine(act.prompt) ~= ""
+    local liveWantsTrace = isLive and (
+        (stateKey == "listening" and hasHeardPrompt)
+        or stateKey == "thinking"
+        or stateKey == "tool"
+        or stateKey == "speaking"
+    )
 
     local wantShow = false
     local anchorFrame = nil
@@ -2592,7 +2761,12 @@ function TraceTip:UpdateVisibility(now)
         anchorFrame = ns.MinimapPanel and ns.MinimapPanel.frame
         side = "minimap"
         targetAlpha = 1.0
-    elseif State.phase == "fading_in" or (State.phase ~= "hidden" and State.alpha > 0.01) then
+    elseif liveWantsTrace and State.wasLiveActive then
+        wantShow = true
+        anchorFrame = ns.MinimapPanel and ns.MinimapPanel.frame
+        side = "minimap"
+        targetAlpha = 1.0
+    elseif (State.phase == "lingering" or (State.phase == "fading_out" and State.tipVisible)) and State.alpha > 0.01 then
         wantShow = true
         anchorFrame = ns.MinimapPanel and ns.MinimapPanel.frame
         side = "minimap"
@@ -2671,9 +2845,15 @@ function Mini:OnSnapshotChanged()
     end
 
     if isLive and State.dismissedTurnKey ~= turnKey then
-        if not State.wasLiveActive or State.currentTurnKey ~= turnKey then
+        local isStreamingPartial = (stateKey == "listening" or act.partial == true)
+        if not State.wasLiveActive then
             State.currentTurnKey = turnKey
             State.turnStartAt = now
+        elseif State.currentTurnKey ~= turnKey then
+            State.currentTurnKey = turnKey
+            if not isStreamingPartial or State.turnStartAt <= 0 then
+                State.turnStartAt = now
+            end
         end
         State.wasLiveActive = true
         self:SyncToMinimapPanel()

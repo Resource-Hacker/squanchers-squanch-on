@@ -2153,10 +2153,12 @@ function Reader:SetActivity(payloadOrJson)
 
     local now = nowMono()
     local sameTurn = (prev.turnId ~= nil and newTurnId ~= nil and prev.turnId == newTurnId)
+    local isPartial = (data.partial == true)
     State.activity = {
         turnId = newTurnId,
         status = status,
         phase = phase,
+        partial = isPartial,
         prompt = trim(tostring(data.prompt or (sameTurn and prev.prompt) or "")),
         trigger = trim(tostring(data.trigger or data.source or (sameTurn and prev.trigger) or "")),
         latencyMs = tonumber(data.latencyMs or data.latency_ms),
@@ -2171,7 +2173,7 @@ function Reader:SetActivity(payloadOrJson)
         updatedAt = now,
     }
 
-    if State.activity.prompt ~= "" then
+    if State.activity.prompt ~= "" and not isPartial and status ~= "listening" then
         Reader:EchoUserPromptToChat(newTurnId, State.activity.prompt, State.activity.trigger)
     end
 
@@ -2250,6 +2252,7 @@ function Reader:OnVoiceStateChanged(state, ttl)
                 turnId = nil,
                 status = "listening",
                 phase = "LISTENING",
+                partial = false,
                 prompt = "",
                 trigger = "voice",
                 latencyMs = nil,
@@ -2272,6 +2275,8 @@ function Reader:OnVoiceStateChanged(state, ttl)
                 and actAge < 10
                 and (curPrompt ~= "" or (type(actObj and actObj.steps) == "table" and #actObj.steps > 0))
             if not hasFreshVoiceTurn then
+                local preservedPrompt = (not isOldProactive and curAct == "listening" and actAge < 15 and curPrompt ~= "")
+                    and curPrompt or ""
                 if actObj and actObj.turnId then
                     archiveTurn(actObj)
                 end
@@ -2279,7 +2284,8 @@ function Reader:OnVoiceStateChanged(state, ttl)
                     turnId = nil,
                     status = "thinking",
                     phase = "THINKING",
-                    prompt = "",
+                    partial = false,
+                    prompt = preservedPrompt,
                     trigger = "voice",
                     latencyMs = nil,
                     reply = "",
