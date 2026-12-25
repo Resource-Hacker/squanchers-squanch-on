@@ -43,6 +43,31 @@ local function percent(spec)
 end
 
 Options:Add('appearance.theme', {
+    { id = 'theme.preset', type = 'choice', label = 'Whole-UI Theme', section = 'Presets', order = 5,
+        combatSafe = true,
+        desc = 'Switches border material, panel texture and palette live across the whole UI. Forged Gold is the Squanch-On default; Carved Walnut uses carved wooden borders.',
+        keywords = 'theme preset skin wood walnut iron gold gonkast material',
+        values = function() return ns.Themes and ns.Themes:Ids() or { 'forged_gold' } end,
+        labels = function() return ns.Themes and ns.Themes:Labels() or { forged_gold = 'Forged Gold (Default)' } end,
+        get = function() return ns.Themes and ns.Themes:CurrentId() or 'forged_gold' end,
+        set = function(_, value) if ns.Themes then ns.Themes:Apply(value) end end },
+    { id = 'theme.visualHub', type = 'action', label = 'Visual theme & layout hub', button = 'Open Visual Hub',
+        section = 'Presets', order = 8, combatSafe = true,
+        desc = 'Opens the interactive visual menu hub to preview whole-UI wood, iron and gold themes and HUD layouts. Same as /sqmenu.',
+        keywords = 'visual menu hub gonkast preview skin wood layout',
+        hidden = function() return not ns.VisualMenu end,
+        func = function()
+            if ns.OptionsWindow and ns.OptionsWindow.frame then ns.OptionsWindow.frame:Hide() end
+            ns.VisualMenu:Open('look')
+        end },
+    row('theme', Skin, 'material', { id = 'theme.material', type = 'choice', label = 'Border material', section = 'Rims', order = 5,
+        values = { 'gear', 'wood', 'iron' },
+        labels = { 'Forged Gold (Default)', 'Carved Wood', 'Forged Iron' },
+        desc = 'Material texture used for all outer rims, slots, unit frames, cast bars, menus and windows.',
+        keywords = 'border material wood walnut iron gold texture', apply = theme }),
+    row('theme', Skin, 'panelGrain', { id = 'theme.panelGrain', type = 'toggle', label = 'Wood-plank panel interior', section = 'Panels', order = 5,
+        desc = 'Paints subtle carved dark wood planks inside panels, menus, tooltips and chat instead of flat glass.',
+        keywords = 'wood grain plank background texture panel', apply = theme }),
     row('theme', Skin, 'rim', { id = 'theme.rim', type = 'color', label = 'Rim colour', section = 'Rims', order = 10,
         desc = 'Colour of the outer rim on every panel, slot, window and tooltip, and of tinted arrows and glyphs.',
         keywords = 'border gold frame edge outline tint', apply = theme }),

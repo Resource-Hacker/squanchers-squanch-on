@@ -17,6 +17,34 @@ local function redraw()
 end
 
 Options:Add('layout', {
+    { id = 'layout.theme', type = 'choice', label = 'HUD layout theme', section = 'Layout Themes', order = 5,
+        combatSafe = false,
+        desc = 'Applies a complete HUD layout preset (Classic Stacked, Split Center, Cornered Immersion, Group & Healer). Your original Squanch-On Default layout is preserved and can be restored anytime.',
+        keywords = 'layout theme preset gonkast classic split corners healer default',
+        hidden = function() return not ns.LayoutThemes end,
+        values = function() return ns.LayoutThemes and ns.LayoutThemes:Ids() or { 'squanchon_default' } end,
+        labels = function() return ns.LayoutThemes and ns.LayoutThemes:Labels() or { squanchon_default = 'Squanch-On Default' } end,
+        get = function() return ns.LayoutThemes and ns.LayoutThemes:CurrentId() or 'squanchon_default' end,
+        set = function(_, value) if ns.LayoutThemes then ns.LayoutThemes:Apply(value) end end },
+    { id = 'layout.visualPicker', type = 'action', label = 'Visual layout picker', button = 'Open Layout Hub',
+        section = 'Layout Themes', order = 8, combatSafe = true,
+        desc = 'Opens the interactive visual menu hub with clickable HUD layout diagrams. Same as /sqmenu layout.',
+        keywords = 'layout picker visual hub gonkast',
+        hidden = function() return not ns.VisualMenu end,
+        func = function()
+            if ns.OptionsWindow and ns.OptionsWindow.frame then ns.OptionsWindow.frame:Hide() end
+            ns.VisualMenu:Open('layout')
+        end },
+    { id = 'layout.restoreDefault', type = 'action', label = 'Restore Squanch-On Default layout', button = 'Restore Default',
+        section = 'Layout Themes', order = 10, combatSafe = false,
+        desc = 'Restores your saved original Squanch-On layout positions.',
+        keywords = 'layout restore default original reset',
+        hidden = function() return not ns.LayoutThemes end,
+        func = function()
+            local ok, msg = ns.LayoutThemes:Apply('squanchon_default')
+            if not ok then return false, msg end
+            return msg
+        end },
     { id = 'layout.open', type = 'action', label = 'Move and resize the interface', button = 'Open layout editor',
         section = 'Editor', order = 10, combatSafe = false,
         desc = 'Opens the layout grid: drag a box to move it, drag a bottom corner to resize it. Same as /sqedit.',

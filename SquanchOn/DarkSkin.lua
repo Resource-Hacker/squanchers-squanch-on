@@ -11,21 +11,31 @@ Skin.borderAlpha = BORDER_ALPHA
 Skin.innerBorderColor = {0.85, 0.66, 0.38, 1}
 local PANEL_R, PANEL_G, PANEL_B, PANEL_ALPHA = 0.054901964962482, 0.054901964962482, 0.054901964962482, 0.66216158866882
 local FACE_BRIGHTNESS = 1
+local MATERIAL = "gear" -- "gear" (Forged Gold default), "wood" (Carved Walnut), "iron" (Forged Iron)
+local PANEL_GRAIN = false
+local ACCENT_R, ACCENT_G, ACCENT_B = 0.90, 0.684, 0.378
+local USE_ACCENT = false
 -- The values above are the shipped theme. Edited values live in ns.db.theme and
 -- ns.db.chat (only keys that were changed); Skin:ApplyTheme reloads the locals
 -- and retints everything recorded below. Consumers in other files may read the
 -- live tables Skin.rimColor, Skin.innerBorderColor, Skin.lineColor,
--- Skin.headerTextColor, Skin.bodyTextColor and Skin.borderAlpha, paint with
--- Skin:FillColor()/Skin:PaintFill(texture), and subscribe with Skin:OnTheme(fn).
+-- Skin.headerTextColor, Skin.bodyTextColor, Skin.accentColor and Skin.borderAlpha,
+-- paint with Skin:FillColor()/Skin:PaintFill(texture), and subscribe with Skin:OnTheme(fn).
 Skin.themeDefaults = {
+    preset = "forged_gold",
+    material = "gear",
+    panelGrain = false,
     rim = { r = 0.90, g = 0.684, b = 0.378 }, rimAlpha = 0.95,
     inner = { r = 0.85, g = 0.66, b = 0.38 },
     fill = { r = 0.054901964962482, g = 0.054901964962482, b = 0.054901964962482 }, fillAlpha = 0.66216158866882,
     buttonBrightness = 1,
+    accent = { r = 0.90, g = 0.684, b = 0.378 },
+    useAccent = false,
     -- Heading text is drawn exactly like an unselected chat tab's label: this
     -- gold at Skin.headerTextColor[4] opacity, in the tab font with an outline.
     headerText = { r = 0.902, g = 0.686, b = 0.376 }, bodyText = { r = 0.9, g = 0.9, b = 0.86 },
 }
+Skin.accentColor = { 0.90, 0.684, 0.378 }
 Skin.chatDefaults = {
     tabFont = "Bui Homizio", tabSize = 10, tabHeight = 18,
     iconStrip = true, friends = true, voice = true,
@@ -62,6 +72,12 @@ local function themeColor(key)
     return tonumber(color.r) or default.r, tonumber(color.g) or default.g, tonumber(color.b) or default.b
 end
 local function loadTheme()
+    local mat = Skin:Theme("material")
+    if mat ~= "wood" and mat ~= "iron" then mat = "gear" end
+    MATERIAL = mat
+    Skin.material = MATERIAL
+    PANEL_GRAIN = Skin:Theme("panelGrain") == true
+    Skin.panelGrain = PANEL_GRAIN
     BORDER_R, BORDER_G, BORDER_B = themeColor("rim")
     BORDER_ALPHA = tonumber(Skin:Theme("rimAlpha")) or Skin.themeDefaults.rimAlpha
     Skin.borderAlpha = BORDER_ALPHA
@@ -75,6 +91,10 @@ local function loadTheme()
     PANEL_R, PANEL_G, PANEL_B = themeColor("fill")
     PANEL_ALPHA = tonumber(Skin:Theme("fillAlpha")) or Skin.themeDefaults.fillAlpha
     FACE_BRIGHTNESS = tonumber(Skin:Theme("buttonBrightness")) or 1
+    ACCENT_R, ACCENT_G, ACCENT_B = themeColor("accent")
+    USE_ACCENT = Skin:Theme("useAccent") == true
+    Skin.accentColor[1], Skin.accentColor[2], Skin.accentColor[3] = ACCENT_R, ACCENT_G, ACCENT_B
+    Skin.useAccent = USE_ACCENT
     local header, body = Skin.headerTextColor, Skin.bodyTextColor
     header[1], header[2], header[3] = themeColor("headerText")
     local flat = Skin.headerTextFlat
@@ -87,16 +107,37 @@ local tinted = setmetatable({}, weak)         -- texture -> enabled, via TintChr
 local innerTinted = setmetatable({}, weak)    -- unit inner outline pieces
 local fills = setmetatable({}, weak)          -- texture -> true | "chat"
 local rimAlphaRegions = setmetatable({}, weak) -- dividers and seams at rim opacity
+local rimSlices = setmetatable({}, weak)      -- texture -> { x1, y1, x2, y2, inner }
+local gearMasks = setmetatable({}, weak)      -- mask -> native mask texture path
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
+local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
+local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
+local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
+local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
+local function applySurfaceFill(texture, alpha)
+    if PANEL_GRAIN then
+        texture:SetTexture(WOOD_PANEL_FILE)
+        texture:SetTexCoord(0, 1, 0, 1)
+        texture:SetVertexColor(math.min(1, PANEL_R * 1.65), math.min(1, PANEL_G * 1.65), math.min(1, PANEL_B * 1.65), alpha)
+    else
+        texture:SetColorTexture(PANEL_R, PANEL_G, PANEL_B, alpha)
+        texture:SetVertexColor(1, 1, 1, 1)
+    end
+end
 local function paintFill(texture, chat)
     fills[texture] = chat and "chat" or true
     local alpha = chat and tonumber(Skin:ChatSetting("fillAlpha")) or PANEL_ALPHA
-    texture:SetColorTexture(PANEL_R, PANEL_G, PANEL_B, alpha)
+    applySurfaceFill(texture, alpha)
 end
 -- For fills owned by other files. PaintFill records a long-lived texture so
--- ApplyTheme repaints it; pooled native textures use FillColor at paint time.
+-- ApplyTheme repaints it; PaintPooledFill paints transient pooled regions.
 function Skin:FillColor() return PANEL_R, PANEL_G, PANEL_B, PANEL_ALPHA end
 function Skin:PaintFill(texture) paintFill(texture) end
+function Skin:PaintPooledFill(texture, alphaOverride)
+    applySurfaceFill(texture, alphaOverride or PANEL_ALPHA)
+end
+Skin.material = MATERIAL
+Skin.panelGrain = PANEL_GRAIN
 local BORDER_ATLAS = "UI-Character-Info-GearSlot"
 local WHITE = [[Interface\Buttons\WHITE8X8]]
 -- Exact client atlas:55x55 logical units (110x110 raw). The painted rim runs
@@ -118,7 +159,8 @@ function Skin:TintChrome(texture, enabled)
     local _, _, _, alpha = texture:GetVertexColor()
     local shade = enabled == false and 0.50 or 1
     tinted[texture] = enabled ~= false
-    texture:SetDesaturated(true)
+    local preserveHue = rimSlices[texture] ~= nil and MATERIAL ~= "gear"
+    if texture.SetDesaturated then texture:SetDesaturated(not preserveHue) end
     texture:SetVertexColor(BORDER_R * shade, BORDER_G * shade, BORDER_B * shade, alpha)
 end
 
@@ -187,9 +229,30 @@ function Skin:FitPanelBackground(texture, border)
     texture:SetPoint("BOTTOMRIGHT", border, "BOTTOMRIGHT", -inset, inset)
 end
 
--- The atlas never changes in a session: one lookup serves every rim slice.
+-- The native gear atlas never changes in a session; custom wood/iron atlases
+-- use full [0..1] UV space over the identical 55x55 virtual grid so ApplyTheme
+-- can swap every rim live across the whole UI without reloading.
 local atlasFile, atlasLeft, atlasTop, atlasDX, atlasDY
-local function atlasSlice(texture, x1, y1, x2, y2)
+local function applyAtlasSlice(texture, x1, y1, x2, y2, isInner)
+    if MATERIAL == "wood" or MATERIAL == "iron" then
+        texture:SetTexture(MATERIAL == "wood" and WOOD_ATLAS_FILE or IRON_ATLAS_FILE)
+        local inv = 1 / 55
+        -- For custom atlases, sample the sculpted bright wood/iron crown (47.2..48.2)
+        -- when drawing thin inner outlines so they stay crisp and warm.
+        local sx1, sy1, sx2, sy2 = x1, y1, x2, y2
+        if isInner then
+            if sy1 == 49 and sy2 == 50 then sy1, sy2 = 47.0, 48.2
+            elseif sx1 == 49 and sx2 == 50 then sx1, sx2 = 47.0, 48.2 end
+        end
+        texture:SetTexCoord(sx1 * inv, sx2 * inv, sy1 * inv, sy2 * inv)
+        if isInner then
+            if texture.SetDesaturated then texture:SetDesaturated(false) end
+            texture:SetVertexColor(unpack(Skin.innerBorderColor))
+        else
+            Skin:TintChrome(texture)
+        end
+        return
+    end
     if not atlasFile then
         local info = C_Texture.GetAtlasInfo(BORDER_ATLAS)
         if not info then return end
@@ -201,10 +264,27 @@ local function atlasSlice(texture, x1, y1, x2, y2)
     texture:SetTexture(atlasFile)
     local left, top, dx, dy = atlasLeft, atlasTop, atlasDX, atlasDY
     texture:SetTexCoord(left + x1 * dx, left + x2 * dx, top + y1 * dy, top + y2 * dy)
-    Skin:TintChrome(texture)
+    if isInner then
+        if texture.SetDesaturated then texture:SetDesaturated(true) end
+        texture:SetVertexColor(unpack(Skin.innerBorderColor))
+    else
+        Skin:TintChrome(texture)
+    end
+end
+local function atlasSlice(texture, x1, y1, x2, y2, isInner)
+    rimSlices[texture] = { x1, y1, x2, y2, isInner and true or false }
+    applyAtlasSlice(texture, x1, y1, x2, y2, isInner)
+end
+local function applyMaskTexture(mask, nativePath)
+    gearMasks[mask] = nativePath
+    if MATERIAL == "gear" then
+        mask:SetTexture(nativePath, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    else
+        -- Custom wood/iron atlases carry their own clean alpha corners.
+        mask:SetTexture(WHITE, "CLAMPTOWHITE", "CLAMPTOWHITE")
+    end
 end
 
-local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local CORNER_KEYS = { TopLeftCorner = "TL", TopRightCorner = "TR", BottomLeftCorner = "BL", BottomRightCorner = "BR" }
 local function gearBorder(border, size)
     border.cornerSize = size
@@ -232,7 +312,7 @@ local function gearBorder(border, size)
         drawBand({4,26,4,26})
         -- The corner's measured contour (with the elbow texels) as one mask.
         local mask=cap:CreateMaskTexture()
-        mask:SetTexture(BORDER_MASKS.."corner-mask-v2-"..CORNER_KEYS[name],"CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        applyMaskTexture(mask, BORDER_MASKS.."corner-mask-v2-"..CORNER_KEYS[name])
         mask:SetAllPoints(cap)
         for _,region in ipairs({cap:GetRegions()}) do
             if region~=mask and region.AddMaskTexture then region:AddMaskTexture(mask) end
@@ -281,7 +361,7 @@ end
 -- One strip of that same bevel for a free-standing line (a table divider):
 -- the solid bright outer gold ridge of the material, with the inner tint.
 function Skin:UnitOutlineStrip(texture, vertical)
-    if vertical then atlasSlice(texture, 49, 13, 50, 42) else atlasSlice(texture, 13, 49, 42, 50) end
+    if vertical then atlasSlice(texture, 49, 13, 50, 42, true) else atlasSlice(texture, 13, 49, 42, 50, true) end
     texture:SetSnapToPixelGrid(false); texture:SetTexelSnappingBias(0)
     texture:SetVertexColor(unpack(Skin.innerBorderColor))
     innerTinted[texture] = true
@@ -314,7 +394,8 @@ function Skin:TexturedUnitOutline(frame, width, exclusion)
         texture:SetPoint('BOTTOMLEFT',frame,'BOTTOMLEFT',r[1],r[2])
         texture:SetSize(r[3]-r[1],r[4]-r[2])
         texture:SetSnapToPixelGrid(false);texture:SetTexelSnappingBias(0)
-        atlasSlice(texture,unpack(sample))
+        local sx1, sy1, sx2, sy2 = unpack(sample)
+        atlasSlice(texture, sx1, sy1, sx2, sy2, true)
         texture:SetVertexColor(unpack(Skin.innerBorderColor))
         innerTinted[texture] = true
         texture:Show()
@@ -519,7 +600,7 @@ function Skin:RawSlotBorder(frame, alphaOwner, restingAlpha)
         -- One mask keeps exactly the measured gold contour (no centre, no dark
         -- halo) for all eight pieces (asset-source/generate-border-masks.py).
         local mask=border:CreateMaskTexture()
-        mask:SetTexture(BORDER_MASKS.."slot-mask-v2","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        applyMaskTexture(mask, BORDER_MASKS.."slot-mask-v2")
         mask:SetAllPoints(border)
         border.mask=mask
         for _,rect in ipairs(rawSlotRects) do
@@ -845,8 +926,20 @@ function Skin:RaisedPlate(frame, style)
         elseif pressed then top, bottom = 0.045, 0.12
         elseif hovered then top, bottom = 0.23, 0.085 end
         top, bottom = math.min(1, top * FACE_BRIGHTNESS), math.min(1, bottom * FACE_BRIGHTNESS)
-        face:SetGradient("VERTICAL", CreateColor(bottom, bottom, bottom, 1),
-            CreateColor(top, top, top, 1))
+        if USE_ACCENT and enabled and (hovered or pressed) then
+            local k = pressed and 0.62 or 0.78
+            face:SetGradient("VERTICAL",
+                CreateColor(math.min(1, bottom * 0.5 + ACCENT_R * k * 0.45), math.min(1, bottom * 0.5 + ACCENT_G * k * 0.45), math.min(1, bottom * 0.5 + ACCENT_B * k * 0.45), 1),
+                CreateColor(math.min(1, top * 0.4 + ACCENT_R * k * 0.85), math.min(1, top * 0.4 + ACCENT_G * k * 0.85), math.min(1, top * 0.4 + ACCENT_B * k * 0.85), 1))
+        elseif PANEL_GRAIN then
+            -- Warm dark walnut-tinted button face matching wood themes.
+            face:SetGradient("VERTICAL",
+                CreateColor(math.min(1, bottom * 1.25 + PANEL_R * 0.45), math.min(1, bottom * 1.05 + PANEL_G * 0.45), math.min(1, bottom * 0.85 + PANEL_B * 0.45), 1),
+                CreateColor(math.min(1, top * 1.22 + PANEL_R * 0.55), math.min(1, top * 1.02 + PANEL_G * 0.55), math.min(1, top * 0.84 + PANEL_B * 0.55), 1))
+        else
+            face:SetGradient("VERTICAL", CreateColor(bottom, bottom, bottom, 1),
+                CreateColor(top, top, top, 1))
+        end
         -- Lit bevel: at rest the heading text's on-screen colour, so it does
         -- not outshine the labels; brighter under the mouse, dim when disabled.
         local litR, litG, litB
@@ -1058,6 +1151,32 @@ function Skin:Menu()
         local background = menu:CreateTexture(nil, "BACKGROUND", nil, -8)
         self:StylePanelBackground(background, border)
         self.menuBackground = background
+        -- Clean Squanch-On Hub launcher tucked beneath the Escape menu (never
+        -- mutates GameMenuFrame's secure buttonPool or Layout).
+        if not self.menuHubButton then
+            local hub = CreateFrame("Button", "SquanchOnGameMenuHubButton", menu)
+            hub:SetSize(184, 26)
+            hub:SetPoint("TOP", menu, "BOTTOM", 0, -10)
+            hub:RegisterForClicks("LeftButtonUp")
+            local label = hub:CreateFontString(nil, "OVERLAY")
+            label:SetFont(self:HeadingFont(11))
+            label:SetPoint("CENTER")
+            label:SetText("Squanch-On UI")
+            hub.label = label
+            self:RaisedButton(hub, "compact")
+            local function tintLabel()
+                local c = Skin.headerTextColor
+                label:SetTextColor(c[1], c[2], c[3], 1)
+            end
+            tintLabel()
+            self:OnTheme(tintLabel)
+            hub:SetScript("OnClick", function()
+                if HideUIPanel and GameMenuFrame then pcall(HideUIPanel, GameMenuFrame) end
+                if ns.VisualMenu and ns.VisualMenu.Open then ns.VisualMenu:Open()
+                elseif ns.OpenOptions then ns:OpenOptions() end
+            end)
+            self.menuHubButton = hub
+        end
         menu:HookScript("OnShow", function() Skin:Menu() end)
         if menu.AddButton then
             hooksecurefunc(menu, "AddButton", function() Skin:Menu() end)
@@ -1855,12 +1974,21 @@ end
 -- inner outlines, shared fills, raised faces and bevels, dividers and chat tabs.
 function Skin:ApplyTheme()
     local oldR, oldG, oldB = BORDER_R, BORDER_G, BORDER_B
+    local oldMat = MATERIAL
     loadTheme()
+    if oldMat ~= MATERIAL then
+        for mask, nativePath in pairs(gearMasks) do
+            applyMaskTexture(mask, nativePath)
+        end
+        for texture, slice in pairs(rimSlices) do
+            applyAtlasSlice(texture, slice[1], slice[2], slice[3], slice[4], slice[5])
+        end
+    end
     for texture, enabled in pairs(tinted) do
         local shade = enabled and 1 or 0.50
         local r, g, b = texture:GetVertexColor()
         -- A pooled texture another owner has recoloured since is left alone.
-        if near(r, oldR * shade) and near(g, oldG * shade) and near(b, oldB * shade) then
+        if oldMat ~= MATERIAL or (near(r, oldR * shade) and near(g, oldG * shade) and near(b, oldB * shade)) then
             self:TintChrome(texture, enabled)
         end
     end

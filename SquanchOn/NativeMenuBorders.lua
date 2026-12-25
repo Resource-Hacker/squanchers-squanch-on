@@ -20,7 +20,11 @@ local function showBorder(_, menu)
         local atlas = region.GetAtlas and region:GetAtlas()
         if atlas == "common-dropdown-bg" or atlas == "common-dropdown-c-bg" then
             -- Pooled by the client: painted per show, never recorded for retinting.
-            region:SetColorTexture(skin:FillColor())
+            if skin.PaintPooledFill then
+                skin:PaintPooledFill(region)
+            else
+                region:SetColorTexture(skin:FillColor())
+            end
             region:SetAlpha(1)
             skin:FitPanelBackground(region, border)
         end

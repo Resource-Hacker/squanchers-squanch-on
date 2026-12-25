@@ -806,7 +806,12 @@ function Window:Build()
     end
     self.closeX = W:SmallButton(frame, 'x', 20, function() frame:Hide() end)
     self.closeX:SetPoint('RIGHT', frame, 'TOPRIGHT', -PAD - 2, -PAD - 10)
-    self.profileNote = W:Label(frame, '', 8, GREY[1], GREY[2], GREY[3]); self.profileNote:SetPoint('RIGHT', self.closeX, 'LEFT', -10, 0)
+    self.hubButton = W:SmallButton(frame, 'Visual Hub', 76, function()
+        frame:Hide()
+        if ns.VisualMenu and ns.VisualMenu.Open then ns.VisualMenu:Open() end
+    end)
+    self.hubButton:SetPoint('RIGHT', self.closeX, 'LEFT', -6, 0)
+    self.profileNote = W:Label(frame, '', 8, GREY[1], GREY[2], GREY[3]); self.profileNote:SetPoint('RIGHT', self.hubButton, 'LEFT', -10, 0)
     local function rule(y, fromBottom)
         local line = frame:CreateTexture(nil, 'ARTWORK')
         skin:SmallRule(line)

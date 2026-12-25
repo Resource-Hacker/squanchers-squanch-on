@@ -38,6 +38,7 @@ WorldModelPicking.lua
 NativeText.lua
 OwnedText.lua
 DarkSkin.lua
+Themes.lua
 OptionWidgets.lua
 TooltipSkin.lua
 NativeControlSkins.lua
@@ -65,6 +66,7 @@ NameplatePreview.lua
 OriginalUnitFrameLighting.lua
 OriginalUnitFrameBorders.lua
 CastBars.lua
+GroupFrames.lua
 MinimapPanel.lua
 NativeActionBars.lua
 NativeDataBars.lua
@@ -72,6 +74,7 @@ NativeMinimapButtons.lua
 PlaterIconSkins.lua
 AuxiliaryLayout.lua
 LayoutTargets.lua
+LayoutThemes.lua
 NativeWindowPlacement.lua
 DrawerMotion.lua
 LayoutWindows.lua
@@ -90,6 +93,7 @@ MeterDrawer.lua
 Bags.lua
 LootStream.lua
 OptionsWindow.lua
+VisualMenu.lua
 options/General.lua
 options/Meter.lua
 options/Bags.lua

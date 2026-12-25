@@ -203,6 +203,7 @@ local function installTags()
         if C_StringUtil and C_StringUtil.WrapString then return C_StringUtil.WrapString(value,'','%') end
         return value
     end
+    methods['sqon:grouphealth']=methods['sqon:healthpercent']
     methods['sqon:factionicon']=function(unit)
         local faction=UnitFactionGroup(unit)
         if not public(faction) then return '' end
@@ -881,7 +882,13 @@ function UF:Configure_CustomTexts(frame)
     local size=(frame.squancherKey=='pet' or frame.squancherKey=='targettarget') and 8 or self.db.fontSize
     local name=Import:Copy(c.name);name.size=name.size or size
     configureText(frame,frame.Name,name,'CENTER')
-    configureText(frame,frame.Health.Text,c.health,'RIGHT')
+    local healthText=c.health
+    if groupTypes[frame.squancherKey] and self:TagFormat(healthText and healthText.text_format)=='' then
+        healthText=Import:Copy(healthText or {})
+        healthText.text_format='[sqon:grouphealth]'
+        healthText.position=healthText.position or 'RIGHT'
+    end
+    configureText(frame,frame.Health.Text,healthText,'RIGHT')
     configureText(frame,frame.Power.Text,c.power,'RIGHT')
     for key,config in pairs(c.customTexts or {}) do
         if type(config)=='table' then
@@ -1110,6 +1117,12 @@ local function style(frame,unit,key)
     setSize(frame.RaidTargetIndicator,16,16);setPoint(frame.RaidTargetIndicator,'CENTER',frame,'TOP',0,8)
     frame.GroupRoleIndicator=frame.TextOverlay:CreateTexture(nil,'OVERLAY')
     setSize(frame.GroupRoleIndicator,12,12);setPoint(frame.GroupRoleIndicator,'TOPLEFT',frame,2,-2)
+    frame.LeaderIndicator=frame.TextOverlay:CreateTexture(nil,'OVERLAY')
+    setSize(frame.LeaderIndicator,12,12);setPoint(frame.LeaderIndicator,'TOPRIGHT',frame,'TOPRIGHT',-2,6)
+    frame.AssistantIndicator=frame.TextOverlay:CreateTexture(nil,'OVERLAY')
+    setSize(frame.AssistantIndicator,12,12);setPoint(frame.AssistantIndicator,'TOPRIGHT',frame,'TOPRIGHT',-14,6)
+    frame.SummonIndicator=frame.TextOverlay:CreateTexture(nil,'OVERLAY')
+    setSize(frame.SummonIndicator,18,18);setPoint(frame.SummonIndicator,'CENTER',frame,'CENTER',0,0)
     frame.ReadyCheckIndicator=frame.TextOverlay:CreateTexture(nil,'OVERLAY')
     setSize(frame.ReadyCheckIndicator,18,18);setPoint(frame.ReadyCheckIndicator,'CENTER')
     frame.ResurrectIndicator=frame.TextOverlay:CreateTexture(nil,'OVERLAY')
@@ -1249,17 +1262,61 @@ function UF:ConfigureGroupTargets(key,parentConfig,parentHeader)
     for _,frame in ipairs(self.objects) do if frame.squancherKey==childKey then self:ConfigureFrame(frame) end end
 end
 
+local blizzGroupHidden
+function UF:DisableBlizzardGroupFrames()
+    if blizzGroupHidden or InCombatLockdown() then return end
+    blizzGroupHidden=true
+    pcall(oUF.DisableBlizzard,oUF,'party')
+    local hider=CreateFrame('Frame','SquanchOnBlizzGroupHider',UIParent)
+    hider:Hide()
+    for _,name in ipairs({'CompactPartyFrame','CompactRaidFrameContainer'}) do
+        local f=_G[name]
+        if f then
+            if f.UnregisterAllEvents then pcall(f.UnregisterAllEvents,f) end
+            pcall(f.SetParent,f,hider)
+            pcall(f.Hide,f)
+            if not f.squancherBlizzGroupHooked then
+                f.squancherBlizzGroupHooked=true
+                hooksecurefunc(f,'Show',function(self)
+                    if not InCombatLockdown() then self:Hide() end
+                end)
+            end
+        end
+    end
+end
+
+local function groupGridSize(key,c)
+    local w,h=numeric(c.width,120,20,600),numeric(c.height,36,10,300)
+    local hGap,vGap=numeric(c.horizontalSpacing,0,0,50),numeric(c.verticalSpacing,0,0,50)
+    local gGap=numeric(c.groupSpacing,0,0,80)
+    local primary=(c.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)') or 'DOWN'
+    local horizontal=primary=='LEFT' or primary=='RIGHT'
+    if key=='party' then
+        if horizontal then return w*5+hGap*4,h else return w,h*5+vGap*4 end
+    end
+    local groups=math.floor(numeric(c.numGroups,5,1,8))
+    local per=math.floor(numeric(c.groupsPerRowCol,2,1,8))
+    local rows=math.ceil(groups/math.max(1,per))
+    if horizontal then
+        return (w*5+hGap*4)*rows, h*per+gGap*math.max(0,per-1)
+    else
+        return w*per+gGap*math.max(0,per-1), (h*5+vGap*4)*rows
+    end
+end
+
 function UF:CreateAndUpdateHeaderGroup(key)
     if InCombatLockdown() then self.pending=true;return end
     local c=self.db.units[key]
     if not c or not c.enable then return end
+    if key=='party' or key:match('^raid%d$') then self:DisableBlizzardGroupFrames() end
+    local gridW,gridH=groupGridSize(key,c)
     if key:match('^raid%d$') and not c.raidWideSorting then
         local holder=self.headers[key]
         if not holder then
             holder=CreateFrame('Frame','SquanchOnUF_'..unitNames[key]..'Header',UIParent)
             self.headers[key]=holder;self[key]=holder
         end
-        setSize(holder,c.width,c.height);place(key,holder)
+        setSize(holder,gridW,gridH);place(key,holder)
         holder.squancherGroups=holder.squancherGroups or {}
         local primary,secondary=(c.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)_?(.*)$')
         local horizontal=primary=='LEFT' or primary=='RIGHT'
@@ -1298,12 +1355,19 @@ function UF:CreateAndUpdateHeaderGroup(key)
         oUF:SetActiveStyle('SquanchOn_'..key)
         header=oUF:SpawnHeader('SquanchOnUF_'..unitNames[key]..'Header',key=='raidpet' and 'SecureGroupPetHeaderTemplate' or nil,headerAttributes(key,c))
         self.headers[key]=header;self[key]=header
-        if key=='party' then oUF:DisableBlizzard('party') end
+        if key=='party' then self:DisableBlizzardGroupFrames() end
     end
     local attrs=headerAttributes(key,c)
     for name,value in pairs(attrs) do header:SetAttribute(name,value) end
     place(key,header)
-    RegisterStateDriver(header,'visibility',c.visibility or (key=='party' and '[group:raid] hide;[group:party] show;hide' or '[group:raid] show;hide'))
+    if self.movers[key] then setSize(self.movers[key],gridW,gridH) end
+    local vis=c.visibility
+    if key=='party' and (not vis or vis=='[nogroup] hide;show') then
+        vis='[group:raid] hide;[group:party] show;hide'
+    elseif not vis then
+        vis=key=='party' and '[group:raid] hide;[group:party] show;hide' or '[group:raid] show;hide'
+    end
+    RegisterStateDriver(header,'visibility',vis)
     for _,frame in ipairs(self.objects) do if frame.squancherKey==key then self:ConfigureFrame(frame) end end
     self:ConfigureGroupTargets(key,c,header)
 end
@@ -1396,7 +1460,10 @@ function UF:RegisterLayoutTargets()
                 getBoundsFrames=function()
                     if groupTypes[id] or id=='boss' or id=='arena' then
                         local frames={}
-                        for _,frame in ipairs(UF.objects) do if frame.squancherKey==id then frames[#frames+1]=frame end end
+                        for _,frame in ipairs(UF.objects) do
+                            if frame.squancherKey==id and frame:IsVisible() then frames[#frames+1]=frame end
+                        end
+                        if #frames==0 and UF.movers[id] then frames[1]=UF.movers[id] end
                         return frames
                     end
                     return {UF.movers[id].parent}
