@@ -3617,10 +3617,16 @@ function TraceTip:RefreshContent(now)
     local innerW = math.max(120, panelW - 8)
 
     local promptRaw = U.cleanLine(act.prompt)
-    local isStreaming = isLive and (stateKey == "listening" or act.partial == true)
-    local showHeardBox = (promptRaw ~= "") and (stepCount == 0) and (
-        isStreaming or stateKey == "thinking" or stateKey == "tool" or stateKey == "speaking"
-    )
+    local triggerLow = string.lower(U.trim(act.trigger))
+    local isProactive = (string.sub(triggerLow, 1, 9) == "proactive")
+        or (string.sub(string.lower(promptRaw), 1, 10) == "[proactive")
+    if isProactive and string.sub(promptRaw, 1, 1) == "[" then
+        promptRaw = ""
+    end
+    local isStreaming = isLive and (stateKey == "listening")
+    -- Keep heard text compactly inside the top prompt strip while thinking
+    -- instead of popping a separate full-height HEARD/HEARD LIVE box.
+    local showHeardBox = false
 
     -- 1. Live status strip
     Tip.header.accent:SetColorTexture(sr, sg, sb, 0.85)
@@ -3650,7 +3656,21 @@ function TraceTip:RefreshContent(now)
 
     -- 2. Prompt / Objective strip
     local promptDisplay
-    if showHeardBox then
+    if isProactive then
+        if stateKey == "speaking" then
+            promptDisplay = (promptRaw ~= "") and ("Speaking · " .. U.escapePipes(U.truncate(promptRaw, 48))) or "Speaking..."
+            Tip.promptBox.text:SetTextColor(1.00, 0.84, 0.42, 1)
+        elseif stateKey == "thinking" or stateKey == "tool" then
+            promptDisplay = (promptRaw ~= "") and ("Thinking · " .. U.escapePipes(U.truncate(promptRaw, 48))) or "Thinking..."
+            Tip.promptBox.text:SetTextColor(0.76, 0.64, 0.98, 1)
+        elseif promptRaw ~= "" then
+            promptDisplay = U.escapePipes(U.truncate(promptRaw, 64))
+            Tip.promptBox.text:SetTextColor(0.86, 0.88, 0.94, 1)
+        else
+            promptDisplay = "Thinking..."
+            Tip.promptBox.text:SetTextColor(0.76, 0.64, 0.98, 1)
+        end
+    elseif showHeardBox then
         if isStreaming then
             promptDisplay = "Listening · live words"
             Tip.promptBox.text:SetTextColor(0.46, 0.86, 1.00, 1)

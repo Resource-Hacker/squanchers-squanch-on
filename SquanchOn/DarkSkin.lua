@@ -1096,7 +1096,7 @@ function Skin:Minimap()
         compartment:ClearAllPoints()
         compartment:SetPoint("RIGHT", map, "RIGHT", -5, 10)
         compartment:SetSize(18,18)
-        compartment:SetFrameStrata("MEDIUM"); compartment:SetFrameLevel(20)
+        compartment:SetFrameStrata("MEDIUM"); compartment:SetFrameLevel(math.max(20, (map:GetFrameLevel() or 11) + 15))
         if compartment.Text then
             compartment.Text:SetFont(ns.Media:Resolve("font","Expressway"),13,"")
             compartment.Text:SetShadowColor(0,0,0,1); compartment.Text:SetShadowOffset(1,-1)
@@ -1126,6 +1126,8 @@ function Skin:Minimap()
             cluster.IndicatorFrame:SetParent(map)
             cluster.IndicatorFrame:ClearAllPoints()
             cluster.IndicatorFrame:SetPoint("TOPRIGHT", map, "TOPRIGHT", 3, 4)
+            cluster.IndicatorFrame:SetFrameStrata("MEDIUM")
+            cluster.IndicatorFrame:SetFrameLevel(math.max(20, (map:GetFrameLevel() or 11) + 15))
         end
         -- Keep the tracking menu reachable on the square map.
         if cluster.Tracking then
@@ -1133,6 +1135,8 @@ function Skin:Minimap()
             cluster.Tracking:ClearAllPoints()
             cluster.Tracking:SetPoint("BOTTOMLEFT", map, "BOTTOMLEFT", 3, 3)
             cluster.Tracking:SetScale(1.2)
+            cluster.Tracking:SetFrameStrata("MEDIUM")
+            cluster.Tracking:SetFrameLevel(math.max(20, (map:GetFrameLevel() or 11) + 15))
         end
     end
     -- The active runtime has calendar.hide=true; do not reintroduce it.

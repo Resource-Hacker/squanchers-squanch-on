@@ -46,6 +46,8 @@ local State = {
     hookedMap = false,
     hookedScroll = false,
     hookedCanvas = nil,
+    hookedOpenMap = false,
+    openMapCbOwner = {},
     fallbackZoneCache = nil,
     routeBeamOuter = nil,
     routeBeamInner = nil,
@@ -283,10 +285,44 @@ function H.isAncestorMap(ancestorId, childId)
     return false
 end
 
+function H.openMapAPI()
+    local om = _G.OpenMapAPI
+    if om and om.major == 1 then return om end
+    return nil
+end
+
+function H.openMapStitched()
+    local om = H.openMapAPI()
+    if om and type(om.IsStitched) == "function" then
+        local ok, stitched = pcall(om.IsStitched)
+        return ok and stitched == true
+    end
+    return false
+end
+
 function H.projectToViewedMap(destMapId, nx, ny, viewedMapId)
     if not (destMapId and viewedMapId and nx and ny) then
         return nil, nil, false
     end
+
+    -- When OpenMap's seamless stitched map is active, project through OpenMap's
+    -- stitched world space so pins from neighboring zones in view stay aligned
+    -- across every pan and zoom (including coords outside 0..1 of viewedMapId).
+    local om = H.openMapAPI()
+    if om and H.openMapStitched()
+        and type(om.WorldFromMap) == "function"
+        and type(om.MapFromWorld) == "function" then
+        local okW, u, v = pcall(om.WorldFromMap, destMapId, nx, ny)
+        u, v = okW and H.safeNum(u) or nil, okW and H.safeNum(v) or nil
+        if u and v then
+            local okM, px, py = pcall(om.MapFromWorld, viewedMapId, u, v)
+            px, py = okM and H.safeNum(px) or nil, okM and H.safeNum(py) or nil
+            if px and py and px >= -12 and px <= 13 and py >= -12 and py <= 13 then
+                return px, py, destMapId == viewedMapId
+            end
+        end
+    end
+
     if destMapId == viewedMapId then
         return nx, ny, true
     end
@@ -332,6 +368,30 @@ function H.getPlayerOnViewedMap(viewedMapId)
     local mapApi = _G.C_Map
     if not (mapApi and viewedMapId and type(mapApi.GetPlayerMapPosition) == "function") then
         return nil, nil
+    end
+
+    local om = H.openMapAPI()
+    if om and H.openMapStitched()
+        and type(om.WorldFromMap) == "function"
+        and type(om.MapFromWorld) == "function" then
+        local playerMapId = H.getPlayerMapId()
+        if playerMapId then
+            local okP, pPos = pcall(mapApi.GetPlayerMapPosition, playerMapId, "player")
+            if okP and pPos then
+                local px0, py0 = H.extractVectorXY(pPos)
+                if px0 and py0 then
+                    local okW, u, v = pcall(om.WorldFromMap, playerMapId, px0, py0)
+                    u, v = okW and H.safeNum(u) or nil, okW and H.safeNum(v) or nil
+                    if u and v then
+                        local okM, px, py = pcall(om.MapFromWorld, viewedMapId, u, v)
+                        px, py = okM and H.safeNum(px) or nil, okM and H.safeNum(py) or nil
+                        if px and py then
+                            return px, py
+                        end
+                    end
+                end
+            end
+        end
     end
 
     local okDirect, pos = pcall(mapApi.GetPlayerMapPosition, viewedMapId, "player")
@@ -444,7 +504,19 @@ function H.computeOverlayFrameLevel(map, canvas)
         end
     end
 
-    if ceiling then
+    -- Stay cleanly above OpenMap's stitched canvas art when OpenMap is active
+    local om = H.openMapAPI()
+    local omArtFloor = nil
+    if om and H.openMapStitched() and type(om.ArtTopLevel) == "function" then
+        local okTop, artTop = pcall(om.ArtTopLevel)
+        artTop = okTop and H.safeNum(artTop) or nil
+        if artTop and artTop > 0 then
+            omArtFloor = artTop + 20
+            desired = math.max(desired, omArtFloor)
+        end
+    end
+
+    if ceiling and (not omArtFloor or ceiling - 28 >= omArtFloor) then
         desired = math.min(desired, ceiling - 28)
     end
     return math.max(canvasLevel + 20, math.floor(desired))
@@ -1169,6 +1241,17 @@ function H.ensureMapHooks()
         State.hookedCanvas = canvas
         canvas:HookScript("OnSizeChanged", H.scheduleRefresh)
     end
+
+    if not State.hookedOpenMap then
+        local om = H.openMapAPI()
+        if om and type(om.RegisterCallback) == "function" then
+            State.hookedOpenMap = true
+            local onOpenMapChange = function() H.scheduleRefresh() end
+            pcall(om.RegisterCallback, State.openMapCbOwner, "OpenMap_ViewChanged", onOpenMapChange)
+            pcall(om.RegisterCallback, State.openMapCbOwner, "OpenMap_StitchedChanged", onOpenMapChange)
+            pcall(om.RegisterCallback, State.openMapCbOwner, "OpenMap_Showing", onOpenMapChange)
+        end
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1451,6 +1534,26 @@ function Pins:PreviewOptionOnMap(idx)
         return false
     end
 
+    -- When OpenMap is showing its stitched map, smoothly glide the camera to
+    -- the option's world position instead of snapping Blizzard's zone map.
+    local om = H.openMapAPI()
+    if om and H.openMapStitched()
+        and type(om.WorldFromMap) == "function"
+        and type(om.ShowWorld) == "function" then
+        local nx, ny = H.normalizeCoords(targetOpt.waypoint.x, targetOpt.waypoint.y)
+        if nx and ny then
+            local okW, u, v = pcall(om.WorldFromMap, destMapId, nx, ny)
+            u, v = okW and H.safeNum(u) or nil, okW and H.safeNum(v) or nil
+            if u and v then
+                local okShow = pcall(om.ShowWorld, u, v)
+                if okShow then
+                    H.scheduleRefresh()
+                    return true
+                end
+            end
+        end
+    end
+
     local okCur, curMapId = pcall(map.GetMapID, map)
     if not (okCur and curMapId == destMapId) then
         local okSet = pcall(map.SetMapID, map, destMapId)
@@ -1468,10 +1571,20 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("ADDON_LOADED")
 pcall(events.RegisterEvent, events, "ZONE_CHANGED_NEW_AREA")
 pcall(events.RegisterEvent, events, "USER_WAYPOINT_UPDATED")
 
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 == "OpenMap" then
+            H.ensureMapHooks()
+            if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
+                H.scheduleRefresh()
+            end
+        end
+        return
+    end
     if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
         H.registerDrawerListeners()
         H.subscribeTheme()

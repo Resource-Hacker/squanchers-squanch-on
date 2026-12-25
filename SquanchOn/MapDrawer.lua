@@ -40,6 +40,22 @@ local MARGIN = 12 -- UIParent units kept clear at the screen edge toward the cen
 
 local function enabled() return ns.LayoutWindows:Setting('mapDrawer') ~= false end
 
+local function openMapStitched()
+    local om = _G.OpenMapAPI
+    if om and om.major == 1 and type(om.IsStitched) == 'function' then
+        local ok, stitched = pcall(om.IsStitched)
+        return ok and stitched == true
+    end
+    return false
+end
+
+local function syncOpenMapHold(held)
+    local om = _G.OpenMapAPI
+    if om and om.major == 1 and type(om.HoldWindow) == 'function' then
+        pcall(om.HoldWindow, 'SquanchOn', held and true or false)
+    end
+end
+
 function Drawer:Owns(frame)
     return self.ready and frame ~= nil and frame == WorldMapFrame and enabled() or false
 end
@@ -75,10 +91,12 @@ end
 local function place(self)
     local map, drawer = WorldMapFrame, ns.QuestDrawer.frame
     if map:IsMaximized() then
+        syncOpenMapHold(false)
         -- Blizzard sizes the full-screen map from UIParent at the panel's own scale.
         if math.abs(map:GetScale() - 1) > .0005 then map:SetScale(1) end
         return
     end
+    syncOpenMapHold(true)
     -- The quest list opens first. It is protected: in combat that waits.
     if not drawer:IsShown() then
         if InCombatLockdown() then self.pending = true else drawer:Show() end
@@ -276,6 +294,10 @@ watcher:SetScript('OnUpdate', function(frame, elapsed)
     end
 end)
 function Drawer:WatchTerrain()
+    if openMapStitched() then
+        watcher:Hide()
+        return
+    end
     watcher.left = 2
     watcher:Show()
 end
@@ -354,6 +376,7 @@ function Drawer:Initialize()
     end
     if toggle then toggle:HookScript('OnShow', hideToggle) end
     self.ready = true
+    syncOpenMapHold(enabled())
     if toggle then hideToggle() end
     self:KeepWindowed()
     return true
@@ -460,6 +483,7 @@ function Drawer:Attach()
     arrow:SetFrameLevel(quests.titlePlate:GetFrameLevel() + 1)
     self:SyncArrow()
     self:QueueCloser()
+    syncOpenMapHold(enabled() and not (WorldMapFrame and WorldMapFrame:IsMaximized()))
 end
 
 hooksecurefunc(ns.QuestDrawer, 'Layout', function() Drawer:Attach() end)
@@ -472,7 +496,14 @@ hooksecurefunc(ns.QuestDrawer, 'FitReach', function() Drawer:Fit() end)
 
 local events = CreateFrame('Frame')
 events:RegisterEvent('PLAYER_REGEN_ENABLED')
-events:SetScript('OnEvent', function()
+events:RegisterEvent('ADDON_LOADED')
+events:SetScript('OnEvent', function(_, event, arg1)
+    if event == 'ADDON_LOADED' then
+        if arg1 == 'OpenMap' and Drawer.ready then
+            syncOpenMapHold(enabled() and not (WorldMapFrame and WorldMapFrame:IsMaximized()))
+        end
+        return
+    end
     -- Only work that combat deferred: the quest list's show, the settings, a
     -- refit, the arrow's and closer's visibility. A held-back pull-up resumes
     -- in QuestDrawer.lua.

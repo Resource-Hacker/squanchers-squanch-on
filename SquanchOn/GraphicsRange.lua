@@ -55,6 +55,13 @@ for _, selector in ipairs(G.selectors) do
     for _, row in ipairs(selector.engine) do G.byEngine[row[1]] = selector end
 end
 
+local SPARKLE_CVAR = 'outlineModeShowLootEffectWhenDisabled'
+local SPARKLE_WATCHED = {
+    graphicsquality = true,
+    raidgraphicsquality = true,
+    outlinemodeshowlooteffectwhendisabled = true,
+}
+
 local function getCVar(name)
     local get = (C_CVar and C_CVar.GetCVar) or GetCVar
     return get and get(name)
@@ -159,6 +166,41 @@ function G:Reset()
     self:Changed()
 end
 
+function G:LootSparklesEnabled()
+    return not (ns.db and ns.db.lootSparkles == false)
+end
+
+-- Keeps quest item ground sparkles active even when Outline Mode is off or a
+-- graphics quality preset resets outlineModeShowLootEffectWhenDisabled.
+-- Leaves Outline Mode itself and SoftTarget CVars untouched.
+function G:ApplyLootSparkles(explicitOff)
+    local want = self:LootSparklesEnabled()
+    if not want and not explicitOff then return true end
+    local current = getCVar(SPARKLE_CVAR)
+    if current == nil then return true end
+    local target = want and '1' or '0'
+    if tostring(current) == target then return true end
+    if InCombatLockdown and InCombatLockdown() then
+        self.sparkleDeferred = true
+        return false
+    end
+    local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+    if type(set) ~= 'function' then return true end
+    self.writing = true
+    pcall(set, SPARKLE_CVAR, target)
+    self.writing = false
+    self.sparkleDeferred = false
+    return true
+end
+
+function G:SetLootSparkles(enabled)
+    if ns.db then
+        ns.db.lootSparkles = enabled and true or false
+    end
+    self:ApplyLootSparkles(not enabled)
+    self:Changed()
+end
+
 -- After a login, a preset change or combat: keep stored steps applied, and
 -- forget them where the game's level has gone below its top.
 function G:Reconcile()
@@ -169,6 +211,7 @@ function G:Reconcile()
             if level and level < selector.top then save(selector, nil) else self:Apply(selector) end
         end
     end
+    self:ApplyLootSparkles(false)
     self:Changed()
 end
 function G:Queue()
@@ -306,13 +349,21 @@ events:RegisterEvent('CVAR_UPDATE')
 events:SetScript('OnEvent', function(_, event, name)
     if event == 'PLAYER_LOGIN' then
         G:InstallPanel()
+        G:ApplyLootSparkles(false)
     elseif event == 'PLAYER_ENTERING_WORLD' then
         G.ready = true
         G:Queue()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(1.5, function() G:ApplyLootSparkles(false) end)
+        end
     elseif event == 'PLAYER_REGEN_ENABLED' then
-        if G.deferred then G:Queue() end
-    elseif G.ready and not G.writing and store()
-        and (name == 'graphicsQuality' or G.bySelector[name] or G.byEngine[name]) then
-        G:Queue() -- the client set a level or re-applied its preset
+        if G.deferred or G.sparkleDeferred then G:Queue() end
+    elseif G.ready and not G.writing then
+        local lower = type(name) == 'string' and string.lower(name) or ''
+        if (store() and (name == 'graphicsQuality' or lower == 'graphicsquality'
+                or G.bySelector[name] or G.byEngine[name]))
+            or (G:LootSparklesEnabled() and SPARKLE_WATCHED[lower]) then
+            G:Queue() -- the client set a level or re-applied its preset
+        end
     end
 end)

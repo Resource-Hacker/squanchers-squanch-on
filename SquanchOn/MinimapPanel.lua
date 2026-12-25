@@ -51,11 +51,29 @@ function Panel:LayoutStack()
     if Minimap then
         adopt(Minimap, frame)
         Minimap:SetFrameStrata("MEDIUM")
-        Minimap:SetFrameLevel(frame:GetFrameLevel() + 1)
+        -- Leave a clean 14-level band between SquancherMinimapPanel and Minimap
+        -- so OpenMap_MiniMap's guest Painted.Stack renders above the panel rim
+        -- and beneath Minimap's live arrows/blips.
+        Minimap:SetFrameLevel(frame:GetFrameLevel() + 16)
         point(Minimap, "TOPLEFT", frame, "TOPLEFT", 0, -y)
         Minimap:SetSize(width, width)
         local old = ns.DarkSkin.byFrame[Minimap]
         if old and old.minimap then old.minimap:Hide() end
+        local topChildLevel = Minimap:GetFrameLevel() + 15
+        if AddonCompartmentFrame and AddonCompartmentFrame:GetParent() == Minimap then
+            AddonCompartmentFrame:SetFrameStrata("MEDIUM")
+            AddonCompartmentFrame:SetFrameLevel(topChildLevel)
+        end
+        if MinimapCluster then
+            if MinimapCluster.Tracking and MinimapCluster.Tracking:GetParent() == Minimap then
+                MinimapCluster.Tracking:SetFrameStrata("MEDIUM")
+                MinimapCluster.Tracking:SetFrameLevel(topChildLevel)
+            end
+            if MinimapCluster.IndicatorFrame and MinimapCluster.IndicatorFrame:GetParent() == Minimap then
+                MinimapCluster.IndicatorFrame:SetFrameStrata("MEDIUM")
+                MinimapCluster.IndicatorFrame:SetFrameLevel(topChildLevel)
+            end
+        end
     end
     local xp = ns.NativeDataBars and ns.NativeDataBars.xp
     if xp then
@@ -94,6 +112,9 @@ function Panel:LayoutStack()
     end
     frame:SetSize(width, y)
     if ns.LayoutTargets then ns.LayoutTargets:ApplyScale("minimap_panel", frame) end
+    if ns.MinimapThinkingGraph and type(ns.MinimapThinkingGraph.SyncToMinimapPanel) == "function" then
+        pcall(ns.MinimapThinkingGraph.SyncToMinimapPanel, ns.MinimapThinkingGraph)
+    end
     self.pending, self.layoutActive = false, false
     self:QueueActionSlotMatch()
 end
@@ -143,7 +164,7 @@ function Panel:LayoutBags(buttons)
         hooksecurefunc(BagsBar, "UpdateDividers", function() self:HideNativeBagBorders() end)
     end
     BagsBar:SetFrameStrata("MEDIUM")
-    BagsBar:SetFrameLevel(frame:GetFrameLevel() + 10)
+    BagsBar:SetFrameLevel(frame:GetFrameLevel() + 42)
     local width, height = 0, 0
     for _, button in ipairs(buttons) do
         button:SetFrameStrata("MEDIUM")

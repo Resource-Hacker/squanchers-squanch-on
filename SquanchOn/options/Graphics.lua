@@ -33,6 +33,12 @@ rows[#rows + 1] = { id = 'graphics.extendPanel', type = 'toggle', label = "Exten
     get = function() return G:PanelEnabled() end,
     set = function(_, value) ns.db.graphicsExtendPanel = value and true or false end,
     apply = function() G:RefreshPanel() end }
+rows[#rows + 1] = { id = 'graphics.lootSparkles', type = 'toggle', label = 'Keep quest loot sparkles enabled',
+    section = 'Game settings', order = 15, combatSafe = true, default = true,
+    keywords = 'loot sparkles quest item shimmer outline graphics preset',
+    desc = 'Keeps ground sparkles on lootable quest objects enabled (outlineModeShowLootEffectWhenDisabled) even when Outline Mode is off or a graphics preset resets it. Turning this off takes full effect after restarting the game.',
+    get = function() return G:LootSparklesEnabled() end,
+    set = function(_, value) G:SetLootSparkles(value) end }
 rows[#rows + 1] = { id = 'graphics.reset', type = 'action', label = 'Reset to game defaults', button = 'Reset',
     section = 'Game settings', order = 20, combatSafe = true,
     desc = "Removes every level above the game's own top level and restores the game's values for it.",

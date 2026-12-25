@@ -580,10 +580,17 @@ local function claimUtterance(id)
     return req
 end
 
+local function sanitizeSapiSpeechPayload(payload)
+    if type(payload) ~= "string" or payload == "" then return payload end
+    -- Prevent Wine's SAPI5 XML/SSML parser from truncating speech at '<', '>', or '&'.
+    return (payload:gsub("&", " and "):gsub("[<>]", " "))
+end
+
 local function callNativeSpeakText(voiceId, payload, volume, queueIfBusy)
     if not (voiceId ~= nil and _G.C_VoiceChat and type(_G.C_VoiceChat.SpeakText) == "function") then
         return false
     end
+    payload = sanitizeSapiSpeechPayload(payload)
     ensureSpeakTextHook()
     local vol = (type(volume) == "number") and volume or 100
     if vol <= 0 then return false end

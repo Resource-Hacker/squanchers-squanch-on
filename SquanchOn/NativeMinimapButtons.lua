@@ -54,6 +54,25 @@ function M:AddButton(button, nativeClock)
         local region = button[key]
         if region and region.GetAlpha then old.regions[region] = region:GetAlpha() end
     end
+    -- Also capture unnamed Blizzard minimap ring/backing textures (e.g.
+    -- Hunter's Field Guide's 53x53 MiniMap-TrackingBorder and UI-Minimap-Background)
+    -- so they don't protrude around the compact square launcher strip.
+    local highlight = button.GetHighlightTexture and button:GetHighlightTexture() or nil
+    if button.GetRegions then
+        for _, region in ipairs({ button:GetRegions() }) do
+            if region ~= art and region ~= highlight and not old.regions[region]
+                and region.GetObjectType and region:GetObjectType() == "Texture"
+                and region.GetTexture and region.GetAlpha then
+                local tex = region:GetTexture()
+                local texStr = type(tex) == "string" and string.lower(tex) or ""
+                if tex == 136430 or tex == 136467
+                    or texStr:find("trackingborder", 1, true)
+                    or texStr:find("minimap-background", 1, true) then
+                    old.regions[region] = region:GetAlpha()
+                end
+            end
+        end
+    end
     self.order[#self.order + 1] = button
     button:HookScript("OnShow", function() self:QueueLayout() end)
     button:HookScript("OnHide", function() self:QueueLayout() end)

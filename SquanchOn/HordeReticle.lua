@@ -750,6 +750,137 @@ local function makeSwissArmyLayers()
   morphCore:Hide()
 end
 
+local questMapCache = { mapID = nil, at = 0, list = nil }
+
+local function validUnitCoord(v)
+  return type(v) == "number" and public(v) and v == v and v >= 0 and v <= 1
+end
+
+local function makeMapPos(x, y)
+  if not (validUnitCoord(x) and validUnitCoord(y) and (x > 0 or y > 0)) then return nil end
+  if _G.CreateVector2D then
+    local ok, vec = pcall(_G.CreateVector2D, x, y)
+    if ok and vec then return vec end
+  end
+  return { x = x, y = y }
+end
+
+local function extractVecPos(v)
+  if type(v) ~= "table" then return nil end
+  local x, y
+  if type(v.GetXY) == "function" then
+    local ok, vx, vy = pcall(v.GetXY, v)
+    if ok then x, y = vx, vy end
+  else
+    x, y = v.x, v.y
+  end
+  return makeMapPos(x, y)
+end
+
+local function resolveQuestWaypoint(qid, pMap, now)
+  if not (qid and qid > 0) then return nil, nil end
+  local qLog = _G.C_QuestLog
+  if qLog and type(qLog.GetNextWaypoint) == "function" then
+    local ok, mapID, qx, qy = pcall(qLog.GetNextWaypoint, qid)
+    if ok and public(mapID) and type(mapID) == "number" and mapID > 0 then
+      local pos = makeMapPos(qx, qy)
+      if pos then return mapID, pos end
+    end
+  end
+  if pMap and pMap > 0 and qLog and type(qLog.GetNextWaypointForMap) == "function" then
+    local ok, r1, r2, r3 = pcall(qLog.GetNextWaypointForMap, qid, pMap)
+    if ok then
+      if public(r3) and type(r3) == "number" and public(r1) and type(r1) == "number" and r1 > 0 then
+        local pos = makeMapPos(r2, r3)
+        if pos then return r1, pos end
+      end
+      local pos = makeMapPos(r1, r2)
+      if pos then return pMap, pos end
+    end
+  end
+  if type(_G.QuestPOIGetIconInfo) == "function" then
+    local ok, _, posX, posY = pcall(_G.QuestPOIGetIconInfo, qid)
+    if ok then
+      local pos = makeMapPos(posX, posY)
+      if pos then
+        local taskMap = _G.C_TaskQuest and query(_G.C_TaskQuest.GetQuestZoneID, qid)
+        local destMap = (type(taskMap) == "number" and taskMap > 0) and taskMap or pMap
+        if destMap then return destMap, pos end
+      end
+    end
+  end
+  if pMap and pMap > 0 and qLog and type(qLog.GetQuestsOnMap) == "function" then
+    if questMapCache.mapID ~= pMap or (now - questMapCache.at) >= 0.25 then
+      questMapCache.mapID = pMap
+      questMapCache.at = now
+      questMapCache.list = query(qLog.GetQuestsOnMap, pMap)
+    end
+    local list = questMapCache.list
+    if type(list) == "table" then
+      for i = 1, #list do
+        local entry = list[i]
+        if type(entry) == "table" and public(entry.questID) and entry.questID == qid then
+          local pos = makeMapPos(entry.x, entry.y)
+          if pos then return pMap, pos end
+        end
+      end
+    end
+  end
+  return nil, nil
+end
+
+local function resolveSuperTrackedObjective(pMap, now)
+  local st = _G.C_SuperTrack
+  if not st then return nil, nil end
+
+  if st.IsSuperTrackingCorpse and yes(st.IsSuperTrackingCorpse)
+    and pMap and _G.C_DeathInfo and _G.C_DeathInfo.GetCorpseMapPosition then
+    local pos = extractVecPos(query(_G.C_DeathInfo.GetCorpseMapPosition, pMap))
+    if pos then return pMap, pos end
+  end
+
+  if st.GetSuperTrackedQuestID then
+    local qid = query(st.GetSuperTrackedQuestID)
+    if type(qid) == "number" and qid > 0 then
+      local qMap, qPos = resolveQuestWaypoint(qid, pMap, now)
+      if qMap and qPos then return qMap, qPos end
+    end
+  end
+
+  if pMap and st.GetNextWaypointForMap then
+    local ok, r1, r2, r3 = pcall(st.GetNextWaypointForMap, pMap)
+    if ok then
+      if public(r3) and type(r3) == "number" and public(r1) and type(r1) == "number" and r1 > 0 then
+        local pos = makeMapPos(r2, r3)
+        if pos then return r1, pos end
+      end
+      local pos = makeMapPos(r1, r2)
+      if pos then return pMap, pos end
+    end
+  end
+
+  if pMap and _G.C_AreaPoiInfo and _G.C_AreaPoiInfo.GetAreaPOIInfo then
+    if st.GetSuperTrackedMapPin then
+      local ok, _, poiID = pcall(st.GetSuperTrackedMapPin)
+      if ok and public(poiID) and type(poiID) == "number" and poiID > 0 then
+        local info = query(_G.C_AreaPoiInfo.GetAreaPOIInfo, pMap, poiID)
+        local pos = info and extractVecPos(info.position)
+        if pos then return pMap, pos end
+      end
+    end
+    if st.GetSuperTrackedContent then
+      local ok, _, contentID = pcall(st.GetSuperTrackedContent)
+      if ok and public(contentID) and type(contentID) == "number" and contentID > 0 then
+        local info = query(_G.C_AreaPoiInfo.GetAreaPOIInfo, pMap, contentID)
+        local pos = info and extractVecPos(info.position)
+        if pos then return pMap, pos end
+      end
+    end
+  end
+
+  return nil, nil
+end
+
 local function computeCompassTarget(now)
   if module.testMode == "compass" or module.testMode == "all" then
     local sweep = wrapAngle((now % 8) / 8 * math.pi * 2)
@@ -769,28 +900,34 @@ local function computeCompassTarget(now)
   local mapApi = _G.C_Map
   if not mapApi then return nil end
 
+  local pMap = query(mapApi.GetBestMapForUnit, "player")
+  if not pMap then return nil end
+
   local wp = addon.GetOwnerUserWaypoint and addon:GetOwnerUserWaypoint()
     or (mapApi.HasUserWaypoint and mapApi.HasUserWaypoint() and mapApi.GetUserWaypoint())
+  local hasUserWp = wp and wp.uiMapID and wp.position and wp.position.x and wp.position.y
+  local trackQuests = setting("hordeReticleCompassQuests", true)
+  local st = _G.C_SuperTrack
+  local superUser = st and st.IsSuperTrackingUserWaypoint and yes(st.IsSuperTrackingUserWaypoint) or false
+  local superAny = st and st.IsSuperTrackingAnything and yes(st.IsSuperTrackingAnything) or false
+
   local wpMapID, wpPos, kind
-  if wp and wp.uiMapID and wp.position and wp.position.x and wp.position.y then
+  if trackQuests and superAny and not superUser then
+    local qMap, qPos = resolveSuperTrackedObjective(pMap, now)
+    if qMap and qPos then
+      wpMapID, wpPos, kind = qMap, qPos, "quest"
+    end
+  end
+  if not wpMapID and hasUserWp then
     wpMapID, wpPos, kind = wp.uiMapID, wp.position, "user"
-  elseif setting("hordeReticleCompassQuests", false)
-    and _G.C_SuperTrack and _G.C_SuperTrack.GetSuperTrackedQuestID then
-    local qid = query(_G.C_SuperTrack.GetSuperTrackedQuestID)
-    if qid and qid > 0 and _G.C_QuestLog and _G.C_QuestLog.GetNextWaypointForMap then
-      local pMap = query(mapApi.GetBestMapForUnit, "player")
-      if pMap then
-        local ok, qx, qy = pcall(_G.C_QuestLog.GetNextWaypointForMap, qid, pMap)
-        if ok and public(qx) and public(qy) and type(qx) == "number" and type(qy) == "number" then
-          wpMapID, wpPos, kind = pMap, {x = qx, y = qy}, "quest"
-        end
-      end
+  elseif not wpMapID and trackQuests then
+    local qMap, qPos = resolveSuperTrackedObjective(pMap, now)
+    if qMap and qPos then
+      wpMapID, wpPos, kind = qMap, qPos, "quest"
     end
   end
   if not (wpMapID and wpPos) then return nil end
 
-  local pMap = query(mapApi.GetBestMapForUnit, "player")
-  if not pMap then return nil end
   local pPos = query(mapApi.GetPlayerMapPosition, pMap, "player")
   if not (pPos and pPos.x and pPos.y) then return nil end
 
@@ -1983,7 +2120,11 @@ function addon:InitializeHordeReticle(db)
     if db.hordeReticleCompass == nil then db.hordeReticleCompass = true end
     if db.hordeReticleCompassDistance == nil then db.hordeReticleCompassDistance = true end
     if db.hordeReticleCompassAutoClear == nil then db.hordeReticleCompassAutoClear = true end
-    if db.hordeReticleCompassQuests == nil then db.hordeReticleCompassQuests = false end
+    if db.hordeReticleCompassQuests == nil then db.hordeReticleCompassQuests = true end
+    if db.hordeReticleCompassQuests == false and not db.hordeReticleCompassQuestsMigrated then
+      db.hordeReticleCompassQuests = true
+    end
+    db.hordeReticleCompassQuestsMigrated = true
     if db.hordeReticleCompassCombatDim == nil then db.hordeReticleCompassCombatDim = true end
     if db.hordeReticleInteractGold == nil then db.hordeReticleInteractGold = true end
     if db.hordeReticleFriendlyGlow == nil then db.hordeReticleFriendlyGlow = true end
@@ -2006,7 +2147,8 @@ driver:SetScript("OnEvent", function(_, event, unit, ...)
 end)
 for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UI_SCALE_CHANGED", "PLAYER_TARGET_CHANGED",
   "UPDATE_MOUSEOVER_UNIT", "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
-  "USER_WAYPOINT_UPDATED", "SUPER_TRACKING_CHANGED",
+  "USER_WAYPOINT_UPDATED", "SUPER_TRACKING_CHANGED", "WAYPOINT_UPDATE",
+  "QUEST_LOG_UPDATE", "QUEST_WATCH_LIST_CHANGED",
   "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
   "UNIT_FACTION", "UNIT_PET", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE",
   "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED",
