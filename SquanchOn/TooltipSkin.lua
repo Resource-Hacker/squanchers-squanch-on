@@ -81,7 +81,7 @@ function Tooltip:Anchor(tt,parent)
     tt:ClearAllPoints()
     tt:SetPoint(point,self.mover,inverse[point],quantize(setting(db,'xOffset'),tt),quantize(setting(db,'yOffset'),tt))
 end
-local function paint(frame,color,alpha)
+local function paint(frame,color,alpha,useThemeSurface)
     local edge=frame.SquanchOnTooltipEdge
     if not edge then
         edge=CreateFrame('Frame',nil,frame,'BackdropTemplate')
@@ -96,11 +96,25 @@ local function paint(frame,color,alpha)
         Tooltip.styled[edge]=size
         edge:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=size})
     end
-    edge:SetBackdropColor(color.r or .054,color.g or .054,color.b or .054,alpha)
+    local skin = useThemeSurface and ns.DarkSkin
+    if skin and skin.material and skin.material ~= 'gear' then
+        if not edge.squancherSurface then
+            local surf = edge:CreateTexture(nil, 'BACKGROUND', nil, -7)
+            surf:SetAllPoints(edge)
+            edge.squancherSurface = surf
+        end
+        skin:PaintPooledFill(edge.squancherSurface)
+        edge.squancherSurface:Show()
+        edge:SetBackdropColor(0, 0, 0, 0)
+    else
+        if edge.squancherSurface then edge.squancherSurface:Hide() end
+        edge:SetBackdropColor(color.r or .054,color.g or .054,color.b or .054,alpha)
+    end
     return edge
 end
 function Tooltip:ItemBorder(tt,edge,db,general)
     local color=general.bordercolor or {};local r,g,b=color.r or 0,color.g or 0,color.b or 0
+    local hasQuality=false
     if setting(db,'itemQuality') and C_Item and C_Item.GetItemQualityByID then
         local get=TooltipUtil and TooltipUtil.GetDisplayedItem or tt.GetItem
         if get then
@@ -109,12 +123,15 @@ function Tooltip:ItemBorder(tt,edge,db,general)
                 local qualityOK,quality=pcall(C_Item.GetItemQualityByID,link)
                 if qualityOK and public(quality) and type(quality)=='number' and quality>1 then
                     local qualityColor=ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-                    if qualityColor then r,g,b=qualityColor.r,qualityColor.g,qualityColor.b end
+                    if qualityColor then r,g,b=qualityColor.r,qualityColor.g,qualityColor.b; hasQuality=true end
                 end
             end
         end
     end
-    edge:SetBackdropBorderColor(r,g,b,1)
+    -- Custom carved themes own the dark recessed inner shadow; only paint the
+    -- 1px inner border on them when an item has an uncommon+ quality tint.
+    local customMat = ns.DarkSkin and ns.DarkSkin.material and ns.DarkSkin.material ~= 'gear'
+    edge:SetBackdropBorderColor(r,g,b,(customMat and not hasQuality) and 0 or 1)
 end
 local SIDES={'Left','Right'}
 local MONEY={'PrefixText','SuffixText','GoldButtonText','SilverButtonText','CopperButtonText'}
@@ -220,12 +237,12 @@ function Tooltip:Style(tt)
     if tt.Delimiter1 then tt.Delimiter1:SetAlpha(0) end
     if tt.Delimiter2 then tt.Delimiter2:SetAlpha(0) end
     local general=source.general or {}
-    local edge=paint(tt,general.backdropfadecolor or {},setting(db,'colorAlpha'))
+    local edge=paint(tt,general.backdropfadecolor or {},setting(db,'colorAlpha'),true)
     self:ItemBorder(tt,edge,db,general)
     if usable(tt.CompareHeader) then
         local header=tt.CompareHeader
         if header.NineSlice then header.NineSlice:SetAlpha(0) end
-        local headerEdge=paint(header,general.backdropcolor or {r=.025,g=.025,b=.025},1)
+        local headerEdge=paint(header,general.backdropcolor or {r=.025,g=.025,b=.025},1,true)
         headerEdge:SetBackdropBorderColor(0,0,0,1)
     end
     self:Fonts(tt,db,state)
@@ -265,6 +282,9 @@ function Tooltip:Refresh()
     setFont(GameTooltipTextSmall,setting(db,'font'),setting(db,'smallTextFontSize'),setting(db,'fontOutline'))
     if not self.anchorHooked then
         self.anchorHooked=true
+        if ns.DarkSkin and ns.DarkSkin.OnTheme then
+            ns.DarkSkin:OnTheme(function() self:Refresh() end)
+        end
         hooksecurefunc('GameTooltip_SetDefaultAnchor',function(tt,parent) self:Anchor(tt,parent);self:Style(tt) end)
         if type(SharedTooltip_SetBackdropStyle)=='function' then
             hooksecurefunc('SharedTooltip_SetBackdropStyle',function(tt) self:Style(tt) end)

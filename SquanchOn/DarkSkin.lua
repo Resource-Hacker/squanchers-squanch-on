@@ -107,8 +107,9 @@ local tinted = setmetatable({}, weak)         -- texture -> enabled, via TintChr
 local innerTinted = setmetatable({}, weak)    -- unit inner outline pieces
 local fills = setmetatable({}, weak)          -- texture -> true | "chat"
 local rimAlphaRegions = setmetatable({}, weak) -- dividers and seams at rim opacity
-local rimSlices = setmetatable({}, weak)      -- texture -> { x1, y1, x2, y2, inner }
+local rimSlices = setmetatable({}, weak)      -- texture -> { x1, y1, x2, y2, inner, divider }
 local gearMasks = setmetatable({}, weak)      -- mask -> native mask texture path
+local rawSlotBorders = setmetatable({}, weak) -- RawSlotBorder frames for live material layout updates
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
@@ -239,17 +240,21 @@ local CUSTOM_ATLASES = {
     iron = IRON_ATLAS_FILE,
     ranger = RANGER_ATLAS_FILE,
 }
-local function applyAtlasSlice(texture, x1, y1, x2, y2, isInner)
+local function applyAtlasSlice(texture, x1, y1, x2, y2, isInner, isDivider)
     local customFile = CUSTOM_ATLASES[MATERIAL]
     if customFile then
         texture:SetTexture(customFile)
         local inv = 1 / 55
-        -- For custom atlases, sample the sculpted bright wood/iron crown (47.2..48.2)
-        -- when drawing thin inner outlines so they stay crisp and warm.
+        -- For custom atlases, sample the sculpted bright wood/iron inner bevel
+        -- crest (47.0..48.2) for thin inner outlines, and full timber cross-section
+        -- (3.15..9.0) for dividers so carved depth stays crisp at every size.
         local sx1, sy1, sx2, sy2 = x1, y1, x2, y2
         if isInner then
             if sy1 == 49 and sy2 == 50 then sy1, sy2 = 47.0, 48.2
             elseif sx1 == 49 and sx2 == 50 then sx1, sx2 = 47.0, 48.2 end
+        elseif isDivider then
+            if sy1 == 4.5 and sy2 == 9 then sy1, sy2 = 3.15, 9.0
+            elseif sx1 == 4.5 and sx2 == 9 then sx1, sx2 = 3.15, 9.0 end
         end
         texture:SetTexCoord(sx1 * inv, sx2 * inv, sy1 * inv, sy2 * inv)
         if isInner then
@@ -278,9 +283,9 @@ local function applyAtlasSlice(texture, x1, y1, x2, y2, isInner)
         Skin:TintChrome(texture)
     end
 end
-local function atlasSlice(texture, x1, y1, x2, y2, isInner)
-    rimSlices[texture] = { x1, y1, x2, y2, isInner and true or false }
-    applyAtlasSlice(texture, x1, y1, x2, y2, isInner)
+local function atlasSlice(texture, x1, y1, x2, y2, isInner, isDivider)
+    rimSlices[texture] = { x1, y1, x2, y2, isInner and true or false, isDivider and true or false }
+    applyAtlasSlice(texture, x1, y1, x2, y2, isInner, isDivider)
 end
 local function applyMaskTexture(mask, nativePath)
     gearMasks[mask] = nativePath
@@ -290,6 +295,44 @@ local function applyMaskTexture(mask, nativePath)
         -- Custom wood/iron atlases carry their own clean alpha corners.
         mask:SetTexture(WHITE, "CLAMPTOWHITE", "CLAMPTOWHITE")
     end
+end
+
+local function layoutBorderEdges(border)
+    if not border or not border.cornerSize or border.isChatTab then return end
+    local size = border.cornerSize
+    local tl, tr, bl, br = border.TopLeftCorner, border.TopRightCorner, border.BottomLeftCorner, border.BottomRightCorner
+    if not (tl and tr and bl and br) then return end
+    -- Native gear atlas keeps its exact 4.5..9.0 thin forged rim. Custom carved
+    -- wood/iron/ranger atlases expand outward into 2.0..9.0 (solid carved timber
+    -- 3.15..9.0 + soft outer drop shadow 2.08..3.15) while keeping the exact 9.0
+    -- inner boundary untouched so layout and fills never shift.
+    local custom = MATERIAL ~= "gear"
+    local edgeOuter = custom and 2.0 or 4.5
+    local edgeThick = custom and 7.0 or 4.5
+    local edgeFar = custom and 53.0 or 50.5
+    local outer = size * edgeOuter / 13
+    local thick = size * edgeThick / 13
+    local function place(name, x1, y1, x2, y2, first, firstPoint, last, lastPoint, vertical)
+        local texture = border[name]
+        if not texture then return end
+        atlasSlice(texture, x1, y1, x2, y2)
+        texture:ClearAllPoints()
+        if vertical then
+            local x = firstPoint == "LEFT" and outer or -outer
+            texture:SetWidth(thick)
+            texture:SetPoint("TOP" .. firstPoint, first, "BOTTOM" .. firstPoint, x, 0)
+            texture:SetPoint("BOTTOM" .. lastPoint, last, "TOP" .. lastPoint, x, 0)
+        else
+            local y = firstPoint == "TOP" and -outer or outer
+            texture:SetHeight(thick)
+            texture:SetPoint(firstPoint .. "LEFT", first, firstPoint .. "RIGHT", 0, y)
+            texture:SetPoint(lastPoint .. "RIGHT", last, lastPoint .. "LEFT", 0, y)
+        end
+    end
+    place("TopEdge", 13, edgeOuter, 42, 9, tl, "TOP", tr, "TOP")
+    place("BottomEdge", 13, 46, 42, edgeFar, bl, "BOTTOM", br, "BOTTOM")
+    place("LeftEdge", edgeOuter, 13, 9, 42, tl, "LEFT", bl, "LEFT", true)
+    place("RightEdge", 46, 13, edgeFar, 42, tr, "RIGHT", br, "RIGHT", true)
 end
 
 local CORNER_KEYS = { TopLeftCorner = "TL", TopRightCorner = "TR", BottomLeftCorner = "BL", BottomRightCorner = "BR" }
@@ -327,34 +370,16 @@ local function gearBorder(border, size)
         border[name] = cap
         return cap
     end
-    local tl = corner("TopLeftCorner", "TOPLEFT", 0, 0, 13, 13)
-    local tr = corner("TopRightCorner", "TOPRIGHT", 42, 0, 55, 13)
-    local bl = corner("BottomLeftCorner", "BOTTOMLEFT", 0, 42, 13, 55)
-    local br = corner("BottomRightCorner", "BOTTOMRIGHT", 42, 42, 55, 55)
-    local function edge(name, x1, y1, x2, y2, first, firstPoint, last, lastPoint, vertical)
+    corner("TopLeftCorner", "TOPLEFT", 0, 0, 13, 13)
+    corner("TopRightCorner", "TOPRIGHT", 42, 0, 55, 13)
+    corner("BottomLeftCorner", "BOTTOMLEFT", 0, 42, 13, 55)
+    corner("BottomRightCorner", "BOTTOMRIGHT", 42, 42, 55, 55)
+    for _, name in ipairs({"TopEdge", "BottomEdge", "LeftEdge", "RightEdge"}) do
         local texture = border:CreateTexture(nil, "BORDER")
-        atlasSlice(texture, x1, y1, x2, y2)
-        texture:SetSnapToPixelGrid(false);texture:SetTexelSnappingBias(0)
-        local outer=size*4.5/13
-        if vertical then
-            local x=firstPoint=="LEFT" and outer or -outer
-            texture:SetWidth(size * 4.5 / 13)
-            texture:SetPoint("TOP"..firstPoint, first, "BOTTOM"..firstPoint,x,0)
-            texture:SetPoint("BOTTOM"..lastPoint, last, "TOP"..lastPoint,x,0)
-        else
-            local y=firstPoint=="TOP" and -outer or outer
-            texture:SetHeight(size * 4.5 / 13)
-            texture:SetPoint(firstPoint.."LEFT", first, firstPoint.."RIGHT",0,y)
-            texture:SetPoint(lastPoint.."RIGHT", last, lastPoint.."LEFT",0,y)
-        end
+        texture:SetSnapToPixelGrid(false); texture:SetTexelSnappingBias(0)
         border[name] = texture
     end
-    -- Only the rim is sampled. The center includes native decorative art and
-    -- must never become an extra opaque panel background.
-    edge("TopEdge", 13, 4.5, 42, 9, tl, "TOP", tr, "TOP")
-    edge("BottomEdge", 13, 46, 42, 50.5, bl, "BOTTOM", br, "BOTTOM")
-    edge("LeftEdge", 4.5, 13, 9, 42, tl, "LEFT", bl, "LEFT", true)
-    edge("RightEdge", 46, 13, 50.5, 42, tr, "RIGHT", br, "RIGHT", true)
+    layoutBorderEdges(border)
 end
 
 -- A small continuous bevel for unit-frame interiors, sampled from the same
@@ -592,8 +617,30 @@ end
 -- Four edges and four corner squares (owner, 2026-11-12): 8 textures per slot
 -- instead of 58 measured bands; the game re-processes every texture at each
 -- combat start and end (~70 slots x 58 bands froze a frame for ~55 ms).
-local rawSlotRects = {{13,4.5,42,9},{13,46,42,50.5},{4.5,13,9,42},{46,13,50.5,42},
+local rawSlotRectsGear = {{13,4.5,42,9},{13,46,42,50.5},{4.5,13,9,42},{46,13,50.5,42},
     {2,2,13,13},{42,2,53,13},{2,42,13,53},{42,42,53,53}}
+local rawSlotRectsCustom = {{13,2,42,9},{13,46,42,53},{2,13,9,42},{46,13,53,42},
+    {2,2,13,13},{42,2,53,13},{2,42,13,53},{42,42,53,53}}
+local function layoutRawSlotViews(border, force)
+    if not border or not border.rawViews then return end
+    local rects = MATERIAL == "gear" and rawSlotRectsGear or rawSlotRectsCustom
+    local width, height = border:GetSize()
+    if not width or width <= 0 or not height or height <= 0 then return end
+    if not force and border.viewWidth == width and border.viewHeight == height and border.viewMat == MATERIAL then return end
+    border.viewWidth, border.viewHeight, border.viewMat = width, height, MATERIAL
+    for idx, view in ipairs(border.rawViews) do
+        local r = rects[idx] or view.rect
+        view.rect = r
+        atlasSlice(view.texture, unpack(r))
+        view.texture:ClearAllPoints()
+        view.texture:SetPoint("TOPLEFT", border, "TOPLEFT", width * r[1] / 55, -height * r[2] / 55)
+        view.texture:SetSize(width * (r[3] - r[1]) / 55, height * (r[4] - r[2]) / 55)
+    end
+    if border.slotFill then
+        border.slotFill:SetPoint("CENTER", border, "CENTER")
+        border.slotFill:SetSize(width * 37 / 55, height * 37 / 55)
+    end
+end
 function Skin:RawSlotBorder(frame, alphaOwner, restingAlpha)
     local byStyle=self.byFrame[frame]
     local border=byStyle and byStyle.rawSlot
@@ -610,7 +657,8 @@ function Skin:RawSlotBorder(frame, alphaOwner, restingAlpha)
         applyMaskTexture(mask, BORDER_MASKS.."slot-mask-v2")
         mask:SetAllPoints(border)
         border.mask=mask
-        for _,rect in ipairs(rawSlotRects) do
+        local rects = MATERIAL == "gear" and rawSlotRectsGear or rawSlotRectsCustom
+        for _,rect in ipairs(rects) do
             local texture=border:CreateTexture(nil,"BACKGROUND")
             atlasSlice(texture,unpack(rect))
             texture:AddMaskTexture(mask)
@@ -629,25 +677,14 @@ function Skin:RawSlotBorder(frame, alphaOwner, restingAlpha)
         border.restingAlpha=restingAlpha or 1
         ownRim(border, alphaOwner or frame)
         controlBorders[border]=true
+        rawSlotBorders[border]=true
         self.byFrame[frame]=byStyle or {}
         self.byFrame[frame].rawSlot=border
     end
     border:SetPoint("CENTER",frame,"CENTER")
     border:SetSize(frame:GetWidth()*55/43,frame:GetHeight()*55/43)
     border:SetFrameLevel(math.max(0,frame:GetFrameLevel()-1))
-    local width,height=border:GetSize()
-    -- The views are placed relative to the rim; only its size moves them.
-    if border.viewWidth~=width or border.viewHeight~=height then
-        border.viewWidth,border.viewHeight=width,height
-        for _,view in ipairs(border.rawViews) do
-            local r=view.rect
-            view.texture:ClearAllPoints()
-            view.texture:SetPoint("TOPLEFT",border,"TOPLEFT",width*r[1]/55,-height*r[2]/55)
-            view.texture:SetSize(width*(r[3]-r[1])/55,height*(r[4]-r[2])/55)
-        end
-        border.slotFill:SetPoint("CENTER",border,"CENTER")
-        border.slotFill:SetSize(width*37/55,height*37/55)
-    end
+    layoutRawSlotViews(border)
     border.slotFill:SetFrameLevel(math.max(0,border:GetFrameLevel()-1))
     controlAlpha(border)
     return border
@@ -716,7 +753,7 @@ end
 -- The same equipment-slot top bevel supplies section rules.
 function Skin:Divider(parent, width)
     local line = parent:CreateTexture(nil, "BORDER")
-    atlasSlice(line, 13, 4.5, 42, 9)
+    atlasSlice(line, 13, 4.5, 42, 9, false, true)
     line:SetAlpha(BORDER_ALPHA)
     rimAlphaRegions[line] = true
     line:SetHeight(4.5)
@@ -1375,6 +1412,7 @@ local function nativeTabStyle(tab, selected, joinedLeft)
     local state = chatTabPlates[tab]
     if not state then
         local paint, border = Skin:RaisedPlate(tab, "inner")
+        border.isChatTab = true
         state = { selected=false, hovered=false, down=false, border=border }
         chatTabPlates[tab] = state
         for _, edge in pairs(border.raisedEdges) do edge:Hide() end
@@ -1976,6 +2014,10 @@ local function applyRimAlpha()
     for _, border in ipairs(Skin.panels) do update(border) end
     for border in pairs(controlBorders) do update(border) end
 end
+local function refreshBorderGeometry()
+    for _, border in ipairs(Skin.panels) do layoutBorderEdges(border) end
+    for border in pairs(rawSlotBorders) do layoutRawSlotViews(border, true) end
+end
 -- Reloads the theme from ns.db.theme and retints what is on screen: every rim
 -- piece and tinted native glyph still showing the previous rim colour, unit
 -- inner outlines, shared fills, raised faces and bevels, dividers and chat tabs.
@@ -1988,7 +2030,11 @@ function Skin:ApplyTheme()
             applyMaskTexture(mask, nativePath)
         end
         for texture, slice in pairs(rimSlices) do
-            applyAtlasSlice(texture, slice[1], slice[2], slice[3], slice[4], slice[5])
+            applyAtlasSlice(texture, slice[1], slice[2], slice[3], slice[4], slice[5], slice[6])
+        end
+        if (oldMat == "gear") ~= (MATERIAL == "gear") then
+            if InCombatLockdown() then self.themeGeometryPending = true
+            else self.themeGeometryPending = nil; refreshBorderGeometry() end
         end
     end
     for texture, enabled in pairs(tinted) do
@@ -2080,10 +2126,17 @@ events:SetScript("OnEvent", function(_, event, name)
         themeLoaded = true
         local db = ns.db or SquanchOnDB
         -- Untouched settings: the locals above already hold the theme.
-        if type(db.theme) == "table" and next(db.theme) then Skin:ApplyTheme() end
-    elseif event == "PLAYER_REGEN_ENABLED" and Skin.themePending then
-        Skin.themePending = nil
-        applyRimAlpha()
+        if type(db.theme) == "table" and next(db.theme) then
+            if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
+                and (db.theme.paletteVersion or 0) < 2 and ns.Themes and ns.Themes.Apply then
+                ns.Themes:Apply(db.theme.preset)
+            else
+                Skin:ApplyTheme()
+            end
+        end
+    elseif event == "PLAYER_REGEN_ENABLED" and (Skin.themePending or Skin.themeGeometryPending) then
+        if Skin.themePending then Skin.themePending = nil; applyRimAlpha() end
+        if Skin.themeGeometryPending then Skin.themeGeometryPending = nil; refreshBorderGeometry() end
     end
     if event == "UPDATE_CHAT_WINDOWS" or event == "UPDATE_FLOATING_CHAT_WINDOWS" then
         Skin:QueueChatLayout()
