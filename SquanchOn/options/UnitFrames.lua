@@ -14,28 +14,6 @@ if not Options or not Import then return end
 local function UF() return ns.UnitFrames end
 local function ready() local uf = UF(); return uf and uf.db and uf.state and true or false end
 local function update() return UF():Update_AllFrames() end
-local Liquid = ns.UnitFrameLiquid
-if Liquid then
-    Options:Root('unitFrameLiquid', function() return Liquid:Settings() end)
-end
-local function liquidApply() if Liquid then Liquid:ApplyAll() end end
-local function liquidMissing() return not (Liquid and Liquid:Available()) end
-local function liquidDisabled() return not (Liquid and Liquid:Enabled()) end
-local function liquidOpt(key, spec)
-    spec.id = 'uf.liquid.' .. key
-    spec.root, spec.path, spec.default = 'unitFrameLiquid', key, Liquid and Liquid.defaults[key]
-    spec.section = 'Liquid vials'
-    spec.combatSafe = true
-    spec.apply = liquidApply
-    spec.hidden = function() return not Liquid end
-    if key == 'enabled' then
-        spec.disabled = liquidMissing
-    else
-        spec.disabled = liquidDisabled
-    end
-    spec.keywords = 'liquid vials lucid slosh water glass bar ' .. (spec.keywords or '')
-    return spec
-end
 local function openEditor()
     if ns.OptionsWindow and ns.OptionsWindow.frame then ns.OptionsWindow.frame:Hide() end
     if ns.LayoutEditor:Open() == false then return false, 'Layout editing is available out of combat.' end
@@ -153,51 +131,6 @@ Options:Add('unitframes', {
     shared({ id = 'uf.targetOnMouseDown', type = 'toggle', label = 'Target on mouse down', section = 'Clicks', order = 10,
         desc = 'Clicking a frame targets on the press instead of on the release.', keywords = 'click target press release',
         path = 'targetOnMouseDown', default = true }),
-
-    { id = 'uf.liquid.status', type = 'note', label = 'Lucid Vials addon', section = 'Liquid vials', order = 5,
-        keywords = 'liquid vials lucid addon missing install',
-        hidden = function() return not Liquid or Liquid:Available() end,
-        text = 'Install and enable the Lucid Vials addon to render sloshing liquid inside Squanch-On unit frame bars.' },
-    liquidOpt('enabled', { type = 'toggle', label = 'Liquid unit frame bars', order = 10,
-        desc = 'Renders Lucid Vials sloshing liquid, waves, reflections, and effects inside Squanch-On unit frame bars.',
-        keywords = 'enable disable on off' }),
-    liquidOpt('style', { type = 'choice', label = 'Liquid style', order = 20,
-        values = { 'vials', 'piston', 'edge' },
-        labels = { 'Follow /vials', 'Piston chamber (waves)', 'Liquid edge (meniscus)' },
-        desc = 'Piston chamber simulates full shallow-water waves and droplets; Liquid edge draws a smooth tilted meniscus. Follow /vials mirrors your Lucid Vials setting.',
-        keywords = 'style piston edge wave meniscus' }),
-    liquidOpt('shape', { type = 'choice', label = 'Bar mask shape', order = 30,
-        values = { 'bar', 'capsule' },
-        labels = { 'Fit bar border', 'Rounded vial capsule' },
-        desc = 'Fit bar border fills Squanch-On\'s forged-gold bar edge to edge; Rounded vial capsule applies Lucid Vials\'s rounded glass ends.',
-        keywords = 'shape mask border capsule rounded rectangular' }),
-    liquidOpt('color', { type = 'choice', label = 'Liquid colour', order = 40,
-        values = { 'bar', 'vials' },
-        labels = { 'Match bar colour', 'Lucid Vials palette' },
-        desc = 'Match bar colour tints the liquid with Squanch-On\'s live health and power bar colours; Lucid Vials palette uses Lucid Vials\'s own colours.',
-        keywords = 'color colour tint palette class reaction' }),
-    liquidOpt('power', { type = 'toggle', label = 'Include power bars', order = 50,
-        desc = 'Applies liquid rendering to mana, energy, rage, focus, and additional power bars.',
-        keywords = 'power mana rage energy focus' }),
-    liquidOpt('group', { type = 'toggle', label = 'Include party & raid bars', order = 60,
-        desc = 'Applies lightweight liquid chambers to party and raid frames.',
-        keywords = 'party raid group lightweight' }),
-    liquidOpt('trail', { type = 'toggle', label = 'Damage ember trail', order = 70,
-        desc = 'Shows a glowing ember trail across recently lost health.',
-        keywords = 'trail ember damage loss glow' }),
-    liquidOpt('fx', { type = 'toggle', label = 'Combat hit, heal & regen FX', order = 80,
-        desc = 'Enables hit flashes, sparks, golden healing sweeps, and mana regeneration fizz.',
-        keywords = 'fx effects hit heal fizz sparks' }),
-    liquidOpt('debuffs', { type = 'toggle', label = 'Player debuff tinting', order = 90,
-        desc = 'Tints your health liquid (and adds rising poison bubbles) when affected by dispellable debuffs.',
-        keywords = 'debuff poison curse magic disease' }),
-    { id = 'uf.liquid.openVials', type = 'action', label = 'Physics & advanced settings', button = 'Open /vials',
-        section = 'Liquid vials', order = 100, combatSafe = true,
-        desc = 'Opens Lucid Vials\'s Liquid tab to tune slosh strength, damping, smooth gliding, and 5-second mana rule indicators.',
-        keywords = 'vials lucid config slosh damping physics 5s rule',
-        hidden = function() return not Liquid end,
-        disabled = liquidMissing,
-        func = function() return Liquid:OpenVialsConfig() end },
 })
 
 -- Per unit --------------------------------------------------------------------

@@ -439,100 +439,271 @@ function UF:ConfigureAuras(key)
     end
 end
 
+local function castUnitColor(frame,useClass,useReaction)
+    local unit=frame.__unit or frame.unit
+    if not unit or not public(unit) then return nil end
+    if useClass then
+        local isPlayer=UnitIsPlayer(unit)
+        if public(isPlayer) and isPlayer then
+            local _,class=UnitClass(unit)
+            local c=public(class) and class and (frame.colors.class[class] or RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+            if c then return c end
+        end
+    end
+    if useReaction then
+        local reaction=UnitReaction(unit,'player')
+        if public(reaction) and reaction and frame.colors.reaction[reaction] then
+            return frame.colors.reaction[reaction]
+        end
+        -- UnitReaction('player', 'player') returns nil on Classic/Forever; fall
+        -- back to class colour for players (or friendly reaction) instead of black.
+        local isPlayer=UnitIsPlayer(unit)
+        if public(isPlayer) and isPlayer then
+            local _,class=UnitClass(unit)
+            local c=public(class) and class and (frame.colors.class[class] or RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+            if c then return c end
+            return frame.colors.reaction[5]
+        end
+    end
+    return nil
+end
 local function castColor(cast,failed)
     local frame=cast.__owner;local c=frame.db.castbar;local colors=UF.db.colors
     local custom=c.customColor;local interrupted=failed==true
     local restricted=not public(cast.notInterruptible)
     local locked=not restricted and cast.notInterruptible
-    local selected=interrupted and colors.castInterruptedColor or locked and colors.castNoInterrupt or colors.castColor
-    if custom and custom.enable then selected=interrupted and custom.colorInterrupted or locked and custom.colorNoInterrupt or custom.color
-    elseif not interrupted and not locked and colors.castReactionColor then
-        local reaction=UnitReaction(frame.__unit,'player')
-        selected=public(reaction) and frame.colors.reaction[reaction] or selected
+    local useCustom=custom and custom.enable==true
+    local noInt=useCustom and custom.colorNoInterrupt or colors.castNoInterrupt
+    local nr,ng,nb,na=color(noInt,.78,.25,.25,.95)
+    if cast.Shield then
+        cast.Shield:SetVertexColor(nr,ng,nb)
+        cast.Shield.alphaValue=na
+        if interrupted then cast.Shield:SetAlpha(0) end
     end
-    UF:SetStatusBarColor(cast,color(selected,.1,.1,.1,.9))
-    local benik=UF.db.benikui.unitframes or {};local textures=benik.textures or {}
-    if not cast.isTransparent and textures.enableCastbar then cast:SetStatusBarTexture(UF:Texture(textures.castbar or 'BuiFlat')) end
+    local selected=interrupted and (useCustom and custom.colorInterrupted or colors.castInterruptedColor)
+        or locked and noInt
+        or (useCustom and custom.color or colors.castColor)
+    if not interrupted and not locked then
+        local useClass=useCustom and custom.useClassColor or (not useCustom and colors.castClassColor)
+        local useReaction=useCustom and custom.useReactionColor or (not useCustom and colors.castReactionColor)
+        local resolved=castUnitColor(frame,useClass,useReaction)
+        if resolved then selected=resolved end
+    end
+    local r,g,b,a=color(selected,.75,.55,.2,.95)
+    UF:SetStatusBarColor(cast,r,g,b,a)
+    local benik=UF.db.benikui.unitframes or {}
     local back=benik.castbarColor
-    if back and back.enable then
-        local r,g,b,a=color(back.castbarBackdropColor,.054,.054,.054,.75)
-        cast.bg:SetColorTexture(r,g,b,1);cast.backdrop:SetBackdropColor(r,g,b,a)
+    if back and back.enable and not cast.isTransparent then
+        local br,bg,bb,ba=color(back.castbarBackdropColor,.054,.054,.054,.75)
+        cast.bg:SetVertexColor(br,bg,bb,1)
+        cast.backdrop:SetBackdropColor(br,bg,bb,ba)
+        if cast.IconBackdrop then cast.IconBackdrop:SetBackdropColor(br,bg,bb,ba) end
+    else
+        local br,bg,bb,ba=color(UF.db.general.backdropfadecolor,.054,.054,.054,.75)
+        cast.backdrop:SetBackdropColor(br,bg,bb,ba)
+        if cast.IconBackdrop then cast.IconBackdrop:SetBackdropColor(br,bg,bb,ba) end
+    end
+    if cast.SafeZone and not cast.max then cast.LatencyTexture:SetWidth(0) end
+end
+local function castTimeText(self,duration)
+    if not public(duration) then pcall(self.Time.SetFormattedText,self.Time,'%.1f',duration);return end
+    if type(duration)~='number' then self.Time:SetText('');return end
+    local remaining=duration
+    if self.castsent and (self.casting or self.empowering) and public(self.max) and type(self.max)=='number' then
+        remaining=self.max-duration
+    end
+    self.Time:SetFormattedText('%.1f',math.max(0,remaining))
+end
+local function castDelayText(self,duration)
+    if not public(duration) then pcall(self.Time.SetFormattedText,self.Time,'%.1f',duration);return end
+    if type(duration)~='number' then self.Time:SetText('');return end
+    local remaining=duration
+    if self.castsent and (self.casting or self.empowering) and public(self.max) and type(self.max)=='number' then
+        remaining=self.max-duration
+    end
+    local delay=public(self.delay) and type(self.delay)=='number' and self.delay or 0
+    if delay~=0 then
+        self.Time:SetFormattedText('%.1f|cffff0000%s%.1f|r',math.max(0,remaining),(self.casting or self.empowering) and '+' or '-',delay)
+    else
+        self.Time:SetFormattedText('%.1f',math.max(0,remaining))
     end
 end
 local function createCast(frame)
     local cast=bar(frame,frame:GetName()..'_Castbar');cast.__owner=frame
-    cast.Text=font(cast,UF.db.fontSize);cast.Time=font(cast,UF.db.fontSize)
-    setPoint(cast.Text,'LEFT',4,0);setPoint(cast.Time,'RIGHT',-4,0)
-    setPoint(cast.Text,'RIGHT',cast.Time,'LEFT',-4,0)
-    cast.ButtonIcon=cast:CreateTexture(nil,'ARTWORK');cast.ButtonIcon:SetTexCoord(.07,.93,.07,.93)
+    cast.bg:SetDrawLayer('BACKGROUND',0)
+    cast.Text=font(cast.RaisedElementParent,UF.db.fontSize)
+    cast.Time=font(cast.RaisedElementParent,UF.db.fontSize)
+    cast.Text:SetDrawLayer('OVERLAY',6);cast.Time:SetDrawLayer('OVERLAY',6)
+    cast.Text:SetJustifyH('LEFT');cast.Text:SetJustifyV('MIDDLE');cast.Text:SetWordWrap(false)
+    if cast.Text.SetNonSpaceWrap then cast.Text:SetNonSpaceWrap(false) end
+    cast.Time:SetJustifyH('RIGHT');cast.Time:SetJustifyV('MIDDLE');cast.Time:SetWordWrap(false)
+    cast.IconBackdrop=CreateFrame('Frame',nil,cast,'BackdropTemplate')
+    cast.IconBackdrop:EnableMouse(false)
+    local edge=UF.BORDER or 1
+    cast.IconBackdrop:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=edge})
+    cast.IconBackdrop.sqEdge=edge
+    cast.IconBackdrop:SetBackdropColor(0,0,0,1);cast.IconBackdrop:SetBackdropBorderColor(0,0,0,1)
+    cast.ButtonIcon=cast.IconBackdrop:CreateTexture(nil,'ARTWORK')
+    cast.ButtonIcon:SetTexCoord(.07,.93,.07,.93)
     cast.Icon=cast.ButtonIcon
-    cast.Shield=cast:CreateTexture(nil,'OVERLAY');cast.Shield:SetAllPoints();cast.Shield:SetColorTexture(.78,.25,.25,.9)
-    cast.Spark=cast:CreateTexture(nil,'OVERLAY');cast.Spark:SetColorTexture(1,1,1,.7);setSize(cast.Spark,1,20)
-    cast.LatencyTexture=cast:CreateTexture(nil,'OVERLAY');cast.LatencyTexture:SetColorTexture(.8,.1,.1,.35)
+    -- Uninterruptible overlay follows the fill texture beneath text/spark so
+    -- progress, spell name and timer stay readable even when notInterruptible
+    -- is a secret boolean in combat.
+    cast.Shield=cast:CreateTexture(nil,'ARTWORK',nil,1)
+    cast.Shield:SetTexture(white);cast.Shield:SetAlpha(0)
+    cast.LatencyTexture=cast:CreateTexture(nil,'ARTWORK',nil,2)
+    cast.LatencyTexture:SetColorTexture(.8,.1,.1,.4);cast.LatencyTexture:SetWidth(0)
     cast.SafeZone=cast.LatencyTexture
+    cast.SparkTexture=cast.RaisedElementParent:CreateTexture(nil,'OVERLAY',nil,2)
+    cast.SparkTexture:SetTexture('Interface\\CastingBar\\UI-CastingBar-Spark')
+    cast.SparkTexture:SetBlendMode('ADD')
+    cast.SparkTexture:SetVertexColor(1,.95,.85,.9)
+    cast.SparkTexture:Hide()
+    cast.Spark=cast.SparkTexture
+    cast.CustomTimeText=castTimeText
+    cast.CustomDelayText=castDelayText
     cast.PostCastStart=function(self) castColor(self) end
     cast.PostCastInterruptible=function(self) castColor(self) end
-    cast.PostCastInterrupted=function(self) castColor(self,true) end
+    cast.PostCastInterrupted=function(self)
+        if self.SparkTexture then self.SparkTexture:Hide() end
+        castColor(self,true)
+    end
     cast.PostCastFail=cast.PostCastInterrupted
+    cast.PostCastStop=function(self)
+        if self.SparkTexture then self.SparkTexture:Hide() end
+    end
     cast:HookScript('OnShow',function(self)
-        if frame.db.castbar.overlayOnFrame=='Power' then frame.Power:SetAlpha(0);frame.Power.Text:SetAlpha(0) end
+        if frame.db and frame.db.castbar and frame.db.castbar.overlayOnFrame=='Power' and frame.USE_POWERBAR then
+            frame.Power:SetAlpha(0);frame.Power.Text:SetAlpha(0)
+        end
         if UF.RefreshFade then UF:RefreshFade(frame) end
     end)
     cast:HookScript('OnHide',function(self)
-        frame.Power:SetAlpha(1);frame.Power.Text:SetAlpha(1)
+        if frame.Power then
+            frame.Power:SetAlpha(1)
+            if frame.Power.Text then frame.Power.Text:SetAlpha(1) end
+        end
         if UF.RefreshFade then UF:RefreshFade(frame) end
     end)
+    cast:Hide()
     return cast
 end
 local function configureCast(frame,config)
     local cast=frame.Castbar;local overlay=config.overlayOnFrame
-    local region=overlay=='Power' and frame.Power or overlay=='Health' and frame.Health
+    local B,S=UF.BORDER,UF.SPACING;local inset=B+S
+    local region=(overlay=='Power' and frame.USE_POWERBAR and frame.Power)
+        or (overlay=='Health' and frame.Health) or nil
+    local showIcon=config.icon~=false
+    local attached=showIcon and config.iconAttached~=false
+    local right=frame.ORIENTATION=='RIGHT'
+    local barHeight
+    if region then
+        local h=region:GetHeight()
+        if public(h) and type(h)=='number' and h>1 then barHeight=h
+        elseif region==frame.Power then barHeight=math.max(1,(frame.POWERBAR_HEIGHT or 15)-2*inset)
+        else barHeight=math.max(1,(frame.UNIT_HEIGHT or 30)-2*inset-(frame.BOTTOM_OFFSET or 0)) end
+    else
+        barHeight=math.max(1,numeric(config.height,18,3,100)-2*inset)
+    end
+    local iconSpan=attached and (barHeight+B) or 0
     cast:ClearAllPoints()
     if region then
-        local height=region:GetHeight();local icon=config.icon and config.iconAttached and height+2*(UF.BORDER+UF.SPACING)-1 or 0
-        local right=frame.ORIENTATION=='RIGHT'
-        setPoint(cast,'TOPLEFT',region,'TOPLEFT',right and 0 or icon,0)
-        setPoint(cast,'BOTTOMRIGHT',region,'BOTTOMRIGHT',right and -icon or 0,0)
+        local rw=region:GetWidth()
+        if public(rw) and type(rw)=='number' and rw>iconSpan+2 then setSize(cast,rw-iconSpan,barHeight)
+        else setHeight(cast,barHeight) end
+        setPoint(cast,'TOPLEFT',region,'TOPLEFT',right and 0 or iconSpan,0)
+        setPoint(cast,'BOTTOMRIGHT',region,'BOTTOMRIGHT',right and -iconSpan or 0,0)
     else
-        setSize(cast,numeric(config.width,frame:GetWidth(),3,1000)-2*(UF.BORDER+UF.SPACING),
-            numeric(config.height,18,3,100)-2*(UF.BORDER+UF.SPACING))
+        local totalW=math.max(4,numeric(config.width,frame:GetWidth(),3,1000)-2*inset)
+        local barW=math.max(4,totalW-iconSpan)
+        setSize(cast,barW,barHeight)
         if groupTypes[frame.squancherKey] or frame.squancherKey:match('_target$')
             or frame.squancherKey=='boss' or frame.squancherKey=='arena' then
             local pos=config.positionsGroup or {}
-            setPoint(cast,'TOPLEFT',frame,'BOTTOMLEFT',pos.xOffset or 0,pos.yOffset or -3)
+            setPoint(cast,'TOPLEFT',frame,'BOTTOMLEFT',(pos.xOffset or 0)+(right and 0 or iconSpan),pos.yOffset or -3)
         else
             local mover=UF:CreateMover('cast_'..frame.squancherKey,cast)
+            setSize(mover,totalW+2*inset,barHeight+2*inset)
             UF:PlaceMover('cast_'..frame.squancherKey,mover,'TOP',frame,'BOTTOM',0,-8)
-            setPoint(cast,'TOPLEFT',mover,'TOPLEFT')
+            setPoint(cast,'TOPLEFT',mover,'TOPLEFT',inset+(right and 0 or iconSpan),-inset)
         end
     end
+    if overlay~='Power' and frame.Power then
+        frame.Power:SetAlpha(1)
+        if frame.Power.Text then frame.Power.Text:SetAlpha(1) end
+    end
     local strata=config.strataAndLevel or {}
-    cast:SetFrameStrata(strata.useCustomStrata and strata.frameStrata or ((frame.squancherKey=='player' or frame.squancherKey=='target') and 'HIGH' or 'LOW'))
-    cast:SetFrameLevel(strata.useCustomLevel and strata.frameLevel or 6)
+    local castStrata=strata.useCustomStrata and strata.frameStrata or frame:GetFrameStrata() or 'LOW'
+    local defaultLevel=math.max(frame.TextOverlay and frame.TextOverlay:GetFrameLevel() or 100,
+        frame.Power and frame.Power:GetFrameLevel() or 50)+10
+    local castLevel=strata.useCustomLevel and strata.frameLevel or defaultLevel
+    cast:SetFrameStrata(castStrata)
+    cast:SetFrameLevel(castLevel)
+    cast.backdrop:SetFrameLevel(math.max(0,castLevel-1))
+    cast.ClipFrame:SetFrameLevel(castLevel+1)
+    cast.RaisedElementParent:SetFrameLevel(castLevel+2)
+    cast.IconBackdrop:SetFrameLevel(math.max(0,castLevel-1))
+    if cast.IconBackdrop.sqEdge~=B then
+        cast.IconBackdrop:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=B})
+        cast.IconBackdrop.sqEdge=B
+    end
+    cast.IconBackdrop:SetBackdropBorderColor(0,0,0,1)
     cast:SetReverseFill(config.reverse or false);cast.timeToHold=config.timeToHold or 0
-    cast.Text:SetShown(not config.hideName);cast.Time:SetShown(not config.hideTime)
+    cast.isTransparent=UF.db.colors.transparentCastbar==true
+        or (config.customColor and config.customColor.enable and config.customColor.transparent==true) or false
+    cast.invertColors=UF.db.colors.invertCastBar==true
+        or (config.customColor and config.customColor.enable and config.customColor.invertColors==true) or false
+    local benik=UF.db.benikui.unitframes or {};local textures=benik.textures or {}
+    local texPath=cast.isTransparent and white
+        or UF:Texture(textures.enableCastbar and (textures.castbar or 'BuiFlat') or UF.db.statusbar)
+    if cast.sqBarTexture~=texPath then
+        cast:SetStatusBarTexture(texPath)
+        cast.sqBarTexture=texPath
+    end
+    local fill=cast:GetStatusBarTexture()
+    if fill then
+        cast.Shield:ClearAllPoints();cast.Shield:SetAllPoints(fill)
+        cast.SparkTexture:ClearAllPoints()
+        cast.SparkTexture:SetPoint('CENTER',fill,config.reverse and 'LEFT' or 'RIGHT',0,0)
+    end
+    setSize(cast.SparkTexture,14,math.max(12,barHeight*2.2))
+    cast.Spark=config.spark~=false and cast.SparkTexture or nil
+    if not cast.Spark then cast.SparkTexture:Hide() end
+    local hideName=config.hideName==true;local hideTime=config.hideTime==true
+    cast.Text:SetShown(not hideName);cast.Time:SetShown(not hideTime)
+    local autoFont=math.min(UF.db.fontSize or 11,math.max(8,math.floor(barHeight-3)))
     for _,entry in ipairs({{'Text','customTextFont'},{'Time','customTimeFont'}}) do
         local f=config[entry[2]] or {};local object=cast[entry[1]]
-        UF:ApplyFont(object,f.enable and f.font or UF.db.font,f.enable and f.fontSize or UF.db.fontSize,
+        UF:ApplyFont(object,f.enable and f.font or UF.db.font,f.enable and f.fontSize or autoFont,
             f.enable and f.fontStyle or UF.db.fontOutline)
+        object:SetTextColor(color(config.textColor,.95,.92,.86,1))
     end
-    cast.Text:ClearAllPoints();setPoint(cast.Text,'LEFT',cast,'LEFT',config.xOffsetText or 4,config.yOffsetText or 0)
-    cast.Time:ClearAllPoints();setPoint(cast.Time,'RIGHT',cast,'RIGHT',config.xOffsetTime or -4,config.yOffsetTime or 0)
-    setPoint(cast.Text,'RIGHT',cast.Time,'LEFT',-4,0)
-    cast.ButtonIcon:ClearAllPoints()
-    local iconSize=config.iconAttached and cast:GetHeight()+2*UF.BORDER or config.iconSize or cast:GetHeight()
-    setSize(cast.ButtonIcon,iconSize,iconSize)
-    if config.iconAttached and frame.ORIENTATION=='RIGHT' then setPoint(cast.ButtonIcon,'LEFT',cast,'RIGHT',0,0)
-    elseif config.iconAttached then setPoint(cast.ButtonIcon,'RIGHT',cast,'LEFT',0,0)
+    cast.Text:ClearAllPoints();cast.Time:ClearAllPoints()
+    setPoint(cast.Time,'RIGHT',cast,'RIGHT',config.xOffsetTime or -4,config.yOffsetTime or 0)
+    setPoint(cast.Text,'LEFT',cast,'LEFT',config.xOffsetText or 4,config.yOffsetText or 0)
+    if hideTime then setPoint(cast.Text,'RIGHT',cast,'RIGHT',-4,0)
+    else setPoint(cast.Text,'RIGHT',cast.Time,'LEFT',-4,0) end
+    cast.IconBackdrop:ClearAllPoints();cast.ButtonIcon:ClearAllPoints()
+    if attached then
+        local boxSize=barHeight+2*B
+        setSize(cast.IconBackdrop,boxSize,boxSize)
+        if right then setPoint(cast.IconBackdrop,'TOPLEFT',cast.backdrop,'TOPRIGHT',-B,0)
+        else setPoint(cast.IconBackdrop,'TOPRIGHT',cast.backdrop,'TOPLEFT',B,0) end
     else
+        local iconSize=math.max(4,numeric(config.iconSize,barHeight,4,200))
+        setSize(cast.IconBackdrop,iconSize+2*B,iconSize+2*B)
         local point=config.iconPosition or 'LEFT';local opposite={LEFT='RIGHT',RIGHT='LEFT',TOP='BOTTOM',BOTTOM='TOP'}
-        setPoint(cast.ButtonIcon,opposite[point] or 'RIGHT',config.iconAttachedTo=='Frame' and frame or cast,
+        setPoint(cast.IconBackdrop,opposite[point] or 'RIGHT',config.iconAttachedTo=='Frame' and frame or cast.backdrop,
             point,config.iconXOffset or 0,config.iconYOffset or 0)
     end
-    cast.Icon=config.icon~=false and cast.ButtonIcon or nil;cast.ButtonIcon:SetShown(config.icon~=false)
+    setPoint(cast.ButtonIcon,'TOPLEFT',cast.IconBackdrop,'TOPLEFT',B,-B)
+    setPoint(cast.ButtonIcon,'BOTTOMRIGHT',cast.IconBackdrop,'BOTTOMRIGHT',-B,B)
+    cast.Icon=showIcon and cast.ButtonIcon or nil
+    cast.IconBackdrop:SetShown(showIcon)
+    cast.ButtonIcon:SetShown(showIcon)
     cast.SafeZone=config.latency and frame.squancherKey=='player' and cast.LatencyTexture or nil
     cast.LatencyTexture:SetShown(cast.SafeZone~=nil)
-    setHeight(cast.Spark,cast:GetHeight());cast.isTransparent=UF.db.colors.transparentCastbar==true
+    if not cast.SafeZone then cast.LatencyTexture:SetWidth(0) end
     castColor(cast)
     element(frame,'Castbar',enabled(config))
     if not enabled(config) then cast:Hide() end

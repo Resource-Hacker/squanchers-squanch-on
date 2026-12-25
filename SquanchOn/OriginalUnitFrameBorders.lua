@@ -233,6 +233,7 @@ function Borders:RefreshIcons(frame)
     tintNeutralEdge(frame.Health and frame.Health.backdrop,true,frame)
     tintNeutralEdge(frame.Power and frame.Power.backdrop,true)
     tintNeutralEdge(frame.Castbar and frame.Castbar.backdrop,true)
+    tintNeutralEdge(frame.Castbar and frame.Castbar.IconBackdrop,true)
     local portrait = frame.Portrait
     tintNeutralEdge(portrait and portrait.backdrop,true,nil,true)
     local portrait3D = frame.Portrait3D
