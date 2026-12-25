@@ -6,6 +6,7 @@ local Options = ns.Options
 
 local DEFAULTS = {
     roleplayActive = true,
+    narrateSelfChat = true,
     lookingForGuild = false,
     guildDeclineStyle = 'firm',
     guildNote = '',
@@ -48,8 +49,8 @@ local function readSetting(key)
 end
 
 local function normalizeSetting(key, value)
-    if key == 'roleplayActive' or key == 'lookingForGuild' or key == 'trackPeople'
-        or key == 'readerChatButton' then
+    if key == 'roleplayActive' or key == 'narrateSelfChat' or key == 'lookingForGuild'
+        or key == 'trackPeople' or key == 'readerChatButton' then
         if value == nil then return DEFAULTS[key] end
         return value == true
     elseif key == 'guildDeclineStyle' then
@@ -120,6 +121,7 @@ function ns:GetRoleplaySettings()
     local friendMode = tostring(readSetting('friendAddMode') or DEFAULTS.friendAddMode)
     return {
         roleplayActive = readSetting('roleplayActive') ~= false,
+        narrateSelfChat = readSetting('narrateSelfChat') ~= false,
         lookingForGuild = readSetting('lookingForGuild') == true,
         guildDeclineStyle = tostring(readSetting('guildDeclineStyle') or DEFAULTS.guildDeclineStyle),
         guildNote = tostring(readSetting('guildNote') or ''),
@@ -174,6 +176,15 @@ Options:Add('roleplay', {
         order = 10,
         desc = 'Allows your companion to talk and roleplay in world chat or voice. You can also pause or resume by voice (e.g. "stop roleplaying" / "start roleplaying").',
         keywords = 'roleplay rp active pause resume mute companion voice chat',
+    }),
+    sparseOption('narrateSelfChat', {
+        type = 'toggle',
+        label = 'Narrate own chat while roleplaying',
+        section = 'Roleplay status',
+        order = 15,
+        desc = 'Voices your own messages (and companion in-game chat lines) in your character\'s voice whenever posted to enabled chat voice channels such as /say or /1 General while Roleplay active is on.',
+        keywords = 'narrate self chat voice say general roleplay speak own lines',
+        disabled = function() return readSetting('roleplayActive') == false end,
     }),
 
     sparseOption('lookingForGuild', {

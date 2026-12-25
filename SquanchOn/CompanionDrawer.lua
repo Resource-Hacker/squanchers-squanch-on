@@ -3873,6 +3873,7 @@ local CHAT_EVENT_LIST = {
     "CHAT_MSG_INSTANCE_CHAT",
     "CHAT_MSG_INSTANCE_CHAT_LEADER",
     "CHAT_MSG_WHISPER",
+    "CHAT_MSG_WHISPER_INFORM",
     "CHAT_MSG_GUILD",
     "CHAT_MSG_EMOTE",
 }
@@ -3889,6 +3890,7 @@ local CHAT_EVENT_KIND = {
     CHAT_MSG_INSTANCE_CHAT        = "instance",
     CHAT_MSG_INSTANCE_CHAT_LEADER = "instanceLead",
     CHAT_MSG_WHISPER              = "whisper",
+    CHAT_MSG_WHISPER_INFORM       = "whisper_out",
     CHAT_MSG_GUILD                = "guild",
     CHAT_MSG_EMOTE                = "emote",
 }
@@ -6308,6 +6310,18 @@ local function disableBlizzardChatTtsOnce()
     end
 end
 
+local function shouldNarrateSelfChat()
+    if type(ns.GetRoleplaySettings) == "function" then
+        local ok, rp = pcall(ns.GetRoleplaySettings, ns)
+        if ok and type(rp) == "table" then
+            if rp.roleplayActive == false then return false end
+            if rp.narrateSelfChat == false then return false end
+            return true
+        end
+    end
+    return true
+end
+
 local function handleIncomingChat(event, msg, author, language, _, _, _, _, channelNumber, _, _, _, guid)
     if not isVoiceEnabled() then return end
     local rawKind = CHAT_EVENT_KIND[event]
@@ -6318,7 +6332,8 @@ local function handleIncomingChat(event, msg, author, language, _, _, _, _, chan
         return
     end
 
-    local chanKey = rawKind
+    local isWhisperOut = (rawKind == "whisper_out")
+    local chanKey = isWhisperOut and "whisper" or rawKind
     if rawKind == "channel" then
         local num = safeNum(channelNumber)
         if num == 1 then
@@ -6344,27 +6359,48 @@ local function handleIncomingChat(event, msg, author, language, _, _, _, _, chan
     local first = string.sub(strippedPreview, 1, 1)
     if first == "!" or first == "/" then return end
 
+    local selfGuid = _G.UnitGUID and safeStr(_G.UnitGUID("player"))
+    local selfName = _G.UnitName and safeStr(_G.UnitName("player"))
     local cleanGuid = safeStr(guid)
     local speaker = shortSpeakerName(author)
-    if speaker == "" then return end
+    local channelTag = chanMeta.tag
+    local isSelf = false
 
-    -- Skip self-messages
-    local selfGuid = _G.UnitGUID and safeStr(_G.UnitGUID("player"))
-    if selfGuid and cleanGuid and cleanGuid == selfGuid then return end
-    local selfName = _G.UnitName and safeStr(_G.UnitName("player"))
-    if not cleanGuid and selfName and string.lower(speaker) == string.lower(selfName) then return end
+    if isWhisperOut then
+        isSelf = true
+        local recipient = speaker
+        speaker = (selfName and selfName ~= "") and selfName or "Player"
+        cleanGuid = selfGuid
+        if recipient ~= "" then
+            channelTag = "To " .. recipient
+        end
+    else
+        if speaker == "" then return end
+        isSelf = (selfGuid and cleanGuid and cleanGuid == selfGuid)
+            or (not cleanGuid and selfName and string.lower(speaker) == string.lower(selfName))
+    end
 
-    -- Skip session-muted speakers
-    local lowerSpeaker = string.lower(speaker)
-    if (cleanGuid and mutedSpeakers[cleanGuid]) or mutedSpeakers[lowerSpeaker] then
-        return
+    -- Self-messages narrate in the character's voice when Roleplay is active
+    -- and the channel is enabled for voice ingestion; otherwise skip them.
+    if isSelf then
+        if not shouldNarrateSelfChat() then return end
+        cacheUnitSpeaker("player")
+    else
+        -- Skip session-muted speakers
+        local lowerSpeaker = string.lower(speaker)
+        if (cleanGuid and mutedSpeakers[cleanGuid]) or mutedSpeakers[lowerSpeaker] then
+            return
+        end
     end
 
     local r, g, b, classFile, race, sex = resolveSpeakerMeta(cleanGuid, speaker, nil, chanMeta, nil)
-    local spoken, display = cleanPlayerChatText(rawStr, race, chanMeta.key, false)
+    local spoken, display = cleanPlayerChatText(rawStr, race, chanMeta.key, isSelf)
     if not spoken or not display then return end
 
-    local isSpatial = (type(bridge.onSpatialSpeak) == "function")
+    -- Player's own /say and /yell narrate directly through centered native voice
+    -- rather than distance-attenuated 3D spatial reverb.
+    local isSpatial = (not isSelf)
+        and (type(bridge.onSpatialSpeak) == "function")
         and (chanMeta.key == "say" or chanMeta.key == "yell")
     local hasNative = (not isSpatial) and (getNativeVoiceId() ~= nil)
     local voiceTag = (isSpatial or hasNative) and resolveVoiceTag(race, sex, speaker) or nil
@@ -6380,7 +6416,7 @@ local function handleIncomingChat(event, msg, author, language, _, _, _, _, chan
         speakText = (isSpatial or hasNative) and spoken or nil,
         nativeSpeak = (hasNative and spoken ~= ""),
         channelKey = chanMeta.key,
-        channelTag = chanMeta.tag,
+        channelTag = channelTag,
         priority = chanMeta.priority,
         r = r, g = g, b = b,
         chanR = chanMeta.r,
