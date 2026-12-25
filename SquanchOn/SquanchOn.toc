@@ -1,11 +1,11 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: Squancher's Squanch-On
 ## Notes: Reticle-centered mouselook, hold-to-open mouseover and a unified native interface.
 ## Author: Squancher and contributors
 ## Version: 1.1.0
 ## SavedVariables: SquanchOnDB
 ## AddonCompartmentFunc: SquanchOn_OnAddonCompartmentClick
-## OptionalDeps: Plater, DynamicCam, OpenMap
+## OptionalDeps: Plater, DynamicCam, OpenMap, Waybound_Map
 ## X-oUF: SquanchOnUF
 ## X-License: MIT; bundled and required components retain their own licenses
 ## X-Website: https://github.com/Resource-Hacker/squanchers-squanch-on
@@ -87,10 +87,12 @@ MapDrawer.lua
 CompanionMapPins.lua
 MeterDrawer.lua
 Bags.lua
+LootStream.lua
 OptionsWindow.lua
 options/General.lua
 options/Meter.lua
 options/Bags.lua
+options/Loot.lua
 options/Mouselook.lua
 options/Reticle.lua
 options/TargetRing.lua

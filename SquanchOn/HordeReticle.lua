@@ -155,7 +155,9 @@ end
 local function gcdInfo()
   -- Forever's own M33 GCD watcher uses 29515, other clients use 61304.
   local interface = _G.GetBuildInfo and tonumber((select(4, _G.GetBuildInfo())))
-  return cooldown(interface == 16001 and 29515 or 61304)
+  local isForever = (_G.WOW_PROJECT_ID ~= nil and _G.WOW_PROJECT_CAMELOT ~= nil and _G.WOW_PROJECT_ID == _G.WOW_PROJECT_CAMELOT)
+    or (interface ~= nil and interface >= 16000 and interface < 20000)
+  return cooldown(isForever and 29515 or 61304)
 end
 local function usableKillShot()
   local usable

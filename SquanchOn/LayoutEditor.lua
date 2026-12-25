@@ -757,6 +757,7 @@ local function relayout()
         function() if ns.LayoutWindows then ns.LayoutWindows:Register() end end,
         function() if ns.SocialDrawer and ns.SocialDrawer.initialized then ns.SocialDrawer:Queue() end end,
         function() if ns.TooltipSkin and ns.db then ns.TooltipSkin:Refresh() end end,
+        function() if ns.LootStream and ns.LootStream.ApplyLayout then ns.LootStream:ApplyLayout() end end,
         function() if skin and skin.RepaintRaised then skin:RepaintRaised() end end,
         function()
             if not frames or not frames.Initialized then return end

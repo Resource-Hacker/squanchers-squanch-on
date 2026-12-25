@@ -1010,10 +1010,14 @@ function addon:GetCameraSwivelRadians()
 end
 -- heading: degrees, where the view is taken to point.
 local function gaugeBegin(heading)
+  if gauge.blocked then return false end
   local saved = gauge.saved           -- set anew while one is up: what was there before stays noted
   local ok, set = pcall(function()
     local track, map = C_SuperTrack, C_Map
     if not (track and map and C_Navigation and C_Navigation.GetFrame and UiMapPoint) then return false end
+    -- Patch 1.60.2+ restricts C_Navigation globally: probe before touching the user waypoint.
+    local okNav = pcall(C_Navigation.GetFrame)
+    if not okNav then gauge.blocked = true; return false end
     if track.IsSuperTrackingCorpse and track.IsSuperTrackingCorpse() then return false end
     local north, west = position("player")
     local id = map.GetBestMapForUnit("player")
@@ -1046,16 +1050,16 @@ end
 local function gaugeRead(zoom, facing)
   local navigation = C_Navigation
   local frame = navigation.GetFrame()
-  if not frame or navigation.HasValidScreenPosition() == false or navigation.WasClampedToScreen() then return end
+  if not frame or secret(frame) or navigation.HasValidScreenPosition() == false or navigation.WasClampedToScreen() then return end
   local north, west = position("player")
   if not north then return end
   local heading = rad(facing)
   north, west = gauge.north - north - PIVOT * cos(heading), gauge.west - west - PIVOT * sin(heading)
   local distance = sqrt(north * north + west * west)
   local yards = navigation.GetDistance()
-  if not yards or abs(yards - distance) > max(3, distance * 0.05) then return end   -- still what was tracked before
+  if not yards or secret(yards) or type(yards) ~= "number" or abs(yards - distance) > max(3, distance * 0.05) then return end   -- still what was tracked before
   local x = frame:GetCenter()
-  if not x then return end
+  if not x or secret(x) or type(x) ~= "number" then return end
   local scale = WorldFrame:GetEffectiveScale()
   -- Units per unit of tangent. Flips of known size at seven fields of view
   -- gave a vertical angle of 0.6263 x cameraFov + 0.52 degrees.
@@ -1391,19 +1395,29 @@ local function stepCarry(zoom, elapsed)
       setCVar("SoftTargetEnemyArc", 2)
     end
     if not gauge.saved then
-      if (carry.retry or 0) <= GetTime() then
+      if not gauge.blocked and (carry.retry or 0) <= GetTime() then
         if gaugeBegin(facing + conv.applied + (carry.psi or 0)) then carry.blind = 0
         else carry.retry, conv.handed = GetTime() + 1, "no waypoint can be set here: the view swings back" end
       end
     else
       local ok, value, right = pcall(gaugeRead, zoom, carry.facing or facing)
       if ok and value then
-        psi, carry.blind = value, 0
+        psi, carry.blind, gauge.rearms = value, 0, 0
         -- The view has turned far from the waypoint: a new one, along the view, for the next frames.
         if abs(right) > 25 then gaugeBegin(facing + conv.applied + psi) end
       else
         carry.blind = (carry.blind or 0) + 1
-        if carry.blind > 8 then gaugeBegin(facing + conv.applied + (carry.psi or 0)); carry.blind = 0 end
+        if carry.blind > 8 then
+          gauge.rearms = (gauge.rearms or 0) + 1
+          if gauge.rearms >= 2 then
+            gauge.blocked = true
+            gaugeEnd()
+            conv.handed = "navigation gauge unavailable on this client: the view swings back"
+          else
+            gaugeBegin(facing + conv.applied + (carry.psi or 0))
+          end
+          carry.blind = 0
+        end
       end
     end
   end

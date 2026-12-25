@@ -56,6 +56,232 @@ local function syncOpenMapHold(held)
     end
 end
 
+local function wayboundX()
+    local x = _G.WBMT_X
+    return type(x) == 'table' and x or nil
+end
+
+local function wayboundActive()
+    local x = wayboundX()
+    local q = x and x.WIN
+    if not (x and q and x.docked and x.frame and x.frame:IsShown()) then return false end
+    if type(q.Active) == 'function' then
+        local ok, on = pcall(q.Active)
+        if not (ok and on == true) then return false end
+    end
+    return true
+end
+
+local function wayboundMapOwned(map)
+    map = map or _G.WorldMapFrame
+    if not (map and map == _G.WorldMapFrame and enabled()) then return false end
+    if map.IsMaximized and map:IsMaximized() then return false end
+    return true
+end
+
+local function syncWayboundChrome(hide)
+    local map = _G.WorldMapFrame
+    local x = wayboundX()
+    local q = x and x.WIN
+    if not (map and x and q) then return end
+    if hide then
+        if q.handle and q.handle.Hide then q.handle:Hide() end
+        if q.gripL and q.gripL.Hide then q.gripL:Hide() end
+        if q.gripR and q.gripR.Hide then q.gripR:Hide() end
+        if map.GetChildren then
+            for i = 1, map:GetNumChildren() do
+                local c = select(i, map:GetChildren())
+                if c and c.wbOwn then
+                    if not c._sqWbChromeHooked and c.HookScript then
+                        c._sqWbChromeHooked = true
+                        c:HookScript('OnShow', function(self)
+                            if wayboundMapOwned(_G.WorldMapFrame) then self:Hide() end
+                        end)
+                    end
+                    c:Hide()
+                end
+            end
+        end
+        if type(q._sqOrigQlEcht) == 'function' then
+            pcall(q._sqOrigQlEcht, false)
+        elseif type(q.QlEcht) == 'function' then
+            pcall(q.QlEcht, false)
+        end
+    else
+        if type(q._sqOrigUpdateGrip) == 'function' then
+            pcall(q._sqOrigUpdateGrip)
+        end
+        if type(x._sqOrigBlizzBack) == 'function' then
+            pcall(x._sqOrigBlizzBack)
+        end
+    end
+end
+
+local function syncWayboundDocked(map)
+    map = map or _G.WorldMapFrame
+    local x = wayboundX()
+    local q = x and x.WIN
+    local wbFrame = x and x.frame
+    if not (map and x and q and wbFrame and x.docked) then return end
+    if not wayboundMapOwned(map) then return end
+    if InCombatLockdown() and wbFrame:IsProtected() then Drawer.pending = true; return end
+    local s = map:GetScale()
+    if type(s) ~= 'number' or s <= 0 then s = 1 end
+    local kk = (type(q.UiK) == 'function' and select(2, pcall(q.UiK, map))) or 1
+    if type(kk) ~= 'number' or kk <= 0 then kk = 1 end
+    local targetScale = kk / s
+    if math.abs((wbFrame:GetScale() or 1) - targetScale) > 0.0005 then
+        wbFrame:SetScale(targetScale)
+    end
+    local topOff = (ns.CompanionReader ~= nil) and 35 or (tonumber(q.TOP) or 24)
+    wbFrame:ClearAllPoints()
+    wbFrame:SetPoint('TOPLEFT', map, 'TOPLEFT', 2 * s / kk, -topOff * s / kk)
+    wbFrame:SetPoint('BOTTOMRIGHT', map.ScrollContainer or map, 'BOTTOMRIGHT', 0, 0)
+    if type(q.Inner) == 'function' then
+        local barH = tonumber(x.BAR_H) or 34
+        local insetH = (x.LOOK and x.LOOK.nav) and 3 or 0
+        pcall(q.Inner, 0, 0, barH + insetH, 0, 0)
+    end
+    local bf = map.BorderFrame
+    if bf and bf.SetFrameStrata and not (InCombatLockdown() and bf:IsProtected()) then
+        local mapStrata = (map.GetFrameStrata and map:GetFrameStrata()) or 'HIGH'
+        if bf:GetFrameStrata() ~= mapStrata then
+            pcall(bf.SetFrameStrata, bf, mapStrata)
+        end
+    end
+    syncWayboundChrome(true)
+    if x.LEISTE and type(x.LEISTE.layout) == 'function' then pcall(x.LEISTE.layout) end
+    if type(x.MapDirty) == 'function' then pcall(x.MapDirty) end
+    if ns.CompanionReader and type(ns.CompanionReader.SyncStrata) == 'function' then
+        pcall(ns.CompanionReader.SyncStrata, ns.CompanionReader)
+    end
+end
+
+local function installWayboundBridge()
+    local x = wayboundX()
+    local q = x and x.WIN
+    if not (x and q) or q._sqMapDrawerBridged then return end
+    q._sqMapDrawerBridged = true
+
+    if type(q.PlaceWindow) == 'function' then
+        local origPlace = q.PlaceWindow
+        q._sqOrigPlaceWindow = origPlace
+        q.PlaceWindow = function(map, ...)
+            if wayboundMapOwned(map) then
+                if not (InCombatLockdown() and map.IsProtected and map:IsProtected()) then
+                    local bw, bh = 702, 534
+                    if type(q.BlizzSize) == 'function' then
+                        local okB, w0, h0 = pcall(q.BlizzSize, map)
+                        if okB and type(w0) == 'number' and type(h0) == 'number' and w0 > 0 and h0 > 0 then
+                            bw, bh = w0, h0
+                        end
+                    end
+                    if math.abs((map:GetWidth() or 0) - bw) > 0.5 or math.abs((map:GetHeight() or 0) - bh) > 0.5 then
+                        map:SetSize(bw, bh)
+                    end
+                end
+                if Drawer.ready and map:IsShown() then
+                    Drawer:Fit()
+                end
+                return
+            end
+            return origPlace(map, ...)
+        end
+    end
+
+    if type(q.ApplyCVars) == 'function' then
+        local origCVars = q.ApplyCVars
+        q.ApplyCVars = function(...)
+            local ret = origCVars(...)
+            if enabled() and Drawer.ready then
+                Drawer:KeepWindowed()
+            elseif enabled() and not InCombatLockdown() and SetCVar and GetCVarBool and GetCVarBool('questLogOpen') then
+                pcall(SetCVar, 'questLogOpen', '0')
+            end
+            return ret
+        end
+    end
+
+    if type(q.Dock) == 'function' then
+        local origDock = q.Dock
+        q._sqOrigDock = origDock
+        q.Dock = function(...)
+            local ret = origDock(...)
+            local map = _G.WorldMapFrame
+            if wayboundMapOwned(map) then
+                syncWayboundDocked(map)
+                if Drawer.ready then
+                    Drawer:QueueCloser()
+                end
+                if ns.CompanionMapPins and type(ns.CompanionMapPins.Refresh) == 'function' then
+                    pcall(ns.CompanionMapPins.Refresh, ns.CompanionMapPins)
+                end
+            else
+                syncWayboundChrome(false)
+            end
+            return ret
+        end
+    end
+
+    if type(q.UpdateGrip) == 'function' then
+        local origGrip = q.UpdateGrip
+        q._sqOrigUpdateGrip = origGrip
+        q.UpdateGrip = function(...)
+            local ret = origGrip(...)
+            if wayboundMapOwned(_G.WorldMapFrame) then
+                syncWayboundChrome(true)
+            end
+            return ret
+        end
+    end
+
+    if type(q.QlEcht) == 'function' then
+        local origQl = q.QlEcht
+        q._sqOrigQlEcht = origQl
+        q.QlEcht = function(on, ...)
+            if on and wayboundMapOwned(_G.WorldMapFrame) then
+                return origQl(false, ...)
+            end
+            return origQl(on, ...)
+        end
+    end
+
+    if type(x.BorderStrata) == 'function' then
+        local origBorder = x.BorderStrata
+        x.BorderStrata = function(strata, ...)
+            if wayboundMapOwned(_G.WorldMapFrame) then
+                local map = _G.WorldMapFrame
+                strata = (map and map.GetFrameStrata and map:GetFrameStrata()) or 'HIGH'
+            end
+            return origBorder(strata, ...)
+        end
+    end
+
+    if type(x.BlizzBack) == 'function' then
+        local origBack = x.BlizzBack
+        x._sqOrigBlizzBack = origBack
+        x.BlizzBack = function(...)
+            local ret = origBack(...)
+            if wayboundMapOwned(_G.WorldMapFrame) then
+                syncWayboundChrome(true)
+            end
+            return ret
+        end
+    end
+
+    if x.frame and x.frame.HookScript then
+        x.frame:HookScript('OnShow', function()
+            if wayboundMapOwned(_G.WorldMapFrame) then
+                syncWayboundDocked(_G.WorldMapFrame)
+                if Drawer.ready then Drawer:QueueCloser() end
+            end
+        end)
+        x.frame:HookScript('OnHide', function()
+            if Drawer.ready then Drawer:QueueCloser() end
+        end)
+    end
+end
+
 function Drawer:Owns(frame)
     return self.ready and frame ~= nil and frame == WorldMapFrame and enabled() or false
 end
@@ -92,6 +318,7 @@ local function place(self)
     local map, drawer = WorldMapFrame, ns.QuestDrawer.frame
     if map:IsMaximized() then
         syncOpenMapHold(false)
+        syncWayboundChrome(false)
         -- Blizzard sizes the full-screen map from UIParent at the panel's own scale.
         if math.abs(map:GetScale() - 1) > .0005 then map:SetScale(1) end
         return
@@ -141,6 +368,9 @@ local function place(self)
         or math.abs((curY or 0) - yOff) > .05 then
         map:ClearAllPoints()
         map:SetPoint(point, drawer, relativePoint, xOff, yOff)
+    end
+    if wayboundActive() then
+        syncWayboundDocked(map)
     end
 end
 
@@ -294,7 +524,7 @@ watcher:SetScript('OnUpdate', function(frame, elapsed)
     end
 end)
 function Drawer:WatchTerrain()
-    if openMapStitched() then
+    if openMapStitched() or wayboundActive() then
         watcher:Hide()
         return
     end
@@ -377,6 +607,7 @@ function Drawer:Initialize()
     if toggle then toggle:HookScript('OnShow', hideToggle) end
     self.ready = true
     syncOpenMapHold(enabled())
+    installWayboundBridge()
     if toggle then hideToggle() end
     self:KeepWindowed()
     return true
@@ -501,6 +732,11 @@ events:SetScript('OnEvent', function(_, event, arg1)
     if event == 'ADDON_LOADED' then
         if arg1 == 'OpenMap' and Drawer.ready then
             syncOpenMapHold(enabled() and not (WorldMapFrame and WorldMapFrame:IsMaximized()))
+        elseif arg1 == 'Waybound_Map' then
+            installWayboundBridge()
+            if Drawer.ready and WorldMapFrame and WorldMapFrame:IsShown() then
+                Drawer:Fit()
+            end
         end
         return
     end
@@ -514,3 +750,5 @@ events:SetScript('OnEvent', function(_, event, arg1)
     Drawer:SyncArrow()
     Drawer:QueueCloser()
 end)
+
+installWayboundBridge()

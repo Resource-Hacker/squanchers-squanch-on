@@ -48,6 +48,11 @@ local State = {
     hookedCanvas = nil,
     hookedOpenMap = false,
     openMapCbOwner = {},
+    hookedWaybound = false,
+    usingWaybound = false,
+    lastWbCx = nil,
+    lastWbCy = nil,
+    lastWbS = nil,
     fallbackZoneCache = nil,
     routeBeamOuter = nil,
     routeBeamInner = nil,
@@ -300,6 +305,58 @@ function H.openMapStitched()
     return false
 end
 
+function H.wayboundX()
+    local x = _G.WBMT_X
+    if type(x) == "table" and x.vp and x.frame and type(x.V) == "table" then
+        return x
+    end
+    return nil
+end
+
+function H.wayboundActive()
+    local x = H.wayboundX()
+    if not (x and x.docked and x.frame:IsShown() and x.vp:IsShown()) then
+        return false
+    end
+    local q = x.WIN
+    if q and type(q.Active) == "function" then
+        local ok, on = pcall(q.Active)
+        if not (ok and on == true) then return false end
+    end
+    if not H.safeNum(x.V.s) or x.V.s <= 0 then
+        return false
+    end
+    return true
+end
+
+function H.wayboundInCity()
+    local x = H.wayboundX()
+    return x and type(x.STADT) == "table" and x.STADT.state == "stadt" or false
+end
+
+function H.wayboundMapToPx(destMapId, nx, ny)
+    local x = H.wayboundX()
+    if not (x and destMapId and nx and ny) then return nil, nil end
+    local fn = (type(x.L) == "table" and type(x.L.ToPx) == "function" and x.L.ToPx)
+        or (type(x.MapToPx) == "function" and x.MapToPx)
+    if not fn then return nil, nil end
+    local ok, px, py = pcall(fn, destMapId, nx, ny)
+    px, py = ok and H.safeNum(px) or nil, ok and H.safeNum(py) or nil
+    if px and py then return px, py end
+    return nil, nil
+end
+
+function H.wayboundPxToViewport(px, py, vw, vh)
+    local x = H.wayboundX()
+    if not (x and px and py and vw and vh and vw > 1 and vh > 1) then
+        return nil, nil
+    end
+    local v = x.V
+    local cx, cy, s = H.safeNum(v.cx), H.safeNum(v.cy), H.safeNum(v.s)
+    if not (cx and cy and s and s > 0) then return nil, nil end
+    return (px - cx) * s + vw * 0.5, (py - cy) * s + vh * 0.5
+end
+
 function H.projectToViewedMap(destMapId, nx, ny, viewedMapId)
     if not (destMapId and viewedMapId and nx and ny) then
         return nil, nil, false
@@ -365,6 +422,21 @@ function H.projectToViewedMap(destMapId, nx, ny, viewedMapId)
 end
 
 function H.getPlayerOnViewedMap(viewedMapId)
+    if State.usingWaybound and H.wayboundActive() and not H.wayboundInCity() then
+        local x = H.wayboundX()
+        if x and type(x.PlayerPx) == "function" and State.lastCanvasW > 1 and State.lastCanvasH > 1 then
+            local ok, px, py = pcall(x.PlayerPx)
+            px, py = ok and H.safeNum(px) or nil, ok and H.safeNum(py) or nil
+            if px and py then
+                local vx, vy = H.wayboundPxToViewport(px, py, State.lastCanvasW, State.lastCanvasH)
+                if vx and vy then
+                    return vx / State.lastCanvasW, vy / State.lastCanvasH
+                end
+            end
+        end
+        return nil, nil
+    end
+
     local mapApi = _G.C_Map
     if not (mapApi and viewedMapId and type(mapApi.GetPlayerMapPosition) == "function") then
         return nil, nil
@@ -457,19 +529,27 @@ end
 -- ---------------------------------------------------------------------------
 
 function H.getMapCanvas(map)
-    if not map then return nil end
+    if H.wayboundActive() then
+        local x = H.wayboundX()
+        if x and x.vp then return x.vp, true end
+    end
+    if not map then return nil, false end
     if type(map.GetCanvas) == "function" then
         local ok, canvas = pcall(map.GetCanvas, map)
-        if ok and canvas then return canvas end
+        if ok and canvas then return canvas, false end
     end
     if map.ScrollContainer and map.ScrollContainer.Child then
-        return map.ScrollContainer.Child
+        return map.ScrollContainer.Child, false
     end
-    return nil
+    return nil, false
 end
 
-function H.computeOverlayFrameLevel(map, canvas)
+function H.computeOverlayFrameLevel(map, canvas, isWaybound)
     local canvasLevel = (canvas and canvas.GetFrameLevel and H.safeNum(canvas:GetFrameLevel())) or 10
+    if isWaybound then
+        -- Waybound renders Fremdmarker at +33, player arrow at +58, hint text at +60.
+        return canvasLevel + 62
+    end
     local desired = math.max(canvasLevel + 260, 2350)
 
     -- Read Blizzard's waypoint pin level if available (pure read, no mutation)
@@ -522,7 +602,10 @@ function H.computeOverlayFrameLevel(map, canvas)
     return math.max(canvasLevel + 20, math.floor(desired))
 end
 
-function H.computeInvScale(map, canvas)
+function H.computeInvScale(map, canvas, isWaybound)
+    if isWaybound then
+        return 1.0
+    end
     local canvasScale = nil
     local uiParent = _G.UIParent
     if canvas and canvas.GetEffectiveScale and uiParent and uiParent.GetEffectiveScale then
@@ -550,8 +633,8 @@ end
 
 function H.ensureOverlay()
     local map = _G.WorldMapFrame
-    local canvas = H.getMapCanvas(map)
-    if not (map and canvas) then return nil, nil, nil end
+    local canvas, isWaybound = H.getMapCanvas(map)
+    if not (map and canvas) then return nil, nil, nil, false end
 
     if not State.overlay then
         local overlay = CreateFrame("Frame", nil, canvas)
@@ -570,10 +653,11 @@ function H.ensureOverlay()
         State.overlayCanvas = canvas
     end
 
-    local lvl = H.computeOverlayFrameLevel(map, canvas)
+    local lvl = H.computeOverlayFrameLevel(map, canvas, isWaybound)
     State.overlayLevel = lvl
+    State.usingWaybound = isWaybound and true or false
     State.overlay:SetFrameLevel(lvl)
-    return State.overlay, map, canvas
+    return State.overlay, map, canvas, isWaybound
 end
 
 -- ---------------------------------------------------------------------------
@@ -1068,6 +1152,21 @@ function H.createPin(overlay, poolIndex)
         local idx = self.optionIndex
         if not idx then return end
         if button == "RightButton" then
+            if State.usingWaybound and H.wayboundActive() and self.wbPx and self.wbPy then
+                local x = H.wayboundX()
+                if x and type(x.GlideTo) == "function" then
+                    local lmin, lmax = -8, 0
+                    if type(x.ZoomLimits) == "function" then
+                        local okZ, z0, z1 = pcall(x.ZoomLimits)
+                        if okZ and H.safeNum(z0) and H.safeNum(z1) then lmin, lmax = z0, z1 end
+                    end
+                    local curLz = H.safeNum(x.V.lz) or lmin
+                    local targetLz = math.max(curLz, lmin + (lmax - lmin) * 0.58)
+                    H.hidePinTooltip(self)
+                    pcall(x.GlideTo, self.wbPx, self.wbPy, targetLz)
+                    return
+                end
+            end
             local map = _G.WorldMapFrame
             if self.destMapId and self.destMapId ~= State.viewedMapId
                 and map and map:IsShown()
@@ -1108,33 +1207,93 @@ function H.onOverlayUpdate(_, elapsed)
         return
     end
 
+    local wbActive = H.wayboundActive()
+    if wbActive ~= State.usingWaybound then
+        H.scheduleRefresh()
+        return
+    end
+
     local dt = H.clamp(H.safeNum(elapsed) or 0, 0, 0.12)
     State.animTime = State.animTime + dt
 
     local w = H.safeNum(canvas:GetWidth()) or 0
     local h = H.safeNum(canvas:GetHeight()) or 0
-    local invScale = H.computeInvScale(map, canvas)
-    local geomChanged = (math.abs(invScale - State.lastInvScale) > 0.002)
-        or (math.abs(w - State.lastCanvasW) > 0.5)
-        or (math.abs(h - State.lastCanvasH) > 0.5)
+    local invScale = H.computeInvScale(map, canvas, State.usingWaybound)
 
-    if geomChanged and w > 1 and h > 1 then
-        State.lastInvScale = invScale
-        State.lastCanvasW = w
-        State.lastCanvasH = h
-        for i = 1, State.activeCount do
-            local pin = State.activePins[i]
-            pin.mapX = pin.projX * w
-            pin.mapY = pin.projY * h
-            H.positionPin(pin, false)
+    if State.usingWaybound then
+        local x = H.wayboundX()
+        if not x or H.wayboundInCity() then
+            for i = 1, State.activeCount do
+                State.activePins[i]:Hide()
+            end
+            H.hideRoute()
+            return
         end
-        if State.hoveredIndex then
-            H.updateRouteLine()
+        local v = x.V
+        local cx, cy, s = H.safeNum(v.cx), H.safeNum(v.cy), H.safeNum(v.s)
+        local viewChanged = (cx ~= State.lastWbCx)
+            or (cy ~= State.lastWbCy)
+            or (s ~= State.lastWbS)
+            or (math.abs(w - State.lastCanvasW) > 0.5)
+            or (math.abs(h - State.lastCanvasH) > 0.5)
+            or (math.abs(invScale - State.lastInvScale) > 0.002)
+
+        if viewChanged and cx and cy and s and s > 0 and w > 1 and h > 1 then
+            State.lastWbCx = cx
+            State.lastWbCy = cy
+            State.lastWbS = s
+            State.lastCanvasW = w
+            State.lastCanvasH = h
+            State.lastInvScale = invScale
+            local pad = 36
+            for i = 1, State.activeCount do
+                local pin = State.activePins[i]
+                if pin.wbPx and pin.wbPy then
+                    local vx = (pin.wbPx - cx) * s + w * 0.5
+                    local vy = (pin.wbPy - cy) * s + h * 0.5
+                    pin.mapX = vx
+                    pin.mapY = vy
+                    pin.projX = vx / w
+                    pin.projY = vy / h
+                    local inside = (vx >= -pad and vx <= w + pad and vy >= -pad and vy <= h + pad)
+                    if inside then
+                        H.positionPin(pin, false)
+                        if not pin:IsShown() then pin:Show() end
+                    else
+                        if pin:IsShown() then pin:Hide() end
+                    end
+                end
+            end
+            if State.hoveredIndex then
+                H.updateRouteLine()
+            end
+        end
+    else
+        local geomChanged = (math.abs(invScale - State.lastInvScale) > 0.002)
+            or (math.abs(w - State.lastCanvasW) > 0.5)
+            or (math.abs(h - State.lastCanvasH) > 0.5)
+
+        if geomChanged and w > 1 and h > 1 then
+            State.lastInvScale = invScale
+            State.lastCanvasW = w
+            State.lastCanvasH = h
+            for i = 1, State.activeCount do
+                local pin = State.activePins[i]
+                pin.mapX = pin.projX * w
+                pin.mapY = pin.projY * h
+                H.positionPin(pin, false)
+            end
+            if State.hoveredIndex then
+                H.updateRouteLine()
+            end
         end
     end
 
     for i = 1, State.activeCount do
-        H.animatePinPulse(State.activePins[i], State.animTime)
+        local pin = State.activePins[i]
+        if pin:IsShown() then
+            H.animatePinPulse(pin, State.animTime)
+        end
     end
 
     if State.hoveredIndex then
@@ -1252,6 +1411,18 @@ function H.ensureMapHooks()
             pcall(om.RegisterCallback, State.openMapCbOwner, "OpenMap_Showing", onOpenMapChange)
         end
     end
+
+    if not State.hookedWaybound then
+        local wb = H.wayboundX()
+        if wb and wb.frame and wb.frame.HookScript then
+            State.hookedWaybound = true
+            wb.frame:HookScript("OnShow", H.scheduleRefresh)
+            wb.frame:HookScript("OnHide", H.scheduleRefresh)
+            if wb.vp and wb.vp.HookScript then
+                wb.vp:HookScript("OnSizeChanged", H.scheduleRefresh)
+            end
+        end
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1367,14 +1538,14 @@ function Pins:Refresh()
         return
     end
 
-    local overlay, _, canvas = H.ensureOverlay()
+    local overlay, _, canvas, isWaybound = H.ensureOverlay()
     if not (overlay and canvas) then
         return
     end
 
     local okMapId, viewedMapId = pcall(map.GetMapID, map)
     viewedMapId = okMapId and H.safeNum(viewedMapId)
-    if not viewedMapId then
+    if not viewedMapId and not isWaybound then
         H.hideRoute()
         for i = 1, #State.pins do
             State.pins[i]:Hide()
@@ -1394,13 +1565,22 @@ function Pins:Refresh()
         return
     end
     State.sizeRetries = 0
-    State.viewedMapId = viewedMapId
+    State.viewedMapId = viewedMapId or 947
     State.lastCanvasW = canvasW
     State.lastCanvasH = canvasH
-    State.lastInvScale = H.computeInvScale(map, canvas)
+    State.lastInvScale = H.computeInvScale(map, canvas, isWaybound)
+    if isWaybound then
+        local wb = H.wayboundX()
+        State.lastWbCx = wb and H.safeNum(wb.V.cx) or nil
+        State.lastWbCy = wb and H.safeNum(wb.V.cy) or nil
+        State.lastWbS = wb and H.safeNum(wb.V.s) or nil
+    else
+        State.lastWbCx, State.lastWbCy, State.lastWbS = nil, nil, nil
+    end
 
     local used = 0
     local hoveredStillPresent = false
+    local wbCity = isWaybound and H.wayboundInCity() or false
 
     for i = 1, #options do
         if used >= CONST.MAX_PINS then break end
@@ -1411,7 +1591,21 @@ function Pins:Refresh()
             if nx and ny then
                 local destMapId = H.resolveDestMapId(wp)
                 if destMapId then
-                    local projX, projY, isExactZone = H.projectToViewedMap(destMapId, nx, ny, viewedMapId)
+                    local projX, projY, isExactZone, wbPx, wbPy, visibleOnCanvas
+                    if isWaybound then
+                        wbPx, wbPy = H.wayboundMapToPx(destMapId, nx, ny)
+                        if wbPx and wbPy then
+                            local vx, vy = H.wayboundPxToViewport(wbPx, wbPy, canvasW, canvasH)
+                            if vx and vy then
+                                projX, projY = vx / canvasW, vy / canvasH
+                                isExactZone = (destMapId == viewedMapId)
+                                visibleOnCanvas = (not wbCity) and (vx >= -36 and vx <= canvasW + 36 and vy >= -36 and vy <= canvasH + 36)
+                            end
+                        end
+                    else
+                        projX, projY, isExactZone = H.projectToViewedMap(destMapId, nx, ny, viewedMapId)
+                        visibleOnCanvas = true
+                    end
                     if projX and projY then
                         used = used + 1
                         local pin = State.pins[used]
@@ -1449,6 +1643,8 @@ function Pins:Refresh()
                         pin.rawNy = ny
                         pin.dispX = dispX
                         pin.dispY = dispY
+                        pin.wbPx = wbPx
+                        pin.wbPy = wbPy
                         pin.projX = projX
                         pin.projY = projY
                         pin.mapX = projX * canvasW
@@ -1473,7 +1669,11 @@ function Pins:Refresh()
 
                         State.activePins[used] = pin
                         H.updatePinVisualState(pin, State.animTime, true)
-                        pin:Show()
+                        if visibleOnCanvas then
+                            pin:Show()
+                        else
+                            pin:Hide()
+                        end
                     end
                 end
             end
@@ -1534,6 +1734,29 @@ function Pins:PreviewOptionOnMap(idx)
         return false
     end
 
+    -- When Waybound Map is active, smoothly glide its 3D camera to the option.
+    if H.wayboundActive() then
+        local wb = H.wayboundX()
+        local nx, ny = H.normalizeCoords(targetOpt.waypoint.x, targetOpt.waypoint.y)
+        if wb and nx and ny and type(wb.GlideTo) == "function" then
+            local px, py = H.wayboundMapToPx(destMapId, nx, ny)
+            if px and py then
+                local lmin, lmax = -8, 0
+                if type(wb.ZoomLimits) == "function" then
+                    local okZ, z0, z1 = pcall(wb.ZoomLimits)
+                    if okZ and H.safeNum(z0) and H.safeNum(z1) then lmin, lmax = z0, z1 end
+                end
+                local curLz = H.safeNum(wb.V.lz) or lmin
+                local targetLz = math.max(curLz, lmin + (lmax - lmin) * 0.58)
+                local okG = pcall(wb.GlideTo, px, py, targetLz)
+                if okG then
+                    H.scheduleRefresh()
+                    return true
+                end
+            end
+        end
+    end
+
     -- When OpenMap is showing its stitched map, smoothly glide the camera to
     -- the option's world position instead of snapping Blizzard's zone map.
     local om = H.openMapAPI()
@@ -1577,7 +1800,7 @@ pcall(events.RegisterEvent, events, "USER_WAYPOINT_UPDATED")
 
 events:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
-        if arg1 == "OpenMap" then
+        if arg1 == "OpenMap" or arg1 == "Waybound_Map" then
             H.ensureMapHooks()
             if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
                 H.scheduleRefresh()

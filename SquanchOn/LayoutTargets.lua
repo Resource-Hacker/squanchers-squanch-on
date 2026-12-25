@@ -217,6 +217,8 @@ function Targets:Register()
         register(id, label, function() return _G[name] end, 'scale',
             function() if ns.UnitFrames and ns.UnitFrames.PlacePlayerBars then ns.UnitFrames:PlacePlayerBars() end end, 60)
     end
+    register('loot_stream', 'Loot stream', function() return ns.LootStream and ns.LootStream.frame end, 'scale',
+        function() if ns.LootStream and ns.LootStream.ApplyLayout then ns.LootStream:ApplyLayout() end end, 140)
     centerOwnerBars()
     if ObjectiveTrackerFrame and ObjectiveTrackerFrame.ApplySystemAnchor and not self.trackerHooked then
         self.trackerHooked = true
