@@ -20,7 +20,7 @@ local VOICE_LINE_SOUND_ID = 4192839
 local UTTERANCE_FORGET_TTL = 60.0
 local SAID_COLOR = "|cfff4f1ea"
 local UPCOMING_COLOR = "|cff8d8a84"
-local PROMPT_CLICK_GUARD = 2.0
+local PROMPT_CLICK_GUARD = 15.0
 local VOICE_GAP_PLAIN = 4
 local VOICE_GAP_TITLEPLATE = 18
 local WAVE_PHASES = { 0.0, 2.1, 4.2 }
@@ -1647,6 +1647,13 @@ function ns:SetCompanionVoiceState(state, ttl, immediate)
             M.pauseVoicesForCompanion({ watchdogSec = 25.0 })
         end
     elseif norm == "idle" or norm == "answered" then
+        promptLockUntil = 0
+        if companionFrame and companionFrame.thinking then
+            companionFrame.thinking = false
+            for i = 1, MAX_OPTIONS do
+                if optionCards[i] then optionCards[i]:SetAlpha(1) end
+            end
+        end
         local speechActive = (companionSpeech.active == true)
             or (companionSpeech.awaitingNativeStart == true)
             or (companionSpeech.awaitingSegmentStart == true)
@@ -2413,18 +2420,30 @@ local function onOptionClicked(card)
         return
     end
 
-    -- Prompt / follow-up action (2s double-click guard)
+    -- Prompt / follow-up action (block repeats while in flight)
     local now = nowMono()
-    if now < promptLockUntil then return end
+    if (companionFrame and companionFrame.thinking) or now < promptLockUntil then return end
     promptLockUntil = now + PROMPT_CLICK_GUARD
+    companionSpeech.wantFollowUp = false
     if companionFrame then
         companionFrame.thinking = true
-        companionFrame.footer:SetText("Thinking...")
+        companionFrame.footer:SetText("Researching: " .. label)
         local rimR, rimG, rimB = rimRGB()
         companionFrame.footer:SetTextColor(rimR, rimG, rimB, 0.95)
         if companionOptionsFrame and companionOptionsFrame.footer then
-            companionOptionsFrame.footer:SetText("Thinking...")
+            companionOptionsFrame.footer:SetText("Researching...")
             companionOptionsFrame.footer:SetTextColor(rimR, rimG, rimB, 0.95)
+        end
+    end
+    for i = 1, MAX_OPTIONS do
+        local c = optionCards[i]
+        if c and c:IsShown() then
+            if c == card then
+                c:SetAlpha(1)
+                if c.tagText then c.tagText:SetText("Working...") end
+            else
+                c:SetAlpha(0.45)
+            end
         end
     end
     fireSelect({
@@ -3672,6 +3691,9 @@ function ns:ShowCompanionPanel(specOrJson)
     end
     promptLockUntil = 0
     frame.thinking = false
+    for i = 1, MAX_OPTIONS do
+        if optionCards[i] then optionCards[i]:SetAlpha(1) end
+    end
 
     local title = trim(tostring(spec.title or "Companion"))
     if title == "" then title = "Companion" end
