@@ -3184,7 +3184,8 @@ layoutCompanionDrawer = function()
     M.syncDockStrata()
 
     local target = getChatAnchor()
-    local anchor, width = placeAboveTarget(frame, target, 0)
+    local dockGap = (ns.DarkSkin and ns.DarkSkin.StackedGap and ns.DarkSkin:StackedGap("compact", "compact")) or 0
+    local anchor, width = placeAboveTarget(frame, target, dockGap)
     local dockLeftRect = nil
     if _G.CharacterFrame and _G.CharacterFrame:IsShown()
         and ns.CharacterDock and type(ns.CharacterDock.GetLeftPaneRect) == "function" then
@@ -5851,17 +5852,19 @@ layoutVoiceBar = function()
     ensureChatHooks()
 
     local target, gapY
+    local skin = ns.DarkSkin
+    local stackGap = (skin and skin.StackedGap and skin:StackedGap("compact", "compact")) or 0
     if companionFrame and companionFrame:IsShown() then
         target = companionFrame
         if ns.CharacterDock and type(ns.CharacterDock.IsShown) == "function" and ns.CharacterDock:IsShown() then
-            gapY = VOICE_GAP_PLAIN
+            gapY = math.max(VOICE_GAP_PLAIN, stackGap + 1)
         else
             local hasPlate = companionFrame.titlePlate and companionFrame.titlePlate:IsShown()
-            gapY = hasPlate and VOICE_GAP_TITLEPLATE or VOICE_GAP_PLAIN
+            gapY = hasPlate and VOICE_GAP_TITLEPLATE or math.max(VOICE_GAP_PLAIN, stackGap + 1)
         end
     else
         target = getChatAnchor()
-        gapY = 0
+        gapY = stackGap
     end
 
     local _, width = placeAboveTarget(bar, target, gapY)
@@ -6218,6 +6221,7 @@ if ns.DarkSkin and ns.DarkSkin.OnTheme then
     ns.DarkSkin:OnTheme(function()
         styleCompanionTheme()
         styleVoiceTheme()
+        queueLayout()
     end)
 end
 

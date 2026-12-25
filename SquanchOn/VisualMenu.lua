@@ -163,9 +163,9 @@ local function buildLookTab(parent)
 
     local s = skin()
     local list = (ns.Themes and ns.Themes:List()) or {}
-    local y = -42
-    local cardH = 54
-    local gap = 6
+    local y = -40
+    local cardH = 47
+    local gap = 5
 
     for _, preset in ipairs(list) do
         local card = CreateFrame('Button', nil, panel)
@@ -191,7 +191,7 @@ local function buildLookTab(parent)
 
         -- Miniature unit-frame swatch on left of card (mirroring Gonkast Look tab)
         local preview = CreateFrame('Frame', nil, card)
-        preview:SetSize(74, 34)
+        preview:SetSize(70, 30)
         preview:SetPoint('LEFT', card, 'LEFT', 10, 0)
         local pBorder = preview:CreateTexture(nil, 'BACKGROUND')
         pBorder:SetAllPoints(preview)

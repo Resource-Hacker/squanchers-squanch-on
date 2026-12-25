@@ -717,7 +717,17 @@ function Dock:GetLeftPaneRect(preferCharacter)
             topUI = (ph - topPx) / uy
         end
     end
-    local bottomUI = (chatRect and chatRect.top) or 220
+    local dockGapUI = 0
+    if ns.DarkSkin and ns.DarkSkin.StackedGap then
+        local g = ns.DarkSkin:StackedGap("compact", "dialog")
+        if g > 0 then
+            local chat = ns.DarkSkin.chatPanel
+            local cScale = (chat and chat.GetEffectiveScale and safeNum(chat:GetEffectiveScale())) or getUIScale()
+            local uiScale = getUIScale()
+            dockGapUI = g * cScale / (uiScale > 0 and uiScale or 1)
+        end
+    end
+    local bottomUI = ((chatRect and chatRect.top) or 220) + dockGapUI
     local h = (topUI and topUI > bottomUI + 120) and (topUI - bottomUI) or 420
     return {
         left = (chatRect and chatRect.left) or 20,

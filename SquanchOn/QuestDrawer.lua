@@ -215,12 +215,17 @@ function Drawer:Layout()
     if not anchorLeft or not anchorTop or width<=35 then
         self.layouting=false;self.pending=true;return
     end
-    -- The compact rim's painted edge coincides with its host rectangle.
+    -- On carved custom materials, raise QuestDrawer by compact's outer rim width
+    -- so its bottom carved beam seats cleanly onto MinimapPanel's top carved beam
+    -- instead of overlapping the XP bar, and lift the toggle handle above the beam.
+    local seamY = (skin.material and skin.material ~= 'gear' and skin.RimOuterWidth)
+        and (skin:RimOuterWidth('compact') * mapScale / scale) or 0
+    local handleY = (skin.material and skin.material ~= 'gear') and 1.5 or 0
     frame:ClearAllPoints()
-    frame:SetPoint('BOTTOMLEFT',anchor,'TOPLEFT',left,0)
+    frame:SetPoint('BOTTOMLEFT',anchor,'TOPLEFT',left,seamY)
     frame:SetWidth(width)
     self.handle:ClearAllPoints()
-    self.handle:SetPoint('BOTTOM',anchor,'TOP',0,0)
+    self.handle:SetPoint('BOTTOM',anchor,'TOP',0,handleY)
     self.handle:SetSize(22,18)
     local available=math.max(64,(UIParent:GetHeight()*UIParent:GetEffectiveScale()
         -anchorTop*anchorScale)/scale-8)
@@ -399,6 +404,12 @@ function Drawer:Initialize()
     local panel=ns.MinimapPanel and ns.MinimapPanel.frame
     local tracker,skin=ObjectiveTrackerFrame,ns.DarkSkin
     if not panel or not tracker or not tracker.Header or not skin or not skin.questFrame then return end
+    if skin.OnTheme and not self.themeLayoutHooked then
+        self.themeLayoutHooked = true
+        skin:OnTheme(function()
+            if not InCombatLockdown() then self:RequestLayout() end
+        end)
+    end
     local frame=CreateFrame('Frame',nil,panel,'SecureHandlerShowHideTemplate')
     frame:Hide()
     frame.ignoreInLayout=true

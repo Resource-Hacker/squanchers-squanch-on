@@ -146,13 +146,14 @@ function Drawer:Fit()
  local scale=frame:GetEffectiveScale()
  local ratio=chat:GetEffectiveScale()/scale
  local width=chat:GetWidth()*ratio
- local available=(UIParent:GetHeight()*UIParent:GetEffectiveScale()-chat:GetTop()*chat:GetEffectiveScale())/scale-12
+ local gap=(ns.DarkSkin and ns.DarkSkin.StackedGap and ns.DarkSkin:StackedGap('compact','dialog') or 0)*ratio
+ local available=(UIParent:GetHeight()*UIParent:GetEffectiveScale()-chat:GetTop()*chat:GetEffectiveScale())/scale-12-gap
  local column=frame.GetTabColumnWidth and frame:GetTabColumnWidth() or 48
  -- This attached owner already bounds height to the room above chat. Native
  -- screen clamping can translate the root away from its requested chat anchor.
  frame:SetClampedToScreen(false)
  frame:SetWidth(width)
- point(frame,'BOTTOMLEFT',chat,'TOPLEFT',0,0)
+ point(frame,'BOTTOMLEFT',chat,'TOPLEFT',0,gap)
  local bar=frame.BattleNetBar
  if bar then
   point(bar,'TOPLEFT',frame,'TOPLEFT',4,-30)
@@ -197,7 +198,7 @@ function Drawer:Fit()
  local height=math.min(math.max(280,desired),math.max(220,available))
  if math.abs(frame:GetHeight()-height)>.1 then frame:SetHeight(height) end
  -- Reassert after native resize callbacks, not before the final root height.
- point(frame,'BOTTOMLEFT',chat,'TOPLEFT',0,0)
+ point(frame,'BOTTOMLEFT',chat,'TOPLEFT',0,gap)
  if frame.EnumerateTabs then
   local tabs={}
   for tab in frame:EnumerateTabs() do tabs[#tabs+1]=tab end

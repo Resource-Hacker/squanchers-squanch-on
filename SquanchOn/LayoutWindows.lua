@@ -178,6 +178,18 @@ function module:DrawerChat(id, frame)
     return ns.DarkSkin and ns.DarkSkin.chatPanel
 end
 
+local function chatDrawerGap(chat, frame)
+    local skin = ns.DarkSkin
+    if not (skin and skin.StackedGap and chat and frame) then return 0 end
+    local gap = skin:StackedGap('compact', 'dialog')
+    if gap <= 0 then return 0 end
+    local cScale, fScale = chat:GetEffectiveScale(), frame:GetEffectiveScale()
+    if cScale and fScale and cScale > 0 and fScale > 0 then
+        return gap * cScale / fScale
+    end
+    return gap
+end
+
 -- Top edge of a chat drawer window in physical pixels from the screen top:
 -- measured while it is open, otherwise where Apply would put it now (its
 -- native size is known while closed; the result does not depend on its
@@ -193,8 +205,11 @@ function module:DrawerTop(frame)
     local full, height = frame:GetWidth(), frame:GetHeight()
     if not (finite(full) and finite(height)) or full <= 0 or height <= 0 then return end
     local pane = frame == CharacterFrame and math.min(full, self.characterPane or 399) or full
+    local _, _, _, uy = editor:Metrics()
+    local gapPx = (ns.DarkSkin and ns.DarkSkin.StackedGap and uy)
+        and (ns.DarkSkin:StackedGap('compact', 'dialog') * chat:GetEffectiveScale() / UIParent:GetEffectiveScale() * uy) or 0
     -- Apply's ratio: the pane matches chat's width, capped by the room above chat.
-    return target.y - math.min(height * target.w / pane, math.max(1, target.y - 12))
+    return target.y - gapPx - math.min(height * target.w / pane, math.max(1, target.y - gapPx - 12))
 end
 
 function module:MatchItemWindow(frame)
@@ -451,15 +466,16 @@ function module:Apply(id, frame)
                 end
             end
             if math.abs(ratio - 1) > 0.0005 then frame:SetScale(frame:GetScale() * ratio) end
+            local gap = chatDrawerGap(chat, frame)
             frame:ClearAllPoints()
             if byRect then
                 -- Chat's measured top-left (physical pixels from the screen's
                 -- top-left) in this window's units; UIParent spans the screen.
                 local _, ph, ux, uy = ns.LayoutEditor:Metrics()
                 local k = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
-                frame:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', target.x / ux * k, (ph - target.y) / uy * k)
+                frame:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', target.x / ux * k, (ph - target.y) / uy * k + gap)
             else
-                frame:SetPoint('BOTTOMLEFT', chat, 'TOPLEFT', 0, 0)
+                frame:SetPoint('BOTTOMLEFT', chat, 'TOPLEFT', 0, gap)
             end
             return
         end

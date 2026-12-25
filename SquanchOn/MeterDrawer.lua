@@ -141,15 +141,17 @@ end
 
 -- Geometry -----------------------------------------------------------------
 local function rimWidth()
-    local spec = ns.DarkSkin.styles.minimap
+    local skin = ns.DarkSkin
+    if skin and skin.RimOuterWidth then return skin:RimOuterWidth('minimap') end
+    local spec = skin.styles.minimap
     return spec.edge * 4.5 / 13 -- the gold a contentFit rim paints outside its frame
 end
 local function chatPixels()
     local skin = ns.DarkSkin
     local chat = skin.chatPanel
     if not chat then return end
-    local spec = skin.styles.compact
-    local outside = spec.offset - spec.edge * 4.5 / 13
+    local outside = skin.RimOuterWidth and skin:RimOuterWidth('compact')
+        or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)
     return (chat:GetWidth() + outside * 2) * chat:GetEffectiveScale()
 end
 -- Painted widths in screen pixels: chat panel, minimap panel + open drawer.
@@ -166,8 +168,11 @@ local function shell(frame)
     local fill = frame:CreateTexture(nil, 'BACKGROUND', nil, -8)
     local border = skin:Panel(frame, 'minimap', 0)
     skin:StylePanelBackground(fill, border)
-    -- This edge would lie exactly on the panel's right rim.
-    if border.LeftEdge then border.LeftEdge:Hide() end
+    -- Omit the duplicate left vertical edge & left corner miters and bridge
+    -- TopEdge/BottomEdge seamlessly across MinimapPanel's right rim.
+    border.omitLeft = true
+    if skin.RefreshBorderEdges then skin:RefreshBorderEdges(border)
+    elseif border.LeftEdge then border.LeftEdge:Hide() end
     return fill, border
 end
 
@@ -210,8 +215,9 @@ function Meter:PlaceHandle()
     local handle = self.handle
     if not handle then return end
     handle:ClearAllPoints()
-    -- Centred on the painted outer edge; the arrow's art is the middle of it.
-    handle:SetPoint('CENTER', self.open and self.frame or self.panel, 'RIGHT', rimWidth() + 2, 0)
+    -- Centred just outside the painted outer rim so the arrow never overlaps thick carved wood.
+    local pad = (ns.DarkSkin and ns.DarkSkin.material ~= 'gear') and 3.5 or 2
+    handle:SetPoint('CENTER', self.open and self.frame or self.panel, 'RIGHT', rimWidth() + pad, 0)
     ns.DarkSkin:PointDrawerArrow(handle, self.open and 'left' or 'right')
     handle:SetShown(self:Settings().enabled and true or false)
 end
@@ -681,8 +687,12 @@ function Meter:Initialize()
     -- A child of the drawer, so it shows, hides and fades in with it.
     local modeBox = headerButton(frame, 8, skin.headerTextColor, 150)
     modeBox:SetSize(PLATE_W, PLATE_H)
-    -- Centred on the top rim, like every other title plate (owner, 2026-11-12).
-    modeBox:SetPoint('BOTTOM', frame, 'TOP', 0, 0)
+    -- Centred on the top rim, nudged clear of carved beams so it never clips the column header.
+    local function placeModeBox()
+        modeBox:ClearAllPoints()
+        modeBox:SetPoint('BOTTOM', frame, 'TOP', 0, (skin.material and skin.material ~= 'gear') and 3.5 or 0)
+    end
+    placeModeBox()
     modeBox:SetFrameLevel(self.border:GetFrameLevel() + 2)
     modeBox.text:ClearAllPoints(); modeBox.text:SetAllPoints(modeBox); modeBox.text:SetJustifyH('CENTER')
     skin:RaisedButton(modeBox, 'compact')
@@ -766,6 +776,10 @@ function Meter:Initialize()
         local color = skin.headerTextColor
         for _, title in pairs(self.titles) do title:SetTextColor(color[1], color[2], color[3], color[4]) end
         modeBox.text:SetTextColor(color[1], color[2], color[3], color[4])
+        if not InCombatLockdown() then
+            placeModeBox()
+            if self.open then self:Layout(); self:Refresh() else self:PlaceHandle() end
+        end
     end
     theme()
     skin:OnTheme(theme)

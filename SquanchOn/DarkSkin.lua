@@ -11,7 +11,7 @@ Skin.borderAlpha = BORDER_ALPHA
 Skin.innerBorderColor = {0.85, 0.66, 0.38, 1}
 local PANEL_R, PANEL_G, PANEL_B, PANEL_ALPHA = 0.054901964962482, 0.054901964962482, 0.054901964962482, 0.66216158866882
 local FACE_BRIGHTNESS = 1
-local MATERIAL = "gear" -- "gear" (Squanch-On Classic default), "wood" (Carved Wood), "iron" (Forged Iron), "ranger" (Green Leather & Bronze)
+local MATERIAL = "gear" -- "gear" (Squanch-On Classic default), "wood" (Carved Wood), "burgundy" (Dark Burgundy Wood), "iron" (Forged Iron), "ranger" (Green Leather & Bronze)
 local PANEL_GRAIN = false
 local ACCENT_R, ACCENT_G, ACCENT_B = 0.90, 0.684, 0.378
 local USE_ACCENT = false
@@ -73,7 +73,7 @@ local function themeColor(key)
 end
 local function loadTheme()
     local mat = Skin:Theme("material")
-    if mat ~= "wood" and mat ~= "iron" and mat ~= "ranger" then mat = "gear" end
+    if mat ~= "wood" and mat ~= "burgundy" and mat ~= "iron" and mat ~= "ranger" then mat = "gear" end
     MATERIAL = mat
     Skin.material = MATERIAL
     PANEL_GRAIN = Skin:Theme("panelGrain") == true
@@ -113,6 +113,7 @@ local rawSlotBorders = setmetatable({}, weak) -- RawSlotBorder frames for live m
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
+local BURGUNDY_ATLAS_FILE = BORDER_MASKS .. "burgundy-border-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
@@ -182,6 +183,23 @@ function Skin:FitPanelBorder(border, frame, spec)
     border:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", offset, -offset)
 end
 
+-- Solid painted rim width extending outside a host frame for the active material.
+-- Native gear stays 4.5 (contentFit) / 0.5 (compact/dialog); carved custom
+-- materials (solid 3.15..9.0) extend 5.85 / 1.85 so adjacent docked drawers can
+-- meet flush without smashing their borders or corners together.
+function Skin:RimOuterWidth(style)
+    local spec = styles[style or "compact"] or styles.compact
+    local edgeOuter = MATERIAL == "gear" and 4.5 or 3.15
+    if spec.paintFit then return spec.edge * (6 - edgeOuter) / 13
+    elseif spec.contentFit then return spec.edge * (9 - edgeOuter) / 13 end
+    return math.max(0, spec.offset - spec.edge * edgeOuter / 13)
+end
+
+function Skin:StackedGap(bottomStyle, topStyle)
+    if MATERIAL == "gear" then return 0 end
+    return self:RimOuterWidth(bottomStyle or "compact") + self:RimOuterWidth(topStyle or "compact")
+end
+
 -- Editor bounds use the painted gold, excluding the atlas's empty halo.
 -- Only inspect panels belonging to the explicit moving control, never arbitrary
 -- child frames (detached bars and aura containers can have independent anchors).
@@ -237,6 +255,7 @@ end
 local atlasFile, atlasLeft, atlasTop, atlasDX, atlasDY
 local CUSTOM_ATLASES = {
     wood = WOOD_ATLAS_FILE,
+    burgundy = BURGUNDY_ATLAS_FILE,
     iron = IRON_ATLAS_FILE,
     ranger = RANGER_ATLAS_FILE,
 }
@@ -333,7 +352,30 @@ local function layoutBorderEdges(border)
     place("BottomEdge", 13, 46, 42, edgeFar, bl, "BOTTOM", br, "BOTTOM")
     place("LeftEdge", edgeOuter, 13, 9, 42, tl, "LEFT", bl, "LEFT", true)
     place("RightEdge", 46, 13, edgeFar, 42, tr, "RIGHT", br, "RIGHT", true)
+    -- Docked side-by-side drawer (e.g. MeterDrawer beside MinimapPanel): omit
+    -- the duplicate left vertical beam and left corner miters, and bridge the
+    -- top/bottom planks cleanly over the shared seam into one continuous beam.
+    if border.omitLeft then
+        if border.LeftEdge then border.LeftEdge:Hide() end
+        tl:Hide()
+        bl:Hide()
+        local rimW = size * (custom and 5.85 or 4.5) / 13
+        local bridgeX = size * 9 / 13 - rimW - 0.6
+        if border.TopEdge then
+            border.TopEdge:ClearAllPoints()
+            border.TopEdge:SetHeight(thick)
+            border.TopEdge:SetPoint("TOPLEFT", border, "TOPLEFT", bridgeX, -outer)
+            border.TopEdge:SetPoint("TOPRIGHT", tr, "TOPLEFT", 0, -outer)
+        end
+        if border.BottomEdge then
+            border.BottomEdge:ClearAllPoints()
+            border.BottomEdge:SetHeight(thick)
+            border.BottomEdge:SetPoint("BOTTOMLEFT", border, "BOTTOMLEFT", bridgeX, outer)
+            border.BottomEdge:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, outer)
+        end
+    end
 end
+function Skin:RefreshBorderEdges(border) layoutBorderEdges(border) end
 
 local CORNER_KEYS = { TopLeftCorner = "TL", TopRightCorner = "TR", BottomLeftCorner = "BL", BottomRightCorner = "BR" }
 local function gearBorder(border, size)
@@ -1369,9 +1411,11 @@ local function fitChatTabBorder(tab, state)
     -- an undocked General tab needs its own.
     if tab==ChatFrame1Tab then state.joinedLeft=state.docked and Skin.chatDockPlaced and true or false end
     local width = chatBorderWidth(tab)
+    local topInset = state.docked and 0 or -width
+    local botInset = state.docked and 0 or width
     border.raisedFace:ClearAllPoints()
-    border.raisedFace:SetPoint("TOPLEFT", tab, "TOPLEFT", state.joinedLeft and 0 or width, -width)
-    border.raisedFace:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -width, width)
+    border.raisedFace:SetPoint("TOPLEFT", tab, "TOPLEFT", state.joinedLeft and 0 or width, topInset)
+    border.raisedFace:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -width, botInset)
     -- Full-width top/bottom own the corners; one right edge owns each seam.
     for _, side in ipairs({"Top", "Bottom"}) do
         local edge = border[side.."Edge"]
@@ -1381,8 +1425,9 @@ local function fitChatTabBorder(tab, state)
         edge:SetPoint(side:upper().."LEFT", tab, side:upper().."LEFT")
         edge:SetPoint(side:upper().."RIGHT", tab, side:upper().."RIGHT")
         edge:SetHeight(width)
-        -- The dock's single continuous rule owns every docked tab bottom.
-        edge:SetShown(side ~= "Bottom" or not state.docked)
+        -- Docked tabs sit flush between the panel's top rim and the dock's
+        -- continuous bottom rule, so omit both redundant horizontal slivers.
+        edge:SetShown(not state.docked)
     end
     for _, side in ipairs({"Left", "Right"}) do
         local edge = border[side.."Edge"]
@@ -1391,8 +1436,8 @@ local function fitChatTabBorder(tab, state)
         atlasSlice(edge, 46, 13, 50, 42)
         local inset = side == "Left" and 0 or -width
         edge:ClearAllPoints()
-        edge:SetPoint("TOPLEFT", tab, "TOP"..side:upper(), inset, -width)
-        edge:SetPoint("BOTTOMLEFT", tab, "BOTTOM"..side:upper(), inset, width)
+        edge:SetPoint("TOPLEFT", tab, "TOP"..side:upper(), inset, topInset)
+        edge:SetPoint("BOTTOMLEFT", tab, "BOTTOM"..side:upper(), inset, botInset)
         edge:SetWidth(width)
         edge:SetShown(side == "Right" or not state.joinedLeft)
     end
@@ -1744,7 +1789,7 @@ function Skin:Chat()
                 chat.squancherChatStyled=true
                 chat:SetParent(panel);chat:SetFrameStrata("BACKGROUND");chat:SetFrameLevel(304)
                 chat:ClearAllPoints();chat:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",5,5)
-                chat:SetSize(340,i==2 and 119 or 143)
+                chat:SetSize(340,i==2 and 116 or 140)
                 -- Size is presentation only; native chat geometry stays intact.
                 local size=8
                 chat:SetFont(font,size,"");chat:SetShadowColor(0,0,0,1);chat:SetShadowOffset(1,-1)
@@ -1764,9 +1809,10 @@ function Skin:Chat()
                     local function fitEntry()
                         if fittingEntry or InCombatLockdown() then return end
                         fittingEntry=true
+                        local gap = Skin:StackedGap("compact", "dialog")
                         editbox:ClearAllPoints()
-                        editbox:SetPoint("BOTTOMLEFT",panel,"TOPLEFT",0,0)
-                        editbox:SetPoint("TOPRIGHT",panel,"TOPRIGHT",0,22)
+                        editbox:SetPoint("BOTTOMLEFT",panel,"TOPLEFT",0,gap)
+                        editbox:SetPoint("TOPRIGHT",panel,"TOPRIGHT",0,22+gap)
                         fittingEntry=nil
                     end
                     fitEntry()
@@ -1802,10 +1848,11 @@ function Skin:Chat()
     if dock and not self.chatDockPlaced then
         self.chatDockPlaced=true
         dock:SetParent(panel);dock:ClearAllPoints()
-        -- Tabs start on the left rim's painted inner boundary.
+        -- Tabs sit flush on the panel rim's painted inner top/left boundaries,
+        -- aligned with chatIconStrip instead of poking up into the top rim.
         local inset=chatInnerInset()
-        dock:SetPoint("TOPLEFT",panel,"TOPLEFT",inset,-2)
-        dock:SetPoint("TOPRIGHT",panel,"TOPRIGHT",-inset,-2)
+        dock:SetPoint("TOPLEFT",panel,"TOPLEFT",inset,-inset)
+        dock:SetPoint("TOPRIGHT",panel,"TOPRIGHT",-inset,-inset)
     end
     if dock then
         local tabHeight=self:ChatSetting("tabHeight")
@@ -1941,11 +1988,12 @@ function Skin:LayoutChat()
         if dock:GetParent() ~= panel then dock:SetParent(panel) end
         local inset = chatInnerInset()
         dock:ClearAllPoints()
-        dock:SetPoint("TOPLEFT", panel, "TOPLEFT", inset, -2)
-        dock:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -inset, -2)
+        dock:SetPoint("TOPLEFT", panel, "TOPLEFT", inset, -inset)
+        dock:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -inset, -inset)
     end
     local width, height = panel:GetSize()
-    -- The message area gives up exactly what a taller tab row takes (0 at 22).
+    -- The message area gives up exactly what a taller tab row takes (0 at 22),
+    -- plus clearance below the docked tab bar so top chat lines never clip.
     local extra = self:ChatSetting("tabHeight") - 22
     for i = 1, NUM_CHAT_WINDOWS or 10 do
         local chat = _G["ChatFrame" .. i]
@@ -1953,9 +2001,9 @@ function Skin:LayoutChat()
             chat:ClearAllPoints()
             chat:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 5, 5)
             if rect then
-                chat:SetSize(math.max(50, width - 9.86669921875), math.max(40, height - (i == 2 and 55.933349609375 or 31.933349609375) - extra))
+                chat:SetSize(math.max(50, width - 9.86669921875), math.max(40, height - (i == 2 and 59 or 35) - extra))
             else
-                chat:SetSize(340, (i == 2 and 119 or 143) - extra)
+                chat:SetSize(340, (i == 2 and 116 or 140) - extra)
             end
         end
     end
@@ -1997,7 +2045,10 @@ function Skin:ApplyChat()
     if ns.NativeActionBars and ns.NativeActionBars.QueueMicroMenu then ns.NativeActionBars:QueueMicroMenu() end
 end
 
-local function near(a, b) return type(a) == "number" and math.abs(a - b) < 0.004 end
+local function near(a, b)
+    if issecretvalue and (issecretvalue(a) or issecretvalue(b)) then return false end
+    return type(a) == "number" and type(b) == "number" and math.abs(a - b) < 0.004
+end
 -- Rim opacity lives on frames that may be children of secure unit buttons.
 local function applyRimAlpha()
     local old = appliedRimAlpha
@@ -2034,7 +2085,7 @@ function Skin:ApplyTheme()
         end
         if (oldMat == "gear") ~= (MATERIAL == "gear") then
             if InCombatLockdown() then self.themeGeometryPending = true
-            else self.themeGeometryPending = nil; refreshBorderGeometry() end
+            else self.themeGeometryPending = nil; refreshBorderGeometry(); self:QueueChatLayout() end
         end
     end
     for texture, enabled in pairs(tinted) do
