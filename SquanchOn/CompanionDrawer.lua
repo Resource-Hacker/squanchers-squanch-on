@@ -1545,6 +1545,9 @@ local companionSpeech = {
     panelId = nil,
     wantFollowUp = false,
     activeReq = nil,
+    onsetAnimId = nil,
+    talkAnimId = nil,
+    onsetPlayed = false,
 }
 
 function ns:IsNativeVoiceSpeaking()
@@ -1577,10 +1580,18 @@ local function setModelAlpha(alpha)
     end
 end
 
-local function applyPortraitAnimation()
+local function applyPortraitAnimation(useOnset)
     local model = companionFrame and companionFrame.portraitModel
     if not (model and model.SetAnimation) then return end
-    local anim = companionSpeech.active and ANIM_TALK or ANIM_IDLE
+    local anim = ANIM_IDLE
+    if companionSpeech.active then
+        if useOnset and not companionSpeech.onsetPlayed and companionSpeech.onsetAnimId then
+            companionSpeech.onsetPlayed = true
+            anim = companionSpeech.onsetAnimId
+        else
+            anim = companionSpeech.talkAnimId or ANIM_TALK
+        end
+    end
     pcall(model.SetAnimation, model, anim)
 end
 
@@ -1596,7 +1607,7 @@ local function refreshPortraitModel(unit)
     if model.SetCamDistanceScale then pcall(model.SetCamDistanceScale, model, 1.12) end
     if model.SetPosition then pcall(model.SetPosition, model, 0, 0, -0.04) end
     if model.SetFacing then pcall(model.SetFacing, model, 0.18) end
-    applyPortraitAnimation()
+    applyPortraitAnimation(true)
 end
 
 local function styleHeaderDivider(divider, rimR, rimG, rimB)
@@ -1714,6 +1725,11 @@ local function completeNativeCompanionSpeech(invokeCallback, aborted)
     companionSpeech.segmentIndex = 0
     companionSpeech.panelId = nil
     companionSpeech.wantFollowUp = false
+    local rawOnset = tonumber(spec.animId)
+    local rawTalk = tonumber(spec.talkAnimId)
+    companionSpeech.onsetAnimId = (rawOnset and rawOnset > 0) and rawOnset or ANIM_TALK
+    companionSpeech.talkAnimId = (rawTalk and rawTalk > 0) and rawTalk or ANIM_TALK
+    companionSpeech.onsetPlayed = false
     companionSpeech.completedAt = nowMono()
     companionSpeech.lingerElapsed = 0
     companionSpeech.fadeElapsed = 0
@@ -1871,7 +1887,7 @@ onCompanionUpdate = function(self, delta)
             companionSpeech.nextTalkAt = now + TALK_RETRIGGER_INTERVAL
             local model = self.portraitModel
             if model and model.SetAnimation then
-                pcall(model.SetAnimation, model, ANIM_TALK)
+                pcall(model.SetAnimation, model, companionSpeech.talkAnimId or ANIM_TALK)
             end
         end
         return
@@ -2125,6 +2141,11 @@ local function startCompanionSpeech(frame, spec, shownCount)
     companionSpeech.segmentIndex = 0
     companionSpeech.panelId = nil
     companionSpeech.wantFollowUp = false
+    local rawOnset = tonumber(spec.animId)
+    local rawTalk = tonumber(spec.talkAnimId)
+    companionSpeech.onsetAnimId = (rawOnset and rawOnset > 0) and rawOnset or ANIM_TALK
+    companionSpeech.talkAnimId = (rawTalk and rawTalk > 0) and rawTalk or ANIM_TALK
+    companionSpeech.onsetPlayed = false
 
     frame:SetAlpha(1)
     setModelAlpha(1)
@@ -3697,6 +3718,10 @@ function ns:ShowCompanionPanel(specOrJson)
 
     local title = trim(tostring(spec.title or "Companion"))
     if title == "" then title = "Companion" end
+    local moodLabel = trim(tostring(spec.moodLabel or ""))
+    if moodLabel ~= "" and (title == "Squancher" or title == "Companion") then
+        title = title .. " · " .. moodLabel
+    end
     if #title > 48 then title = string.sub(title, 1, 45) .. "..." end
     frame.titleSource:SetText(title)
 
@@ -3745,7 +3770,7 @@ function ns:ShowCompanionPanel(specOrJson)
         if (not frame.portraitInitialized) or (not samePanel) or frame.portraitUnit ~= wantUnit then
             refreshPortraitModel(wantUnit)
         else
-            applyPortraitAnimation()
+            applyPortraitAnimation(true)
         end
     end
 
@@ -6271,7 +6296,7 @@ local function handleNativeTtsStarted(...)
                     companionFrame.waveBadge:SetAlpha(1)
                     companionFrame.waveBadge:Show()
                 end
-                applyPortraitAnimation()
+                applyPortraitAnimation(true)
                 if companionFrame:IsShown() then
                     companionFrame:SetScript("OnUpdate", onCompanionUpdate)
                 end
