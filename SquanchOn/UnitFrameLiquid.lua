@@ -140,15 +140,19 @@ local function showFlatBar(bar)
     if bar.bg and bar.bg.SetAlpha then bar.bg:SetAlpha(1) end
 end
 
+local function barReverseFill(bar)
+    if bar and bar.GetReverseFill then
+        local ok, rev = pcall(bar.GetReverseFill, bar)
+        if ok and public(rev) and rev == true then return true end
+    end
+    return false
+end
+
 local function barSupported(bar)
     if not bar then return false end
     if bar.GetOrientation then
         local ok, orient = pcall(bar.GetOrientation, bar)
         if ok and public(orient) and orient == 'VERTICAL' then return false end
-    end
-    if bar.GetReverseFill then
-        local ok, rev = pcall(bar.GetReverseFill, bar)
-        if ok and public(rev) and rev == true then return false end
     end
     return true
 end
@@ -295,10 +299,15 @@ local function layoutEntry(entry, force)
     w = okW and isNum(w) and w or nil
     h = okH and isNum(h) and h or nil
     local level = bar:GetFrameLevel() or 10
+    local wantRev = barReverseFill(bar)
+    local revChanged = (lb.reverse == true) ~= wantRev
+    if revChanged and api.Liquid.SetReverseFill then
+        api.Liquid.SetReverseFill(lb, wantRev)
+    end
     local wantMask = Bridge:Setting('shape') == 'capsule' and nil or WHITE
     local maskChanged = lb.opts.mask ~= wantMask
     lb.opts.mask = wantMask
-    if not force and not maskChanged and lb.level == level
+    if not force and not maskChanged and not revChanged and lb.level == level
         and w and h and lb.w and lb.h
         and math.abs(lb.w - w) < 0.25 and math.abs(lb.h - h) < 0.25 then
         return
@@ -429,6 +438,9 @@ local function applyEntry(entry)
         end
     end
 
+    if api.Liquid.SetReverseFill then
+        api.Liquid.SetReverseFill(lb, barReverseFill(entry.bar))
+    end
     layoutEntry(entry, true)
     hideFlatBar(entry.bar)
     applyTint(entry, nil, nil, nil, true)
@@ -500,6 +512,7 @@ local function hookBar(entry)
         layoutEntry(e, false)
         seedValues(e, true)
         api.Liquid.Show(e.lb)
+        if api.Liquid.Wake then api.Liquid.Wake() end
     end)
 
     bar:HookScript('OnHide', function()
@@ -545,7 +558,8 @@ function Bridge:AttachFrame(frame)
         frameHooked[frame] = true
         frame:HookScript('OnShow', function(self)
             local list = frameBars[self]
-            if not list then return end
+            local api = list and Bridge:API()
+            if not (list and api) then return end
             for i = 1, #list do
                 local e = list[i]
                 if e.active then
@@ -555,6 +569,7 @@ function Bridge:AttachFrame(frame)
                     applyTint(e, nil, nil, nil, false)
                 end
             end
+            if api.Liquid.Wake then api.Liquid.Wake() end
         end)
         hooksecurefunc(frame, 'SetAlpha', function(self)
             local list = frameBars[self]
