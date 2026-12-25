@@ -1,18 +1,18 @@
 -- SPDX-License-Identifier: MIT
 -- Whole-UI Theme Presets (ns.Themes) built on DarkSkin's live multi-material
--- border engine. Keeps Squanch-On's Forged Gold theme as the default while
--- adding original Carved Walnut Wood, Black Iron, Mountaineer Oak, Beastmaster
--- Timber, Survival Ranger, and Winter Veil Frost whole-UI themes.
+-- border engine. Keeps Squanch-On Classic (Forged Gold) as the default and
+-- includes all six GonkastUI-inspired themes using original MIT procedural
+-- wood, iron, and riveted leather/bronze border textures.
 local _, ns = ...
 local Themes = {}
 ns.Themes = Themes
 
 local PRESETS = {
     {
-        id = 'forged_gold',
-        name = 'Forged Gold',
+        id = 'classic',
+        name = 'Squanch-On Classic',
         tag = 'Default',
-        subtitle = 'Squanch-On signature forged gold rims and dark charcoal glass',
+        subtitle = 'Signature forged gold rims and dark charcoal glass',
         material = 'gear',
         panelGrain = false,
         rim = { r = 0.90, g = 0.684, b = 0.378 },
@@ -29,9 +29,9 @@ local PRESETS = {
     },
     {
         id = 'walnut',
-        name = 'Carved Walnut',
+        name = 'Walnut',
         tag = 'Wood',
-        subtitle = 'Carved dark walnut wood borders, oiled planks and wine-red accents',
+        subtitle = 'Carved dark walnut wood, slate and wine-red accents',
         material = 'wood',
         panelGrain = true,
         rim = { r = 1.00, g = 0.93, b = 0.85 },
@@ -47,10 +47,10 @@ local PRESETS = {
         swatch = { rim = { 0.62, 0.42, 0.26 }, fill = { 0.19, 0.12, 0.08 }, accent = { 0.54, 0.15, 0.21 } },
     },
     {
-        id = 'black_iron',
+        id = 'iron',
         name = 'Black Iron',
         tag = 'Iron',
-        subtitle = 'Forged dark iron beams, riveted corners and cold steel slate',
+        subtitle = 'Forged black iron beams and cold steel slate',
         material = 'iron',
         panelGrain = false,
         rim = { r = 0.84, g = 0.90, b = 0.98 },
@@ -66,13 +66,13 @@ local PRESETS = {
         swatch = { rim = { 0.56, 0.64, 0.76 }, fill = { 0.09, 0.11, 0.15 }, accent = { 0.24, 0.42, 0.62 } },
     },
     {
-        id = 'mountaineer',
-        name = 'Mountaineer Oak',
+        id = 'dwarf',
+        name = 'Dwarf Mountaineer',
         tag = 'Wood',
-        subtitle = 'Weathered oak beams, bronze fittings and mountain pine cloth',
+        subtitle = 'Weathered oak beams, steel fittings and green cloth',
         material = 'wood',
         panelGrain = true,
-        rim = { r = 1.00, g = 0.96, b = 0.80 },
+        rim = { r = 1.00, g = 0.96, b = 0.82 },
         rimAlpha = 0.98,
         inner = { r = 0.82, g = 0.72, b = 0.52 },
         fill = { r = 0.088, g = 0.118, b = 0.086 },
@@ -85,13 +85,13 @@ local PRESETS = {
         swatch = { rim = { 0.72, 0.56, 0.34 }, fill = { 0.11, 0.16, 0.11 }, accent = { 0.20, 0.44, 0.28 } },
     },
     {
-        id = 'beastmaster',
-        name = 'Beastmaster Timber',
+        id = 'rexxar',
+        name = 'Rexxar Beastmaster',
         tag = 'Wood',
-        subtitle = 'Smoked dark timber, bound bone inlay and stitched hide',
+        subtitle = 'Dark wood, bound bone inlay and stitched hide',
         material = 'wood',
         panelGrain = true,
-        rim = { r = 0.86, g = 0.72, b = 0.58 },
+        rim = { r = 0.88, g = 0.74, b = 0.58 },
         rimAlpha = 0.98,
         inner = { r = 0.88, g = 0.76, b = 0.56 },
         fill = { r = 0.125, g = 0.082, b = 0.056 },
@@ -101,35 +101,35 @@ local PRESETS = {
         buttonBrightness = 1.0,
         headerText = { r = 0.96, g = 0.86, b = 0.64 },
         bodyText = { r = 0.93, g = 0.89, b = 0.80 },
-        swatch = { rim = { 0.52, 0.36, 0.22 }, fill = { 0.16, 0.10, 0.07 }, accent = { 0.58, 0.28, 0.14 } },
+        swatch = { rim = { 0.56, 0.38, 0.24 }, fill = { 0.16, 0.10, 0.07 }, accent = { 0.58, 0.28, 0.14 } },
     },
     {
-        id = 'survival',
-        name = 'Survival Ranger',
-        tag = 'Wood',
-        subtitle = 'Woodland timber, burnished bronze and deep forest moss',
-        material = 'wood',
+        id = 'hunter',
+        name = 'Hunter Survival',
+        tag = 'Leather',
+        subtitle = 'Green leather timber, riveted bronze corners and spear steel',
+        material = 'ranger',
         panelGrain = true,
-        rim = { r = 0.82, g = 0.92, b = 0.68 },
+        rim = { r = 1.00, g = 0.98, b = 0.92 },
         rimAlpha = 0.98,
-        inner = { r = 0.74, g = 0.78, b = 0.46 },
-        fill = { r = 0.068, g = 0.105, b = 0.074 },
-        fillAlpha = 0.86,
-        accent = { r = 0.26, g = 0.46, b = 0.22 },
+        inner = { r = 0.82, g = 0.68, b = 0.42 },
+        fill = { r = 0.068, g = 0.112, b = 0.078 },
+        fillAlpha = 0.88,
+        accent = { r = 0.24, g = 0.48, b = 0.26 },
         useAccent = true,
-        buttonBrightness = 1.02,
-        headerText = { r = 0.86, g = 0.88, b = 0.56 },
+        buttonBrightness = 1.04,
+        headerText = { r = 0.90, g = 0.86, b = 0.54 },
         bodyText = { r = 0.90, g = 0.94, b = 0.86 },
-        swatch = { rim = { 0.50, 0.54, 0.32 }, fill = { 0.09, 0.14, 0.10 }, accent = { 0.26, 0.46, 0.22 } },
+        swatch = { rim = { 0.78, 0.60, 0.34 }, fill = { 0.08, 0.15, 0.10 }, accent = { 0.26, 0.50, 0.26 } },
     },
     {
         id = 'winter',
-        name = 'Winter Veil Frost',
-        tag = 'Iron',
-        subtitle = 'Frosted silver iron and deep glacial night',
+        name = 'Winter Veil',
+        tag = 'Frost',
+        subtitle = 'Frosted silver iron, glacial teal bevels and winter night',
         material = 'iron',
         panelGrain = false,
-        rim = { r = 0.78, g = 0.94, b = 1.00 },
+        rim = { r = 0.76, g = 0.94, b = 1.00 },
         rimAlpha = 0.96,
         inner = { r = 0.64, g = 0.86, b = 0.98 },
         fill = { r = 0.055, g = 0.088, b = 0.130 },
@@ -139,7 +139,7 @@ local PRESETS = {
         buttonBrightness = 1.06,
         headerText = { r = 0.80, g = 0.94, b = 1.00 },
         bodyText = { r = 0.92, g = 0.96, b = 1.00 },
-        swatch = { rim = { 0.62, 0.84, 0.96 }, fill = { 0.08, 0.13, 0.20 }, accent = { 0.20, 0.48, 0.72 } },
+        swatch = { rim = { 0.56, 0.82, 0.92 }, fill = { 0.08, 0.13, 0.20 }, accent = { 0.20, 0.48, 0.72 } },
     },
 }
 
@@ -152,12 +152,12 @@ for _, preset in ipairs(PRESETS) do
 end
 
 local ALIASES = {
-    gold = 'forged_gold', default = 'forged_gold', forged = 'forged_gold',
-    wood = 'walnut', walnut = 'walnut', gonkast = 'walnut',
-    iron = 'black_iron', steel = 'black_iron',
-    oak = 'mountaineer', dwarf = 'mountaineer',
-    rexxar = 'beastmaster', timber = 'beastmaster',
-    hunter = 'survival', ranger = 'survival',
+    forged_gold = 'classic', gold = 'classic', default = 'classic', forged = 'classic', squanchon = 'classic',
+    wood = 'walnut', gonkast = 'walnut',
+    black_iron = 'iron', steel = 'iron',
+    oak = 'dwarf', mountaineer = 'dwarf',
+    beastmaster = 'rexxar', timber = 'rexxar',
+    survival = 'hunter', ranger = 'hunter',
     frost = 'winter', ice = 'winter',
 }
 
@@ -170,7 +170,7 @@ function Themes:Ids() return IDS end
 function Themes:Labels() return LABELS end
 
 function Themes:Get(id)
-    if not id then return BY_ID.forged_gold end
+    if not id then return BY_ID.classic end
     local key = tostring(id):lower()
     return BY_ID[key] or BY_ID[ALIASES[key]]
 end
@@ -178,14 +178,15 @@ end
 function Themes:CurrentId()
     local db = ns.db or _G.SquanchOnDB
     local t = type(db) == 'table' and db.theme
-    if type(t) == 'table' and type(t.preset) == 'string' and BY_ID[t.preset] then
-        return t.preset
+    if type(t) == 'table' and type(t.preset) == 'string' then
+        local resolved = self:Get(t.preset)
+        if resolved then return resolved.id end
     end
-    return 'forged_gold'
+    return 'classic'
 end
 
 function Themes:Current()
-    return BY_ID[self:CurrentId()] or BY_ID.forged_gold
+    return BY_ID[self:CurrentId()] or BY_ID.classic
 end
 
 function Themes:Apply(id)
@@ -193,8 +194,8 @@ function Themes:Apply(id)
     if not preset then return false, 'Unknown theme: ' .. tostring(id) end
     local db = ns.db or _G.SquanchOnDB
     if type(db) == 'table' then
-        if preset.id == 'forged_gold' then
-            -- Returning to the shipped default clears overrides so Forged Gold stays untouched.
+        if preset.id == 'classic' then
+            -- Returning to Squanch-On Classic clears overrides so the default stays untouched.
             db.theme = nil
         else
             db.theme = {

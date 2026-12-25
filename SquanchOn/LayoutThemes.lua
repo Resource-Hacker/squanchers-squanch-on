@@ -14,7 +14,7 @@ ns.LayoutThemes = Layouts
 local PRESETS = {
     {
         id = 'squanchon_default',
-        name = 'Squanch-On Default',
+        name = 'Squanch-On Classic',
         tag = 'Default',
         subtitle = 'Your current Squanch-On layout (Player & Target flanking center cast bars)',
         diagram = {
@@ -77,6 +77,22 @@ local PRESETS = {
         },
     },
     {
+        id = 'plates',
+        name = 'Character Follow',
+        tag = 'Gonkast',
+        subtitle = 'Player frame tracks beneath your character using race/form camera offsets',
+        diagram = {
+            player = { 0.42, 0.34, 0.16, 0.08 },
+            target = { 0.41, 0.78, 0.18, 0.08 },
+            cast   = { 0.41, 0.26, 0.18, 0.04 },
+            tcast  = { 0.41, 0.71, 0.18, 0.04 },
+            party  = { 0.04, 0.48, 0.13, 0.30 },
+            bars   = { 0.35, 0.04, 0.30, 0.07 },
+            chat   = { 0.03, 0.05, 0.20, 0.24 },
+            map    = { 0.82, 0.05, 0.14, 0.24 },
+        },
+    },
+    {
         id = 'group_center',
         name = 'Group & Healer',
         tag = 'Group',
@@ -103,6 +119,7 @@ end
 local ALIASES = {
     default = 'squanchon_default', squanchon = 'squanchon_default', mine = 'squanchon_default',
     classic = 'classic', split = 'split', corners = 'corners',
+    plates = 'plates', follow = 'plates', platehud = 'plates',
     group = 'group_center', healer = 'group_center', raid = 'group_center',
 }
 
@@ -268,6 +285,25 @@ function Layouts:Apply(id)
             placeLayoutTarget('cast_bar', 0.50, 0.165, 300, 26)
             placeLayoutTarget('target_cast_bar', 0.88, 0.79, 240, 24)
             placeLayoutTarget('focus_cast_bar', 0.88, 0.66, 240, 22)
+        elseif preset.id == 'plates' then
+            -- Character-tracking layout powered by MIT CameraOverShoulderFix.
+            local dx, dy = 0, -180
+            if ns.CameraShoulderFix and ns.CameraShoulderFix.CharacterOffset then
+                ns.CameraShoulderFix:Refresh()
+                local zoom = _G.GetCameraZoom and GetCameraZoom() or 7
+                dx, dy = ns.CameraShoulderFix:CharacterOffset(zoom, 170)
+            end
+            placeUnitMover('player', uiW * 0.50 + dx - pw * 0.5, uiH * 0.50 + dy)
+            placeUnitMover('pet', uiW * 0.50 + dx - pw * 0.5 - 104, uiH * 0.50 + dy - 4)
+            placeUnitMover('target', uiW * 0.50 - tw * 0.5, uiH * 0.86)
+            placeUnitMover('targettarget', uiW * 0.50 + tw * 0.5 + 10, uiH * 0.845)
+            placeUnitMover('focus', uiW * 0.74, uiH * 0.70)
+            placeUnitMover('party', uiW * 0.04, uiH * 0.78)
+            placeUnitMover('raid1', uiW * 0.04, uiH * 0.78)
+            if party then party.growthDirection = 'DOWN_RIGHT'; party.verticalSpacing = 6 end
+            placeLayoutTarget('cast_bar', 0.50, 0.24, 240, 22)
+            placeLayoutTarget('target_cast_bar', 0.50, 0.75, 260, 22)
+            placeLayoutTarget('focus_cast_bar', 0.80, 0.62, 240, 20)
         elseif preset.id == 'group_center' then
             placeUnitMover('player', uiW * 0.18, uiH * 0.25)
             placeUnitMover('pet', uiW * 0.18, uiH * 0.25 - ph - 18)
@@ -292,9 +328,52 @@ function Layouts:Apply(id)
     uf:Update_AllFrames()
     if ns.CastBars and ns.CastBars.ApplyLayout then ns.CastBars:ApplyLayout() end
     if ns.GroupFrames and ns.GroupFrames.Refresh then ns.GroupFrames:Refresh() end
+    if self.SyncCharacterFollow then self:SyncCharacterFollow() end
     if ns.VisualMenu and ns.VisualMenu.Refresh then ns.VisualMenu:Refresh() end
     return true, 'Layout theme applied: ' .. preset.name
 end
+
+-- Smooth out-of-combat character-following loop when the 'plates' layout is active.
+local followDriver, curX, curY
+function Layouts:SyncCharacterFollow()
+    local active = self:CurrentId() == 'plates'
+    if not active then
+        if followDriver then followDriver:SetScript('OnUpdate', nil) end
+        curX, curY = nil, nil
+        return
+    end
+    if not followDriver then followDriver = CreateFrame('Frame') end
+    followDriver:SetScript('OnUpdate', function(_, dt)
+        if InCombatLockdown() or (ns.LayoutEditor and ns.LayoutEditor.active) then return end
+        local uf = ns.UnitFrames
+        local mover = uf and uf.movers and uf.movers.player
+        local fix = ns.CameraShoulderFix
+        if not (mover and fix and fix.CharacterOffset) then return end
+        local uiW = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1920
+        local uiH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 1080
+        local pw = mover:GetWidth()
+        if not pw or pw <= 1 then pw = 205 end
+        local zoom = _G.GetCameraZoom and GetCameraZoom() or 7
+        local dx, dy = fix:CharacterOffset(zoom, 170)
+        local tx = uiW * 0.50 + dx - pw * 0.5
+        local ty = uiH * 0.50 + dy
+        if not curX then curX, curY = tx, ty
+        else
+            local k = math.min(1, (dt or 0.016) * 10)
+            curX = curX + (tx - curX) * k
+            curY = curY + (ty - curY) * k
+        end
+        if math.abs(tx - curX) > 0.25 or math.abs(ty - curY) > 0.25 or not mover._sqFollowPlaced then
+            mover._sqFollowPlaced = true
+            mover:ClearAllPoints()
+            mover:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', curX, curY)
+        end
+    end)
+end
+
+local followInit = CreateFrame('Frame')
+followInit:RegisterEvent('PLAYER_ENTERING_WORLD')
+followInit:SetScript('OnEvent', function() Layouts:SyncCharacterFollow() end)
 
 SLASH_SQUANCHERLAYOUTTHEME1 = '/sqlayout'
 SlashCmdList.SQUANCHERLAYOUTTHEME = function(msg)

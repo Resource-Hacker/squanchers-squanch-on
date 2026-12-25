@@ -438,6 +438,10 @@ local function resolve(name, zoom)
     if value ~= nil and def.clampFixed then value = max(fovMin, min(fovMax, value)) end
   end
   if value ~= nil and def.floor and value < def.floor then value = def.floor end
+  if name == "test_cameraOverShoulder" and value ~= nil and value ~= 0
+      and cfg and cfg.shoulderRaceFix and addon.CameraShoulderFix then
+    value = addon.CameraShoulderFix:Compensate(value)
+  end
   return value
 end
 Camera.Resolve = resolve
@@ -3340,4 +3344,10 @@ function Camera:Command(command)
       c.held and ("on, swivel %s"):format(carry.psi and ("%.2f"):format(carry.psi) or "not read") or "off",
       conv.handed or "none yet"))
   print("/sqms camera status | on | off | restore | capture | options | takeover | release")
+end
+
+if addon.CameraShoulderFix and addon.CameraShoulderFix.OnChange then
+  addon.CameraShoulderFix:OnChange(function()
+    if cfg and cfg.shoulderRaceFix and Camera.active then Camera:SettingsChanged() end
+  end)
 end

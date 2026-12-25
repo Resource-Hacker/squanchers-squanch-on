@@ -276,15 +276,15 @@ local function buildLayoutTab(parent)
     local s = skin()
     local list = (ns.LayoutThemes and ns.LayoutThemes:List()) or {}
     local colW = math.floor((RIGHT_W - 18) / 2)
-    local cardH = 114
-    local gapX, gapY = 10, 10
+    local cardH = 102
+    local gapX, gapY = 10, 8
 
     for i, preset in ipairs(list) do
         local col = (i - 1) % 2
         local row = math.floor((i - 1) / 2)
         local card = CreateFrame('Button', nil, panel)
         card:SetSize(colW, cardH)
-        card:SetPoint('TOPLEFT', panel, 'TOPLEFT', 4 + col * (colW + gapX), -42 - row * (cardH + gapY))
+        card:SetPoint('TOPLEFT', panel, 'TOPLEFT', 4 + col * (colW + gapX), -40 - row * (cardH + gapY))
         card:RegisterForClicks('LeftButtonUp')
         card.presetId = preset.id
 
@@ -301,8 +301,8 @@ local function buildLayoutTab(parent)
 
         if s and s.SmallBorder then s:SmallBorder(card) end
 
-        local mini = createMiniMap(card, colW - 16, 62, false)
-        mini:SetPoint('TOP', card, 'TOP', 0, -7)
+        local mini = createMiniMap(card, colW - 16, 54, false)
+        mini:SetPoint('TOP', card, 'TOP', 0, -6)
         paintMiniMap(mini, preset.diagram, false)
         card.mini = mini
 
@@ -567,13 +567,13 @@ function Hub:Refresh()
     local curLayout = ns.LayoutThemes and ns.LayoutThemes:Current()
     if self.activeInfo then
         self.activeInfo:SetText(string.format('%s  •  %s',
-            curTheme and curTheme.name or 'Forged Gold',
-            curLayout and curLayout.name or 'Squanch-On Default'))
+            curTheme and curTheme.name or 'Squanch-On Classic',
+            curLayout and curLayout.name or 'Squanch-On Classic'))
     end
     if self.miniMap and curLayout then
         paintMiniMap(self.miniMap, curLayout.diagram, true)
     end
-    local themeId = ns.Themes and ns.Themes:CurrentId() or 'forged_gold'
+    local themeId = ns.Themes and ns.Themes:CurrentId() or 'classic'
     for _, card in ipairs(self.skinCards) do
         local on = card.presetId == themeId
         card.activeGlow:SetShown(on)

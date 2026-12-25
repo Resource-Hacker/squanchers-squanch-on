@@ -11,7 +11,7 @@ Skin.borderAlpha = BORDER_ALPHA
 Skin.innerBorderColor = {0.85, 0.66, 0.38, 1}
 local PANEL_R, PANEL_G, PANEL_B, PANEL_ALPHA = 0.054901964962482, 0.054901964962482, 0.054901964962482, 0.66216158866882
 local FACE_BRIGHTNESS = 1
-local MATERIAL = "gear" -- "gear" (Forged Gold default), "wood" (Carved Walnut), "iron" (Forged Iron)
+local MATERIAL = "gear" -- "gear" (Squanch-On Classic default), "wood" (Carved Wood), "iron" (Forged Iron), "ranger" (Green Leather & Bronze)
 local PANEL_GRAIN = false
 local ACCENT_R, ACCENT_G, ACCENT_B = 0.90, 0.684, 0.378
 local USE_ACCENT = false
@@ -22,7 +22,7 @@ local USE_ACCENT = false
 -- Skin.headerTextColor, Skin.bodyTextColor, Skin.accentColor and Skin.borderAlpha,
 -- paint with Skin:FillColor()/Skin:PaintFill(texture), and subscribe with Skin:OnTheme(fn).
 Skin.themeDefaults = {
-    preset = "forged_gold",
+    preset = "classic",
     material = "gear",
     panelGrain = false,
     rim = { r = 0.90, g = 0.684, b = 0.378 }, rimAlpha = 0.95,
@@ -73,7 +73,7 @@ local function themeColor(key)
 end
 local function loadTheme()
     local mat = Skin:Theme("material")
-    if mat ~= "wood" and mat ~= "iron" then mat = "gear" end
+    if mat ~= "wood" and mat ~= "iron" and mat ~= "ranger" then mat = "gear" end
     MATERIAL = mat
     Skin.material = MATERIAL
     PANEL_GRAIN = Skin:Theme("panelGrain") == true
@@ -113,6 +113,7 @@ local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to fra
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
+local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
 local function applySurfaceFill(texture, alpha)
     if PANEL_GRAIN then
@@ -233,9 +234,15 @@ end
 -- use full [0..1] UV space over the identical 55x55 virtual grid so ApplyTheme
 -- can swap every rim live across the whole UI without reloading.
 local atlasFile, atlasLeft, atlasTop, atlasDX, atlasDY
+local CUSTOM_ATLASES = {
+    wood = WOOD_ATLAS_FILE,
+    iron = IRON_ATLAS_FILE,
+    ranger = RANGER_ATLAS_FILE,
+}
 local function applyAtlasSlice(texture, x1, y1, x2, y2, isInner)
-    if MATERIAL == "wood" or MATERIAL == "iron" then
-        texture:SetTexture(MATERIAL == "wood" and WOOD_ATLAS_FILE or IRON_ATLAS_FILE)
+    local customFile = CUSTOM_ATLASES[MATERIAL]
+    if customFile then
+        texture:SetTexture(customFile)
         local inv = 1 / 55
         -- For custom atlases, sample the sculpted bright wood/iron crown (47.2..48.2)
         -- when drawing thin inner outlines so they stay crisp and warm.

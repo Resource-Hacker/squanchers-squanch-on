@@ -189,6 +189,13 @@ Options:Add('camera', {
         get = function() local cfg = Camera:Config(); return cfg and cfg.enabled == true or false end,
         set = function(_, on) config().enabled = on end,
         apply = function(_, on) if on then Camera:Enable() else Camera:Disable(false) end end },
+    { id = 'camera.shoulderRaceFix', type = 'toggle', label = 'Normalize shoulder offset by race & form', section = 'Status',
+        desc = 'Uses CameraOverShoulderFix race, gender, shapeshift-form and mount factors so the over-the-shoulder offset feels consistent across characters, forms and mounts.',
+        keywords = 'camera shoulder race form mount offset fix normalization', default = false, combatSafe = true, disabled = notReady,
+        hidden = function() return not ns.CameraShoulderFix end,
+        get = function() local cfg = Camera:Config(); return cfg and cfg.shoulderRaceFix == true or false end,
+        set = function(_, on) config().shoulderRaceFix = on and true or false end,
+        apply = changed },
 
     converge('enabled', { type = 'toggle', label = 'Aim convergence',
         desc = 'While the camera zooms, it turns so that what is under the reticle stays there although the shoulder offset changes. With nothing to aim at, the reticle keeps pointing at the spot the fallback distance ahead.',

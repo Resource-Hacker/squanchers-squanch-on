@@ -28,6 +28,7 @@ MouseoverCasting.lua
 MouseoverInteractIcon.lua
 HordeReticleData.lua
 HordeReticle.lua
+CameraShoulderFix.lua
 Camera.lua
 GraphicsRange.lua
 TargetCrosshairs.lua
