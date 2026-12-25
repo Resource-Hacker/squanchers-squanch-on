@@ -628,8 +628,9 @@ end
 
 function Bars:LayoutCastAndExtras()
     if InCombatLockdown() then self.pending = true; return end
+    local ownCast = ns.CastBars and ns.CastBars:OwnsBlizzardPlayer()
     local cast = PlayerCastingBarFrame or CastingBarFrame
-    if cast then
+    if cast and not ownCast then
         scale(cast, 0.75)
         point(cast, "BOTTOM", UIParent, "BOTTOM", 0, 147.1999816894531)
         cast:SetSize(300, 20)
@@ -643,7 +644,11 @@ function Bars:LayoutCastAndExtras()
     local extra = ExtraAbilityContainer or ExtraActionBarFrame
     if extra then point(extra, "TOP", UIParent, "CENTER", -3.1998291015625, -74.39997863769531) end
     if ns.LayoutTargets then
-        ns.LayoutTargets:ApplyScale("cast_bar", cast)
+        if ownCast then
+            ns.CastBars:ApplyLayout()
+        else
+            ns.LayoutTargets:ApplyScale("cast_bar", cast)
+        end
         ns.LayoutTargets:ApplyScale("vehicle_leave", leave)
         ns.LayoutTargets:ApplyScale("extra_action", extra)
     end

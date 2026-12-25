@@ -64,6 +64,7 @@ NameplateEnhance.lua
 NameplatePreview.lua
 OriginalUnitFrameLighting.lua
 OriginalUnitFrameBorders.lua
+CastBars.lua
 MinimapPanel.lua
 NativeActionBars.lua
 NativeDataBars.lua
@@ -100,6 +101,7 @@ options/Nameplates.lua
 options/NameplatesNative.lua
 options/Tooltip.lua
 options/UnitFrames.lua
+options/CastBars.lua
 options/Layout.lua
 options/Camera.lua
 options/Graphics.lua

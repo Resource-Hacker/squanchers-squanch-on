@@ -48,6 +48,7 @@ local function applyTracker()
     skin:FitTracker()
 end
 local function applyAux() if ns.AuxiliaryLayout then ns.AuxiliaryLayout:Apply(true) end end
+local function applyCastBars() if ns.CastBars then ns.CastBars:ApplyLayout() end end
 
 local function boundsFrames(frame)
     local frames={frame}
@@ -199,12 +200,20 @@ function Targets:Register()
         { 'pet_bar', 'Pet action bar', 'PetActionBar' },
         { 'stance_bar', 'Stance bar', 'StanceBar' },
         { 'possess_bar', 'Possess bar', 'PossessActionBar' },
-        { 'cast_bar', 'Player cast bar', PlayerCastingBarFrame and 'PlayerCastingBarFrame' or 'CastingBarFrame' },
         { 'vehicle_leave', 'Vehicle leave', 'MainMenuBarVehicleLeaveButton' },
         { 'extra_action', 'Extra ability', ExtraAbilityContainer and 'ExtraAbilityContainer' or 'ExtraActionBarFrame' },
     }) do
         local id, label, name = unpack(item)
         register(id, label, function() return _G[name] end, 'scale', applyBars, 25)
+    end
+    if ns.CastBars then
+        for _, spec in ipairs(ns.CastBars.UNITS or {}) do
+            local unit = spec.key
+            register(spec.layoutId, spec.label, function() return ns.CastBars and ns.CastBars:GetFrame(unit) end, 'scale', applyCastBars, 100)
+        end
+    else
+        local blizzCast = PlayerCastingBarFrame and 'PlayerCastingBarFrame' or 'CastingBarFrame'
+        register('cast_bar', 'Player cast bar', function() return _G[blizzCast] end, 'scale', applyBars, 25)
     end
     -- The retired aura panel has no handle; its place is taken by the buff and debuff bars.
     for _, item in ipairs({ { 'minimap_buttons', 'Minimap addon buttons', 'SquanchOnMinimapButtons' } }) do

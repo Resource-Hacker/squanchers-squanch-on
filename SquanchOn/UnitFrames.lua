@@ -590,6 +590,15 @@ local function createCast(frame)
 end
 local function configureCast(frame,config)
     local cast=frame.Castbar;local overlay=config.overlayOnFrame
+    if ns.CastBars and ns.CastBars:SuppressesUnitOverlay(frame.squancherKey) then
+        if frame.Power then
+            frame.Power:SetAlpha(1)
+            if frame.Power.Text then frame.Power.Text:SetAlpha(1) end
+        end
+        element(frame,'Castbar',false)
+        cast:Hide()
+        return
+    end
     local B,S=UF.BORDER,UF.SPACING;local inset=B+S
     local region=(overlay=='Power' and frame.USE_POWERBAR and frame.Power)
         or (overlay=='Health' and frame.Health) or nil
