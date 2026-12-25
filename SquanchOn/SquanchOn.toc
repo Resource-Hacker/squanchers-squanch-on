@@ -5,7 +5,7 @@
 ## Version: 1.1.0
 ## SavedVariables: SquanchOnDB
 ## AddonCompartmentFunc: SquanchOn_OnAddonCompartmentClick
-## OptionalDeps: Plater, DynamicCam, OpenMap, Waybound_Map
+## OptionalDeps: Plater, DynamicCam, OpenMap, Waybound_Map, LucidVials
 ## X-oUF: SquanchOnUF
 ## X-License: MIT; bundled and required components retain their own licenses
 ## X-Website: https://github.com/Resource-Hacker/squanchers-squanch-on
@@ -64,6 +64,7 @@ NameplateEnhance.lua
 NameplatePreview.lua
 OriginalUnitFrameLighting.lua
 OriginalUnitFrameBorders.lua
+UnitFrameLiquid.lua
 MinimapPanel.lua
 NativeActionBars.lua
 NativeDataBars.lua
