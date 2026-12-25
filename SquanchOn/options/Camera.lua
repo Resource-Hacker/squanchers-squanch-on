@@ -126,7 +126,7 @@ local function settingRows(list, def, section, entryOf, shippedOf, gate)
             local entry = entryOf(ctx, true)
             entry.curveOn = on
             if on and not (entry.curve and #entry.curve >= 2) then
-                local fixed = entry.value or Camera.Resolve(name, 0) or 0
+                local fixed = entry.value or Camera.Resolve(name, 0, true) or 0
                 entry.curve = { { zoom = 0, value = fixed }, { zoom = 25, value = fixed } }
             end
         end,
@@ -190,7 +190,7 @@ Options:Add('camera', {
         set = function(_, on) config().enabled = on end,
         apply = function(_, on) if on then Camera:Enable() else Camera:Disable(false) end end },
     { id = 'camera.shoulderRaceFix', type = 'toggle', label = 'Normalize shoulder offset by race & form', section = 'Status',
-        desc = 'Uses CameraOverShoulderFix race, gender, shapeshift-form and mount factors so the over-the-shoulder offset feels consistent across characters, forms and mounts.',
+        desc = 'Uses CameraOverShoulderFix race, gender, shapeshift-form and mount factors so the over-the-shoulder offset stays consistent across characters, forms and mounts. Aim convergence uses the true physical offset so zoom compensation stays exact.',
         keywords = 'camera shoulder race form mount offset fix normalization', default = false, combatSafe = true, disabled = notReady,
         hidden = function() return not ns.CameraShoulderFix end,
         get = function() local cfg = Camera:Config(); return cfg and cfg.shoulderRaceFix == true or false end,

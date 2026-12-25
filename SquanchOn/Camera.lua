@@ -425,7 +425,7 @@ local function curveValue(name, points, zoom)
   if b.zoom == a.zoom then return b.value end
   return a.value + (zoom - a.zoom) / (b.zoom - a.zoom) * (b.value - a.value)
 end
-local function resolve(name, zoom)
+local function resolve(name, zoom, rawOnly)
   local entry, curved = entryFor(name)
   local def, value = DEF[name], nil
   if curved then
@@ -438,7 +438,7 @@ local function resolve(name, zoom)
     if value ~= nil and def.clampFixed then value = max(fovMin, min(fovMax, value)) end
   end
   if value ~= nil and def.floor and value < def.floor then value = def.floor end
-  if name == "test_cameraOverShoulder" and value ~= nil and value ~= 0
+  if not rawOnly and name == "test_cameraOverShoulder" and value ~= nil and value ~= 0
       and cfg and cfg.shoulderRaceFix and addon.CameraShoulderFix then
     value = addon.CameraShoulderFix:Compensate(value)
   end
@@ -866,7 +866,19 @@ local function position(unit)
   if ok and not secret(north) and not secret(west) and type(north) == "number" and type(west) == "number" then return north, west end
 end
 -- First person has no shoulder offset whatever the curve says at zoom 0.
-local function shoulderAt(zoom) return zoom < 0.05 and 0 or (resolve("test_cameraOverShoulder", zoom) or 0) end
+-- With shoulderRaceFix active, resolve() returns the model-compensated CVar;
+-- PhysicalOffset() converts it back to the Orc-baseline world shift that
+-- cfg.converge.scale (1.11) expects, so convergence stays exact across races,
+-- forms, mounts, and even +/-15 CVar clamping.
+local function shoulderAt(zoom)
+  if zoom < 0.05 then return 0 end
+  local cvar = resolve("test_cameraOverShoulder", zoom) or 0
+  if cvar ~= 0 and cfg and cfg.shoulderRaceFix and addon.CameraShoulderFix and addon.CameraShoulderFix.PhysicalOffset then
+    return addon.CameraShoulderFix:PhysicalOffset(cvar)
+  end
+  return cvar
+end
+Camera.ShoulderAt = shoulderAt
 local function convergeAngle(offset, distance)
   return deg(asin(max(-1, min(1, offset * cfg.converge.scale / max(1, distance)))))
 end
@@ -3118,6 +3130,9 @@ function Camera:Enable()
   self.active = true
   current, entered, delayUntil, lastZoom = nil, false, nil, nil
   clear(lastSituationZoom); clear(cameFrom)
+  if cfg.shoulderRaceFix and addon.CameraShoulderFix and addon.CameraShoulderFix.Refresh then
+    addon.CameraShoulderFix:Refresh()
+  end
   self:SettingsChanged()
 end
 events:SetScript("OnEvent", function(self, event, unit)
@@ -3174,6 +3189,9 @@ function Camera:SettingsChanged()
   gaugeEnd(); endFocus(); stopConverge(); lock.release()
   carry.rearm()
   if current and not current.enabled then change(current, nil) end
+  if cfg.shoulderRaceFix and addon.CameraShoulderFix and addon.CameraShoulderFix.Refresh then
+    addon.CameraShoulderFix:Refresh()
+  end
   compile()
   rebuild()
   applyStatic()
@@ -3321,9 +3339,14 @@ function Camera:Command(command)
   local zoom = GetCameraZoom()
   local waiting = 0
   for _ in pairs(deferred) do waiting = waiting + 1 end
-  print(("Squanch-On camera: %s; zoom=%.2f; right=%s (set %.3f); FoV=%s (set %.1f); dynamicPitch=%s; situation=%s; driver=%s; errors=%d; waiting for combat end=%d")
+  local shoulderSet = resolve("test_cameraOverShoulder", zoom) or 0
+  local shoulderNote = ""
+  if cfg.shoulderRaceFix and addon.CameraShoulderFix and addon.CameraShoulderFix.Describe then
+    shoulderNote = ("; raceFix=%s, phys=%.3f"):format(addon.CameraShoulderFix:Describe(shoulderSet), shoulderAt(zoom))
+  end
+  print(("Squanch-On camera: %s; zoom=%.2f; right=%s (set %.3f%s); FoV=%s (set %.1f); dynamicPitch=%s; situation=%s; driver=%s; errors=%d; waiting for combat end=%d")
     :format(self.active and "active" or self.blocked and "blocked by DynamicCam" or "off", zoom,
-      tostring(GetCVar("test_cameraOverShoulder")), resolve("test_cameraOverShoulder", zoom) or 0,
+      tostring(GetCVar("test_cameraOverShoulder")), shoulderSet, shoulderNote,
       tostring(GetCVar("cameraFov")), resolve("cameraFov", zoom) or 0, tostring(GetCVar("test_cameraDynamicPitch")),
       current and current.name or "none", self:IsAwake() and "running" or "asleep", errors, waiting))
   local c = cfg.converge
@@ -3346,8 +3369,22 @@ function Camera:Command(command)
   print("/sqms camera status | on | off | restore | capture | options | takeover | release")
 end
 
+-- Re-applies test_cameraOverShoulder cleanly when race/form/mount changes
+-- without tearing down active aim convergence or reticle follow state.
+function Camera:RefreshShoulder()
+  if not (self.active and cfg and cfg.shoulderRaceFix) then return end
+  lastValue.test_cameraOverShoulder = nil
+  if trans.test_cameraOverShoulder then return end
+  local zoom = GetCameraZoom()
+  local value = resolve("test_cameraOverShoulder", zoom)
+  if value ~= nil then
+    if DEF.test_cameraOverShoulder.dynamic then lastValue.test_cameraOverShoulder = value end
+    setCVar("test_cameraOverShoulder", value)
+  end
+end
+
 if addon.CameraShoulderFix and addon.CameraShoulderFix.OnChange then
   addon.CameraShoulderFix:OnChange(function()
-    if cfg and cfg.shoulderRaceFix and Camera.active then Camera:SettingsChanged() end
+    Camera:RefreshShoulder()
   end)
 end
