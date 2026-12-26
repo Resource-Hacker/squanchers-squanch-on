@@ -164,7 +164,8 @@ local function build(frame, style)
     local fill = proxy:CreateTexture(nil, 'BACKGROUND', nil, -8)
     -- Fixed-size corner caps: the rim does not stretch while the proxy grows.
     local border = skin:Panel(proxy, style, 0)
-    local state = { frame = frame, proxy = proxy, fill = fill, border = border,
+    if border then border.isMotionProxy = true; skin:RefreshBorderEdges(border) end
+    local state = { frame = frame, proxy = proxy, fill = fill, border = border, style = style,
         group = alphaGroup(frame) }
     state.group:SetScript('OnFinished', function() finish(state) end)
     frame:HookScript('OnHide', function()
@@ -217,8 +218,12 @@ local function open(frame, anchor, shell, style, direction, delay)
             proxy:SetPoint('BOTTOMLEFT', shell, 'BOTTOMLEFT', 0, 0)
             proxy:SetPoint('BOTTOMRIGHT', shell, 'BOTTOMRIGHT', 0, 0)
         end
-        extent(proxy, 1)
-        proxy:SetAlpha(1)
+        local minExt = (skin.MinProxyExtent and skin:MinProxyExtent(state.style or style)) or Motion.minHeight
+        local full0 = measure(shell) or minExt
+        local initExt = math.min(minExt, math.max(1, full0))
+        extent(proxy, initExt)
+        if skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, initExt) end
+        proxy:SetAlpha(0)
         skin:StylePanelBackground(state.fill, state.border)
     end
     local placed = delay == 0
@@ -251,13 +256,15 @@ local function open(frame, anchor, shell, style, direction, delay)
         local t = elapsed - delay
         if t < 0 then return end
         if not placed then place(); placed = true end
-        -- Unfold: a long, soft landing (quartic ease-out).
-        extent(proxy, math.max(math.min(Motion.minHeight, full), full * Motion:Ease(t / Motion.grow)))
-        -- Hand-over: the window's own translucent shell fades in over the
-        -- stand-in. Fading the stand-in linearly would let the two fills add up
-        -- unevenly (a visible pulse); this keeps their combined opacity constant.
+        -- Unfold: a long, soft landing (quartic ease-out), respecting min corner-cap extent.
+        local minExt = (skin.MinProxyExtent and skin:MinProxyExtent(state.style or style)) or Motion.minHeight
+        local curExt = math.max(math.min(minExt, full), full * Motion:Ease(t / Motion.grow))
+        extent(proxy, curExt)
+        if skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, curExt) end
+        -- Smooth fade-in over first 12% of unfold + constant-opacity hand-over as content appears.
+        local intro = math.min(1, t / math.max(0.03, Motion.grow * 0.14))
         local shown = math.max(0, math.min(1, (t - hold) / Motion.fade))
-        proxy:SetAlpha((1 - shown) / (1 - fillAlpha * shown))
+        proxy:SetAlpha(intro * (1 - shown) / (1 - fillAlpha * shown))
     end)
     proxy:Show()
     play(state.group, delay)
@@ -336,6 +343,7 @@ local function buildClose(frame, style)
     proxy.ignoreInLayout = true
     local fill = proxy:CreateTexture(nil, 'BACKGROUND', nil, -8)
     local border = skin:Panel(proxy, style or 'compact', 0)
+    if border then border.isMotionProxy = true; skin:RefreshBorderEdges(border) end
     local cs = { frame = frame, proxy = proxy, fill = fill, border = border, style = style or 'compact' }
     frame:HookScript('OnHide', function()
         if cs.running and not cs.handingOff then
@@ -471,21 +479,23 @@ local function closeMotion(frame, anchor, shell, style, onDone, onProgress, dire
         end
 
         local slideP = math.max(0, math.min(1, (p - slideStart) / (1 - slideStart)))
-        -- Smooth cubic ease-in-out retract into the attached edge.
+        -- Smooth cubic ease-in-out retract into the attached edge without crushing corner caps.
         local eased = slideP * slideP * (3 - 2 * slideP)
+        local minExt = (skin.MinProxyExtent and skin:MinProxyExtent(cs.style)) or 16
         local curExtent
         if sideways then
-            curExtent = math.max(1, fullW * (1 - eased))
+            curExtent = math.max(math.min(minExt, fullW), fullW * (1 - eased))
             proxy:SetWidth(curExtent)
         else
-            curExtent = math.max(1, fullH * (1 - eased))
+            curExtent = math.max(math.min(minExt, fullH), fullH * (1 - eased))
             proxy:SetHeight(curExtent)
         end
+        if skin.SyncProxyCorners then skin:SyncProxyCorners(cs.border, curExtent) end
 
-        -- Constant-opacity hand-over while content dissolves, then crisp dock into rim.
+        -- Constant-opacity hand-over while content dissolves, then smooth fade into rim.
         local proxyAlpha = (1 - contentAlpha) / (1 - fillAlpha * contentAlpha)
-        if slideP > 0.84 then
-            proxyAlpha = proxyAlpha * math.max(0, 1 - (slideP - 0.84) / 0.16)
+        if slideP > 0.72 then
+            proxyAlpha = proxyAlpha * math.max(0, 1 - (slideP - 0.72) / 0.28)
         end
         proxy:SetAlpha(math.max(0, math.min(1, proxyAlpha)))
 

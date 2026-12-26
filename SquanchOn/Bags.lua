@@ -344,6 +344,7 @@ function Bags:PlayOpen()
         proxy.ignoreInLayout = true
         proxy.fill = proxy:CreateTexture(nil, 'BACKGROUND', nil, -8)
         proxy.border = skin:Panel(proxy, 'dialog', 0)
+        if proxy.border then proxy.border.isMotionProxy = true; skin:RefreshBorderEdges(proxy.border) end
         self.proxy = proxy
     end
     proxy:SetFrameStrata(frame:GetFrameStrata())
@@ -352,9 +353,11 @@ function Bags:PlayOpen()
     proxy:ClearAllPoints()
     proxy:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', 0, 0)
     proxy:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', 0, 0)
-    local least = math.min(16, full)
+    local minExt = (skin.MinProxyExtent and skin:MinProxyExtent('dialog')) or 16
+    local least = math.min(minExt, full)
     proxy:SetWidth(least)
-    proxy:SetAlpha(1)
+    if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, least) end
+    proxy:SetAlpha(0)
     skin:StylePanelBackground(proxy.fill, proxy.border)
     self.opening = true
     frame:SetAlpha(0)
@@ -364,10 +367,14 @@ function Bags:PlayOpen()
         if elapsed >= grow + fade or not frame:IsShown() then self:StopOpen(); return end
         if elapsed < grow then
             local eased = 1 - (1 - elapsed / grow) ^ 3
-            proxy:SetWidth(math.max(least, full * eased))
+            local curW = math.max(least, full * eased)
+            proxy:SetWidth(curW)
+            if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, curW) end
+            proxy:SetAlpha(math.min(1, elapsed / math.max(0.03, grow * 0.14)))
         else
             local t = (elapsed - grow) / fade
             proxy:SetWidth(full)
+            if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, full) end
             proxy:SetAlpha(1 - t)
             frame:SetAlpha(t)
         end

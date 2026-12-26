@@ -557,6 +557,10 @@ local function buildMotion(frame, panel)
     proxy:Hide(); proxy:EnableMouse(false); proxy.ignoreInLayout = true
     proxy:SetFrameLevel(frame:GetFrameLevel())
     local fill, border = shell(proxy)
+    if border then
+        border.isMotionProxy = true
+        if ns.DarkSkin and ns.DarkSkin.RefreshBorderEdges then ns.DarkSkin:RefreshBorderEdges(border) end
+    end
     local group = frame:CreateAnimationGroup()
     local hold = group:CreateAnimation('Alpha')
     hold:SetOrder(1); hold:SetFromAlpha(0); hold:SetToAlpha(0)
@@ -576,12 +580,17 @@ local function playMotion(self)
     local state = self.motion
     if not state then state = buildMotion(frame, panel); self.motion = state end
     if state.running then return end
+    local skin = ns.DarkSkin
     local proxy, rim = state.proxy, rimWidth()
     proxy:ClearAllPoints()
     proxy:SetPoint('TOPLEFT', panel, 'TOPRIGHT', rim, 0)
     proxy:SetPoint('BOTTOMLEFT', panel, 'BOTTOMRIGHT', rim, 0)
-    proxy:SetWidth(1); proxy:SetAlpha(1)
-    ns.DarkSkin:FitPanelBackground(state.fill, state.border)
+    local minExt = (skin and skin.MinProxyExtent and skin:MinProxyExtent('minimap')) or 16
+    local full0 = frame:GetWidth() or minExt
+    local least = math.min(minExt, math.max(1, full0))
+    proxy:SetWidth(least); proxy:SetAlpha(0)
+    if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, least) end
+    skin:FitPanelBackground(state.fill, state.border)
     state.running = true
     local elapsed, total = 0, grow + fade
     proxy:SetScript('OnUpdate', function(_, delta)
@@ -590,9 +599,13 @@ local function playMotion(self)
         if elapsed >= total or not full or full <= 0 or not frame:IsVisible() then finishMotion(state); return end
         if elapsed < grow then
             local eased = 1 - (1 - elapsed / grow) ^ 3
-            proxy:SetWidth(math.max(math.min(16, full), full * eased))
+            local curW = math.max(math.min(minExt, full), full * eased)
+            proxy:SetWidth(curW)
+            if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, curW) end
+            proxy:SetAlpha(math.min(1, elapsed / math.max(0.03, grow * 0.16)))
         else
             proxy:SetWidth(full)
+            if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, full) end
             proxy:SetAlpha(1 - (elapsed - grow) / fade)
         end
     end)

@@ -200,42 +200,69 @@ end
 
 local refreshHeaderTileVisual
 
-local function attachEspressoCradle(holder, padX, padY, capScale, sides, maxCapW)
+local function attachEspressoCradle(holder, padX, railH, sides, capW)
     local skin = ns.DarkSkin
     if not (holder and skin) then return nil end
     sides = sides or "both"
+    padX = padX or 4
+    railH = railH or 7
+    local clearance = 1.5
     local cradle = CreateFrame("Frame", nil, holder)
     cradle:EnableMouse(false); cradle.ignoreInLayout = true
     cradle:SetFrameLevel(math.max(0, holder:GetFrameLevel()))
-    cradle:SetPoint("TOPLEFT", holder, "TOPLEFT", -(padX or 4), padY or 5)
-    cradle:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", padX or 4, -(padY or 5))
+    cradle:SetPoint("TOPLEFT", holder, "TOPLEFT", -padX, railH + clearance)
+    cradle:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", padX, -(railH + clearance))
 
-    -- 3D Blender-rendered dark smoked espresso walnut + matte-black anodized bar rail
-    local rail = cradle:CreateTexture(nil, "BACKGROUND", nil, -6)
-    rail:SetAllPoints(cradle)
-    if skin.ESPRESSO_CRADLE_RAIL then
-        rail:SetTexture(skin.ESPRESSO_CRADLE_RAIL)
-        rail:SetTexCoord(0, 1, 0, 1)
-        rail:SetVertexColor(1, 1, 1, 0.98)
+    -- Deep matte-black anodized aluminum deck bed directly behind the button rows
+    local bed = cradle:CreateTexture(nil, "BACKGROUND", nil, -7)
+    bed:SetPoint("TOPLEFT", cradle, "TOPLEFT", 0, -railH + 1)
+    bed:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", 0, railH - 1)
+    bed:SetColorTexture(0.048, 0.046, 0.045, 0.96)
+
+    -- Dedicated 3D Blender-rendered dark smoked espresso walnut TOP & BOTTOM planks
+    -- mounted at fixed railH height strictly ABOVE Row 1 and BELOW Row 2!
+    local topPlank = cradle:CreateTexture(nil, "BACKGROUND", nil, -5)
+    topPlank:SetPoint("TOPLEFT", cradle, "TOPLEFT", 0, 0)
+    topPlank:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", 0, 0)
+    topPlank:SetHeight(railH + 0.5)
+    if skin.ESPRESSO_CRADLE_TOP then
+        topPlank:SetTexture(skin.ESPRESSO_CRADLE_TOP)
+        topPlank:SetTexCoord(0, 1, 0, 1)
+        topPlank:SetSnapToPixelGrid(false); topPlank:SetTexelSnappingBias(0)
+        topPlank:SetVertexColor(1, 1, 1, 1)
     else
-        rail:SetColorTexture(0.055, 0.044, 0.036, 0.95)
+        topPlank:SetColorTexture(0.24, 0.15, 0.095, 0.98)
     end
 
-    -- Subtle inner seam accent where paired clusters face each other (no colliding middle endcap!)
+    local botPlank = cradle:CreateTexture(nil, "BACKGROUND", nil, -5)
+    botPlank:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 0, 0)
+    botPlank:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", 0, 0)
+    botPlank:SetHeight(railH + 0.5)
+    if skin.ESPRESSO_CRADLE_BOT then
+        botPlank:SetTexture(skin.ESPRESSO_CRADLE_BOT)
+        botPlank:SetTexCoord(0, 1, 0, 1)
+        botPlank:SetSnapToPixelGrid(false); botPlank:SetTexelSnappingBias(0)
+        botPlank:SetVertexColor(1, 1, 1, 1)
+    else
+        botPlank:SetColorTexture(0.22, 0.14, 0.088, 0.98)
+    end
+
+    -- Crisp anodized dark inner edge on the non-capped side where paired clusters face
     if sides == "left" or sides == "right" then
         local seam = cradle:CreateTexture(nil, "BACKGROUND", nil, -4)
         seam:SetWidth(2)
         if sides == "left" then
-            seam:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", 0, -2)
-            seam:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", 0, 2)
+            seam:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", 0, 0)
+            seam:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", 0, 0)
         else
-            seam:SetPoint("TOPLEFT", cradle, "TOPLEFT", 0, -2)
-            seam:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 0, 2)
+            seam:SetPoint("TOPLEFT", cradle, "TOPLEFT", 0, 0)
+            seam:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 0, 0)
         end
-        seam:SetColorTexture(0.14, 0.13, 0.12, 0.96)
+        seam:SetColorTexture(0.08, 0.075, 0.07, 0.98)
     end
 
-    -- Velvety satin cast antique-brass vertical endcap brackets on outer side(s) only
+    -- Velvety satin cast antique-brass vertical endcap brackets anchored STRICTLY
+    -- OUTSIDE holder so they hug the outer walnut beam ends and NEVER overlap Slot 1/9!
     local capL, capR
     if sides == "both" or sides == "left" then
         capL = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
@@ -252,18 +279,17 @@ local function attachEspressoCradle(holder, padX, padY, capScale, sides, maxCapW
 
     local function syncCapSize()
         local h = cradle:GetHeight() or 40
-        local cw = math.max(8, math.min(maxCapW or 18, h * (capScale or 0.36)))
-        local ch = h + 6
-        local over = math.floor(cw * 0.42)
+        local cw = capW or math.max(9, math.min(16, h * 0.28))
+        local ch = h + 4
         if capL then
             capL:ClearAllPoints()
             capL:SetSize(cw, ch)
-            capL:SetPoint("LEFT", cradle, "LEFT", -over, 0)
+            capL:SetPoint("RIGHT", holder, "LEFT", -1, 0)
         end
         if capR then
             capR:ClearAllPoints()
             capR:SetSize(cw, ch)
-            capR:SetPoint("RIGHT", cradle, "RIGHT", over, 0)
+            capR:SetPoint("LEFT", holder, "RIGHT", 1, 0)
         end
     end
     cradle:HookScript("OnSizeChanged", syncCapSize)
@@ -285,13 +311,12 @@ function Bars:GroupBorders()
         local top, bottom = spec.pair[1], spec.pair[2]
         local holder = CreateFrame("Frame", nil, UIParent)
         holder:EnableMouse(false); holder.ignoreInLayout = true
-        holder:SetFrameStrata("MEDIUM"); holder:SetFrameLevel(1)
+        -- LOW strata sits strictly beneath MEDIUM action buttons so cradles never
+        -- compete with button slots, cooldown sweeps, or spell proc animations.
+        holder:SetFrameStrata("LOW"); holder:SetFrameLevel(1)
         holder:SetPoint("TOPLEFT", top, "TOPLEFT")
         holder:SetPoint("BOTTOMRIGHT", bottom, "BOTTOMRIGHT")
         holder:SetAlpha(top:GetAlpha())
-        -- Each cell carries the exact equipment-slot rim. Keep this transparent
-        -- group holder for the layout editor on Classic; Espresso mounts a 3D cradle
-        -- with outer left/right cast-brass endcaps (zero middle collision).
         hooksecurefunc(top, "SetAlpha", function(_, alpha) holder:SetAlpha(alpha) end)
         local function visibility() holder:SetShown(top:IsVisible() and bottom:IsVisible()) end
         top:HookScript("OnShow", visibility); top:HookScript("OnHide", visibility)
@@ -299,22 +324,26 @@ function Bars:GroupBorders()
         visibility()
         holder.layoutBoundsBars = { top, bottom }
         self.borderGroups[#self.borderGroups + 1] = holder
-        local cradle = attachEspressoCradle(holder, 3, 5, 0.34, spec.sides, 17)
+        local cradle = attachEspressoCradle(holder, 4, 7.0, spec.sides, 14)
         if cradle then self.espressoCradles[#self.espressoCradles + 1] = cradle end
     end
-    -- Sleek low-profile Espresso cradle for PetActionBar
+    -- Crisp low-profile Espresso cradle for PetActionBar with opaque anodized center bridge
     if PetActionBar then
         local petHolder = CreateFrame("Frame", nil, UIParent)
         petHolder:EnableMouse(false); petHolder.ignoreInLayout = true
-        petHolder:SetFrameStrata("MEDIUM"); petHolder:SetFrameLevel(1)
+        petHolder:SetFrameStrata("LOW"); petHolder:SetFrameLevel(1)
         petHolder:SetPoint("TOPLEFT", PetActionBar, "TOPLEFT")
         petHolder:SetPoint("BOTTOMRIGHT", PetActionBar, "BOTTOMRIGHT")
-        petHolder:SetAlpha(math.max(0.82, PetActionBar:GetAlpha()))
-        hooksecurefunc(PetActionBar, "SetAlpha", function(_, alpha) petHolder:SetAlpha(math.max(alpha, alpha > 0.05 and 0.78 or 0)) end)
+        local function syncPetAlpha(_, a)
+            a = a or PetActionBar:GetAlpha() or 1
+            petHolder:SetAlpha(a > 0.05 and math.max(0.88, a) or 0)
+        end
+        syncPetAlpha()
+        hooksecurefunc(PetActionBar, "SetAlpha", syncPetAlpha)
         local function petVis() petHolder:SetShown(PetActionBar:IsVisible()) end
         PetActionBar:HookScript("OnShow", petVis); PetActionBar:HookScript("OnHide", petVis)
         petVis()
-        local petCradle = attachEspressoCradle(petHolder, 3, 3, 0.34, "both", 11)
+        local petCradle = attachEspressoCradle(petHolder, 4, 4.5, "both", 10)
         if petCradle then self.espressoCradles[#self.espressoCradles + 1] = petCradle end
     end
     if ns.DarkSkin and ns.DarkSkin.OnTheme then

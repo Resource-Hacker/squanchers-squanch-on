@@ -128,7 +128,7 @@ local fittedFills = setmetatable({}, weak) -- Panel background textures fitted v
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
-local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v2-atlas.tga"
+local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v3-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
@@ -143,11 +143,12 @@ local ESPRESSO_PLAQUE_L = BORDER_MASKS .. "espresso-studio-v2-plaque-left.tga"
 local ESPRESSO_PLAQUE_M = BORDER_MASKS .. "espresso-studio-v2-plaque-mid.tga"
 local ESPRESSO_PLAQUE_R = BORDER_MASKS .. "espresso-studio-v2-plaque-right.tga"
 local ESPRESSO_SLOT_WELL = BORDER_MASKS .. "espresso-studio-v2-slot-well.tga"
-local ESPRESSO_SLOT_BEZEL = BORDER_MASKS .. "espresso-studio-v2-slot-bezel.tga"
+local ESPRESSO_SLOT_BEZEL = BORDER_MASKS .. "espresso-studio-v3-slot-bezel.tga"
 Skin.ESPRESSO_ICON_RIM = BORDER_MASKS .. "espresso-studio-v2-icon-rim.tga"
 Skin.ESPRESSO_CRADLE_L = BORDER_MASKS .. "espresso-studio-v2-cradle-end-l.tga"
 Skin.ESPRESSO_CRADLE_R = BORDER_MASKS .. "espresso-studio-v2-cradle-end-r.tga"
-Skin.ESPRESSO_CRADLE_RAIL = BORDER_MASKS .. "espresso-studio-v2-cradle-rail.tga"
+Skin.ESPRESSO_CRADLE_TOP = BORDER_MASKS .. "espresso-studio-v3-cradle-top.tga"
+Skin.ESPRESSO_CRADLE_BOT = BORDER_MASKS .. "espresso-studio-v3-cradle-bot.tga"
 Skin.ESPRESSO_BAR_FILE = "Interface\\AddOns\\" .. addonName .. "\\media\\textures\\bar-espresso.tga"
 Skin.ESPRESSO_MEDIA = {
     ring = BORDER_MASKS .. "espresso-studio-v2-map-ring.tga",
@@ -282,6 +283,15 @@ end
 function Skin:StackedGap(bottomStyle, topStyle)
     if MATERIAL == "gear" then return 0 end
     return self:RimOuterWidth(bottomStyle or "compact") + self:RimOuterWidth(topStyle or "compact")
+end
+
+-- Minimum width/height a DrawerMotion unfold/retract proxy needs so opposite
+-- corner caps (edge x 2) never cross over or invert the edge slices.
+function Skin:MinProxyExtent(style)
+    local name = style or "dialog"
+    local eff = effectiveSpec(name, styles[name] or styles.dialog)
+    local offset = eff.contentFit and (eff.edge * 9 / 13) or eff.offset
+    return math.max(16, math.ceil(eff.edge * 2 - offset * 2 + 4))
 end
 
 -- Editor bounds use the painted gold, excluding the atlas's empty halo.
@@ -452,6 +462,34 @@ local function updateCornerHardware(border)
             tex:ClearAllPoints()
             tex:SetSize(sz, sz)
             tex:SetPoint(spec.point, border, spec.point, spec.sx * inset, spec.sy * inset)
+            if border.isMotionProxy then
+                tex:SetAlpha(0)
+                tex:Hide()
+            else
+                tex:SetAlpha(1)
+                tex:Show()
+            end
+        end
+    end
+end
+
+-- Smoothly reveal/hide overhanging 3D brass clasps on transient slide proxies
+-- only once the unfolding drawer is tall/wide enough to seat them without colliding.
+function Skin:SyncProxyCorners(border, extent)
+    if not (border and border.espressoCorners) then return end
+    local sz = CORNER_HARDWARE_SIZE[border.styleName] or 30
+    local minClear = sz * 1.45
+    local alpha = 0
+    if extent and extent > minClear then
+        alpha = math.min(1, (extent - minClear) / math.max(18, sz * 1.1))
+    end
+    for key, tex in pairs(border.espressoCorners) do
+        local hideLeft = border.omitLeft and (key == "TL" or key == "BL")
+        local hideRight = border.omitRightCorners and (key == "TR" or key == "BR")
+        if hideLeft or hideRight or alpha <= 0.01 then
+            tex:Hide()
+        else
+            tex:SetAlpha(alpha)
             tex:Show()
         end
     end
@@ -2464,7 +2502,7 @@ events:SetScript("OnEvent", function(_, event, name)
         -- Untouched settings: the locals above already hold the theme.
         if type(db.theme) == "table" and next(db.theme) then
             if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
-                and (db.theme.paletteVersion or 0) < 6 and ns.Themes and ns.Themes.Apply then
+                and (db.theme.paletteVersion or 0) < 7 and ns.Themes and ns.Themes.Apply then
                 ns.Themes:Apply(db.theme.preset)
             else
                 Skin:ApplyTheme()

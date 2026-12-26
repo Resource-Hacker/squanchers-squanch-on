@@ -178,10 +178,11 @@ def load_image(rel_path, colorspace="sRGB"):
     return img
 
 
-def make_espresso_walnut_material(name="Mat_EspressoWalnutV2", rotate_90=False, scale=(0.038, 0.125, 1.0)):
+def make_espresso_walnut_material(name="Mat_EspressoWalnutV3", rotate_90=False, scale=(0.022, 0.068, 1.0)):
     """
-    Calibrated to Kit Sheet #1 Walnut Beam target: p10=[71,52,41], p50=[85,61,47], p90=[99,72,56].
-    Rich smoky dark espresso walnut with unmistakably visible linear wood grain & satin oil finish.
+    Bold, unmistakable quarter-sawn dark smoked espresso walnut calibrated so
+    individual ebony pores and warm toasted-walnut grain streaks read clearly
+    even when downscaled to 14-18px HUD frame beams on 1440p!
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -191,9 +192,9 @@ def make_espresso_walnut_material(name="Mat_EspressoWalnutV2", rotate_90=False, 
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Specular IOR Level"].default_value = 0.42
-    bsdf.inputs["Coat Weight"].default_value = 0.10
-    bsdf.inputs["Coat Roughness"].default_value = 0.34
+    bsdf.inputs["Specular IOR Level"].default_value = 0.44
+    bsdf.inputs["Coat Weight"].default_value = 0.14
+    bsdf.inputs["Coat Roughness"].default_value = 0.30
 
     tc = nt.nodes.new("ShaderNodeTexCoord")
     mp = nt.nodes.new("ShaderNodeMapping")
@@ -202,55 +203,98 @@ def make_espresso_walnut_material(name="Mat_EspressoWalnutV2", rotate_90=False, 
         mp.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(90.0))
     nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
 
+    # 1. Real CC0 scanned black walnut veneer (scaled boldly so fibers don't blur out at 14px!)
     tex_diff = nt.nodes.new("ShaderNodeTexImage")
     tex_diff.image = load_image("black_walnut_veneer_01/Diffuse.jpg", "sRGB")
     nt.links.new(mp.outputs["Vector"], tex_diff.inputs["Vector"])
 
-    # Emphasize natural pore contrast so wood fibers read cleanly even at 16px HUD width
     bc = nt.nodes.new("ShaderNodeBrightContrast")
-    bc.inputs["Bright"].default_value = 0.02
-    bc.inputs["Contrast"].default_value = 0.34
+    bc.inputs["Bright"].default_value = -0.02
+    bc.inputs["Contrast"].default_value = 0.46
     nt.links.new(tex_diff.outputs["Color"], bc.inputs["Color"])
 
-    # Smoked dark espresso walnut stain calibrated to Kit Sheet sRGB [85, 61, 47]
-    # (linear ~[0.091, 0.047, 0.028] -> multiplied against ~0.38 veneer diffuse -> stain [0.24, 0.135, 0.088])
-    stain = nt.nodes.new("ShaderNodeMix")
-    stain.data_type = "RGBA"
-    stain.blend_type = "MULTIPLY"
-    stain.inputs["Factor"].default_value = 1.0
-    stain.inputs["B"].default_value = (0.255, 0.152, 0.102, 1.0)
-    nt.links.new(bc.outputs["Color"], stain.inputs["A"])
+    # 2. Layered organic quarter-sawn macro wood-ring bands (gives unmistakable wood-plank figure!)
+    mp_wave = nt.nodes.new("ShaderNodeMapping")
+    mp_wave.inputs["Scale"].default_value = (0.09, 0.95, 1.0)
+    if rotate_90:
+        mp_wave.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(90.0))
+    nt.links.new(tc.outputs["Object"], mp_wave.inputs["Vector"])
 
+    wave = nt.nodes.new("ShaderNodeTexWave")
+    wave.wave_type = "BANDS"
+    wave.bands_direction = "Y"
+    wave.wave_profile = "SAW"
+    wave.inputs["Scale"].default_value = 1.65
+    wave.inputs["Distortion"].default_value = 4.2
+    wave.inputs["Detail"].default_value = 6.0
+    wave.inputs["Detail Scale"].default_value = 1.6
+    wave.inputs["Detail Roughness"].default_value = 0.58
+    nt.links.new(mp_wave.outputs["Vector"], wave.inputs["Vector"])
+
+    # Rich ebony-to-toasted-walnut wood figure ramp (ZERO red/burgundy; authentic smoked walnut!)
+    wramp = nt.nodes.new("ShaderNodeValToRGB")
+    wcr = wramp.color_ramp
+    wcr.interpolation = "B_SPLINE"
+    wcr.elements[0].position = 0.14
+    wcr.elements[0].color = (0.12, 0.072, 0.044, 1.0)  # Deep dark espresso pore vein
+    wcr.elements[1].position = 0.52
+    wcr.elements[1].color = (0.31, 0.195, 0.128, 1.0)  # Mid dark espresso walnut
+    we2 = wcr.elements.new(0.86)
+    we2.color = (0.48, 0.315, 0.212, 1.0)              # Warm toasted walnut heartwood highlight
+    nt.links.new(wave.outputs["Fac"], wramp.inputs["Fac"])
+
+    # Multiply scanned CC0 walnut veneer with bold macro wood veins
+    wood_mul = nt.nodes.new("ShaderNodeMix")
+    wood_mul.data_type = "RGBA"
+    wood_mul.blend_type = "MULTIPLY"
+    wood_mul.inputs["Factor"].default_value = 0.96
+    nt.links.new(bc.outputs["Color"], wood_mul.inputs["A"])
+    nt.links.new(wramp.outputs["Color"], wood_mul.inputs["B"])
+
+    # Deep crevice AO so miter joints and anodized steps ground the wood plank
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
     ao.samples = 16
-    ao.inputs["Distance"].default_value = 1.8
-    nt.links.new(stain.outputs["Result"], ao.inputs["Color"])
+    ao.inputs["Distance"].default_value = 1.6
+    nt.links.new(wood_mul.outputs["Result"], ao.inputs["Color"])
 
     ao_mix = nt.nodes.new("ShaderNodeMix")
     ao_mix.data_type = "RGBA"
     ao_mix.blend_type = "MULTIPLY"
-    ao_mix.inputs["Factor"].default_value = 0.58
-    nt.links.new(stain.outputs["Result"], ao_mix.inputs["A"])
+    ao_mix.inputs["Factor"].default_value = 0.55
+    nt.links.new(wood_mul.outputs["Result"], ao_mix.inputs["A"])
     nt.links.new(ao.outputs["AO"], ao_mix.inputs["B"])
     nt.links.new(ao_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
+    # Satin wood roughness modulated by grain pores (pores matte 0.68, smooth fibers satin 0.30)
     tex_rough = nt.nodes.new("ShaderNodeTexImage")
     tex_rough.image = load_image("black_walnut_veneer_01/Rough.png", "Non-Color")
     nt.links.new(mp.outputs["Vector"], tex_rough.inputs["Vector"])
 
+    rmix = nt.nodes.new("ShaderNodeMix")
+    rmix.data_type = "FLOAT"; rmix.inputs["Factor"].default_value = 0.40
+    nt.links.new(tex_rough.outputs["Color"], rmix.inputs["A"])
+    nt.links.new(wave.outputs["Fac"], rmix.inputs["B"])
+
     rmap = nt.nodes.new("ShaderNodeMapRange")
-    rmap.inputs["To Min"].default_value = 0.36
-    rmap.inputs["To Max"].default_value = 0.64
-    nt.links.new(tex_rough.outputs["Color"], rmap.inputs["Value"])
+    rmap.inputs["To Min"].default_value = 0.30
+    rmap.inputs["To Max"].default_value = 0.68
+    nt.links.new(rmix.outputs["Result"], rmap.inputs["Value"])
     nt.links.new(rmap.outputs["Result"], bsdf.inputs["Roughness"])
 
+    # Tactile dual-layer wood normal + carved pore bump so studio light catches wood ridges!
     tex_nor = nt.nodes.new("ShaderNodeTexImage")
     tex_nor.image = load_image("black_walnut_veneer_01/nor_gl.png", "Non-Color")
     nt.links.new(mp.outputs["Vector"], tex_nor.inputs["Vector"])
     nnode = nt.nodes.new("ShaderNodeNormalMap")
-    nnode.inputs["Strength"].default_value = 0.85
+    nnode.inputs["Strength"].default_value = 1.25
     nt.links.new(tex_nor.outputs["Color"], nnode.inputs["Color"])
-    nt.links.new(nnode.outputs["Normal"], bsdf.inputs["Normal"])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.28
+    bump.inputs["Distance"].default_value = 0.10
+    nt.links.new(wave.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(nnode.outputs["Normal"], bump.inputs["Normal"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat
@@ -507,8 +551,8 @@ def render_master_atlas():
     sc_obj = link_mesh(scene, "AtlasShadowCatcher", sc_bm, None)
     sc_obj.is_shadow_catcher = True
 
-    mat_wood_h = make_espresso_walnut_material("Wood_H", rotate_90=False, scale=(0.036, 0.135, 1.0))
-    mat_wood_v = make_espresso_walnut_material("Wood_V", rotate_90=True,  scale=(0.036, 0.135, 1.0))
+    mat_wood_h = make_espresso_walnut_material("Wood_H", rotate_90=False, scale=(0.020, 0.064, 1.0))
+    mat_wood_v = make_espresso_walnut_material("Wood_V", rotate_90=True,  scale=(0.020, 0.064, 1.0))
     mat_black  = make_anodized_black_material("AnodBlack", brightness=1.18, roughness=0.40)
     mat_black_step = make_anodized_black_material("AnodStep2", brightness=0.82, roughness=0.45)
     mat_black_deep = make_anodized_black_material("AnodGroove", brightness=0.45, roughness=0.52)
@@ -516,15 +560,15 @@ def render_master_atlas():
 
     # Chassis floor uniting the frame (2.85..9.0 -> r = 24.65..18.50)
     make_mitered_ring(scene, "ChassisBase", 24.65, 18.50, 0.04, 0.58, mat_black_deep, mat_black_deep, bevel=0.06, segments=1)
-    # Outer chamfered matte-black anodized aluminum lip (2.85..3.52 -> r = 24.65..23.98)
-    make_mitered_ring(scene, "OuterAnodLip", 24.65, 23.98, 0.10, 1.28, mat_black, mat_black, bevel=0.20, segments=3)
-    # Wide quarter-sawn dark smoked espresso walnut beam (3.65..7.22 -> r = 23.85..20.28)
-    make_mitered_ring(scene, "WalnutBeam", 23.85, 20.28, 0.25, 1.92, mat_wood_h, mat_wood_v, bevel=0.34, segments=3)
+    # Crisp outer matte-black anodized aluminum lip (2.85..3.32 -> r = 24.65..24.18)
+    make_mitered_ring(scene, "OuterAnodLip", 24.65, 24.18, 0.10, 1.24, mat_black, mat_black, bevel=0.16, segments=2)
+    # BOLD WIDE quarter-sawn dark smoked espresso walnut beam (3.38..7.62 -> r = 24.12..19.88, ~70% of beam!)
+    make_mitered_ring(scene, "WalnutBeam", 24.12, 19.88, 0.25, 1.96, mat_wood_h, mat_wood_v, bevel=0.34, segments=3)
     # Two-step matte-black anodized inner bezel (Kit Sheet #1 architectural step!)
-    make_mitered_ring(scene, "InnerAnodStep1", 20.14, 19.44, 0.18, 1.52, mat_black, mat_black, bevel=0.16, segments=2)
-    make_mitered_ring(scene, "InnerAnodStep2", 19.44, 18.92, 0.15, 1.22, mat_black_step, mat_black_step, bevel=0.14, segments=2)
-    # Subtle satin antique-brass hairline inner accent (8.58..9.00 -> r = 18.92..18.50)
-    make_mitered_ring(scene, "InnerBrassPin", 18.92, 18.50, 0.15, 1.32, mat_brass, mat_brass, bevel=0.10, segments=2)
+    make_mitered_ring(scene, "InnerAnodStep1", 19.76, 19.22, 0.18, 1.48, mat_black, mat_black, bevel=0.14, segments=2)
+    make_mitered_ring(scene, "InnerAnodStep2", 19.22, 18.84, 0.15, 1.20, mat_black_step, mat_black_step, bevel=0.12, segments=2)
+    # Subtle satin antique-brass hairline inner accent (8.66..9.00 -> r = 18.84..18.50)
+    make_mitered_ring(scene, "InnerBrassPin", 18.84, 18.50, 0.15, 1.30, mat_brass, mat_brass, bevel=0.09, segments=2)
 
     out_png = os.path.join(RENDER_TMP, "atlas.png")
     scene.render.filepath = out_png
@@ -734,23 +778,23 @@ def render_action_button_kit():
     bpy.ops.render.render(write_still=True)
     paths["well"] = p_well
 
-    # 5B: Clean Matte-Black Anodized Slot Collar (NO cluttered wood or 4 bright corner dots!)
-    # Matches Kit Sheet #4 where the outer bar CRADLE owns the walnut+brass and each slot
-    # inside is a sleek architectural matte-black anodized socket!
+    # 5B: Precision-Flush Matte-Black Anodized Slot Collar strictly within 43/55 cell pitch!
+    # Outer edge sits at u=6.3 (r=21.2) -> ZERO overlap between adjacent Row 1 & Row 2 buttons!
+    # Inner well sits at u=9.5 (r=18.0) -> EXACT match to slotted iconRim footprint!
     scene = reset_scene()
     scene.cycles.samples = 56
     setup_camera_and_lights(scene, ortho_scale=55.0, res_x=256, res_y=256)
 
-    mat_anod_out = make_anodized_black_material("SlotOutV2", brightness=0.95, roughness=0.42)
-    mat_anod_in  = make_anodized_black_material("SlotInV2",  brightness=1.35, roughness=0.38)
-    mat_recess   = make_anodized_black_material("SlotRecV2", brightness=0.36, roughness=0.52)
+    mat_anod_out = make_anodized_black_material("SlotOutV3", brightness=1.05, roughness=0.40)
+    mat_anod_in  = make_anodized_black_material("SlotInV3",  brightness=1.42, roughness=0.36)
+    mat_recess   = make_anodized_black_material("SlotRecV3", brightness=0.32, roughness=0.54)
 
-    # Outer dark seam channel (3.0..4.5 -> r=24.5..23.0)
-    make_mitered_ring(scene, "SlotSeam", 24.5, 23.0, 0.08, 0.88, mat_recess, mat_recess, bevel=0.14, segments=2)
-    # Main sleek matte-black anodized socket lip (4.5..8.2 -> r=23.0..19.3)
-    make_mitered_ring(scene, "SlotCollar", 23.0, 19.3, 0.16, 1.48, mat_anod_out, mat_anod_out, bevel=0.28, segments=3)
-    # Crisp fine machined chamfered inner lip (8.2..9.35 -> r=19.3..18.15)
-    make_mitered_ring(scene, "SlotLip", 19.3, 18.15, 0.14, 1.32, mat_anod_in, mat_anod_in, bevel=0.14, segments=2)
+    # Outer micro-seam strictly inside 43-unit cell pitch (6.2..7.0 -> r=21.3..20.5)
+    make_mitered_ring(scene, "SlotSeam", 21.3, 20.5, 0.08, 0.80, mat_recess, mat_recess, bevel=0.10, segments=2)
+    # Main crisp beveled matte-black anodized collar (7.0..8.9 -> r=20.5..18.6)
+    make_mitered_ring(scene, "SlotCollar", 20.5, 18.6, 0.16, 1.48, mat_anod_out, mat_anod_out, bevel=0.22, segments=3)
+    # Fine machined inner rim lip (8.9..9.6 -> r=18.6..17.9)
+    make_mitered_ring(scene, "SlotLip", 18.6, 17.9, 0.14, 1.30, mat_anod_in, mat_anod_in, bevel=0.12, segments=2)
 
     p_bezel = os.path.join(RENDER_TMP, "slot_bezel.png")
     scene.render.filepath = p_bezel
@@ -825,31 +869,37 @@ def render_cradle_hardware():
         bpy.ops.render.render(write_still=True)
         paths[side] = out_png
 
-    # 8B: 3D Rendered Walnut + Matte-Black Horizontal Cradle Housing Rail (512x128)
-    # Shows top walnut beam, matte-black anodized housing bed, and bottom walnut beam (Kit Sheet #4!)
-    scene = reset_scene()
-    scene.cycles.samples = 56
-    setup_camera_and_lights(scene, ortho_scale=40.0, res_x=512, res_y=128)
-    mat_wood  = make_espresso_walnut_material("CradleRailWood", rotate_90=False, scale=(0.036, 0.14, 1.0))
-    mat_black = make_anodized_black_material("CradleRailBlack", brightness=0.88, roughness=0.44)
-    mat_bed   = make_anodized_black_material("CradleRailBed",   brightness=0.42, roughness=0.52)
+    # 8B: Dedicated 3D Walnut + Matte-Black TOP & BOTTOM Cradle Planks (512x64 each)
+    # Mounted independently at fixed 8px height above Row 1 and below Row 2 so
+    # rich dark espresso walnut grain stays 100% visible & unstretched on 1-row & 2-row bars!
+    for part, y_flip in (("top", 1.0), ("bot", -1.0)):
+        scene = reset_scene()
+        scene.cycles.samples = 56
+        setup_camera_and_lights(scene, ortho_scale=32.0, res_x=512, res_y=64)
+        mat_wood  = make_espresso_walnut_material(f"CradlePlankWood_{part}", rotate_90=False, scale=(0.022, 0.068, 1.0))
+        mat_black = make_anodized_black_material(f"CradlePlankBlack_{part}", brightness=1.08, roughness=0.42)
+        mat_brass = make_antique_brass_material(f"CradlePlankBrass_{part}", dark_factor=0.90)
 
-    # Recessed matte-black bed spanning center
-    make_beveled_box(scene, "CradleBed", -21.0, -4.8, 21.0, 4.8, 0.05, 0.45, mat_bed, bevel=0.0, segments=1)
-    # Top & bottom outer matte-black anodized lips
-    make_beveled_box(scene, "CradleLipT", -21.0,  4.45, 21.0,  5.0, 0.08, 1.10, mat_black, bevel=0.14, segments=2)
-    make_beveled_box(scene, "CradleLipB", -21.0, -5.0,  21.0, -4.45, 0.08, 1.10, mat_black, bevel=0.14, segments=2)
-    # Top & bottom dark smoked espresso walnut trim planks
-    make_beveled_box(scene, "CradleWoodT", -21.0,  3.25, 21.0,  4.42, 0.20, 1.55, mat_wood, bevel=0.20, segments=3)
-    make_beveled_box(scene, "CradleWoodB", -21.0, -4.42, 21.0, -3.25, 0.20, 1.55, mat_wood, bevel=0.20, segments=3)
-    # Crisp inner matte-black anodized step flanking the button deck
-    make_beveled_box(scene, "CradleStepT", -21.0,  2.72, 21.0,  3.22, 0.14, 1.18, mat_black, bevel=0.12, segments=2)
-    make_beveled_box(scene, "CradleStepB", -21.0, -3.22, 21.0, -2.72, 0.14, 1.18, mat_black, bevel=0.12, segments=2)
+        # World height is 4.0 units (-2.0 .. +2.0)
+        # Outer anodized lip (0.55u) -> BOLD walnut plank (2.65u) -> inner anodized step (0.55u) -> subtle brass edge (0.25u)
+        def yband(a, b):
+            if y_flip > 0:
+                return 2.0 - b, 2.0 - a
+            return -2.0 + a, -2.0 + b
 
-    p_rail = os.path.join(RENDER_TMP, "cradle_rail.png")
-    scene.render.filepath = p_rail
-    bpy.ops.render.render(write_still=True)
-    paths["rail"] = p_rail
+        y0, y1 = yband(0.0, 0.52)
+        make_beveled_box(scene, "OuterLip",  -16.5, y0, 16.5, y1, 0.10, 1.15, mat_black, bevel=0.12, segments=2)
+        y0, y1 = yband(0.55, 3.22)
+        make_beveled_box(scene, "WoodPlank", -16.5, y0, 16.5, y1, 0.22, 1.80, mat_wood,  bevel=0.22, segments=3)
+        y0, y1 = yband(3.26, 3.76)
+        make_beveled_box(scene, "InnerStep", -16.5, y0, 16.5, y1, 0.12, 1.22, mat_black, bevel=0.10, segments=2)
+        y0, y1 = yband(3.76, 4.00)
+        make_beveled_box(scene, "BrassEdge", -16.5, y0, 16.5, y1, 0.12, 1.26, mat_brass, bevel=0.06, segments=2)
+
+        p_plank = os.path.join(RENDER_TMP, f"cradle_{part}.png")
+        scene.render.filepath = p_plank
+        bpy.ops.render.render(write_still=True)
+        paths[part] = p_plank
     return paths
 
 
