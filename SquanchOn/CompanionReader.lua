@@ -6925,6 +6925,7 @@ selectTab = function(tabId)
             frame.headerHost:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
         end
         if frame.headerBg then frame.headerBg:SetShown(isMapTab) end
+        if frame.headerBgBase then frame.headerBgBase:SetShown(isMapTab) end
         if frame.headerRule then frame.headerRule:Show() end
         if frame.searchBox then frame.searchBox:Show() end
         if frame.rpBtn then frame.rpBtn:Show() end
@@ -7275,8 +7276,44 @@ function Reader:FitToMapSlot(withMotion)
 
     local point = toLeft and "BOTTOMRIGHT" or "BOTTOMLEFT"
     local relPoint = toLeft and "BOTTOMLEFT" or "BOTTOMRIGHT"
+    local skin = ns.DarkSkin
+    local seamLocal = 0
+    if skin and skin.material and skin.material ~= "gear" and skin.RimOuterWidth then
+        local refEff = readerScale * uiScale
+        if map and mapOwned and map:IsShown() and not mapMax then
+            local bf = map.BorderFrame or map
+            refEff = safeNum(bf:GetEffectiveScale()) or refEff
+        end
+        local gapPx = skin:RimOuterWidth("compact") * dScale + skin:RimOuterWidth("dialog") * refEff
+        seamLocal = (readerScale * uiScale) > 0 and (gapPx / (readerScale * uiScale)) or 0
+    end
+    local gapX = toLeft and -seamLocal or seamLocal
     frame:ClearAllPoints()
-    frame:SetPoint(point, drawer, relPoint, 0, 0)
+    frame:SetPoint(point, drawer, relPoint, gapX, 0)
+    -- Keep headerBg & headerRule cleanly inside WorldMapFrame.BorderFrame's
+    -- carved wood inner edge (4 BorderFrame units converted to readerScale).
+    if frame.headerBg then
+        local bInset = 4.5
+        if map and mapOwned and map:IsShown() and not mapMax then
+            local bf = map.BorderFrame or map
+            local bScale = safeNum(bf:GetEffectiveScale()) or uiScale
+            if bScale > 0 and readerScale > 0 then
+                bInset = 4.0 * bScale / (readerScale * uiScale)
+            end
+        end
+        frame.headerBg:ClearAllPoints()
+        frame.headerBg:SetPoint("TOPLEFT", frame.headerHost, "TOPLEFT", bInset, -bInset)
+        frame.headerBg:SetPoint("BOTTOMRIGHT", frame.headerHost, "BOTTOMRIGHT", -bInset, 0)
+        if frame.headerBgBase then
+            frame.headerBgBase:ClearAllPoints()
+            frame.headerBgBase:SetAllPoints(frame.headerBg)
+        end
+        if frame.headerRule then
+            frame.headerRule:ClearAllPoints()
+            frame.headerRule:SetPoint("BOTTOMLEFT", frame.headerHost, "BOTTOMLEFT", bInset, 0)
+            frame.headerRule:SetPoint("BOTTOMRIGHT", frame.headerHost, "BOTTOMRIGHT", -bInset, 0)
+        end
+    end
     self:SyncStrata()
 
     if withMotion and State.activeTab ~= "map" and ns.DrawerMotion and type(ns.DrawerMotion.Open) == "function" then
@@ -7358,12 +7395,24 @@ ensureWindow = function()
     headerHost:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
     frame.headerHost = headerHost
 
-    -- Full-width obsidian backing shown on the Map tab so WorldMapFrame's old
-    -- corner portrait and top-right buttons sit cleanly behind our uniform header.
+    -- Full-width theme-matched backing shown on the Map tab so WorldMapFrame's
+    -- old top chrome never bleeds through and the header blends seamlessly with
+    -- the active carved wood / burgundy / walnut / classic theme.
+    local headerBgBase = headerHost:CreateTexture(nil, "BACKGROUND", nil, -7)
+    headerBgBase:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 4.5, -4.5)
+    headerBgBase:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", -4.5, 0)
+    headerBgBase:SetColorTexture(0.03, 0.025, 0.025, 0.98)
+    headerBgBase:Hide()
+    frame.headerBgBase = headerBgBase
+
     local headerBg = headerHost:CreateTexture(nil, "BACKGROUND", nil, -6)
-    headerBg:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 4, -4)
-    headerBg:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", -4, 0)
-    headerBg:SetColorTexture(0.025, 0.030, 0.042, 0.98)
+    headerBg:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 4.5, -4.5)
+    headerBg:SetPoint("BOTTOMRIGHT", headerHost, "BOTTOMRIGHT", -4.5, 0)
+    if skin and skin.PaintFill then
+        skin:PaintFill(headerBg)
+    else
+        headerBg:SetColorTexture(0.04, 0.035, 0.035, 0.98)
+    end
     headerBg:Hide()
     frame.headerBg = headerBg
 
@@ -7382,6 +7431,17 @@ ensureWindow = function()
     local title = createFontString(headerHost, 11.5, rr, rg, rb, true, "LEFT")
     title:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 40, -6)
     title:SetText("Knowledge")
+    frame.headerTitle = title
+    if skin and skin.OnTheme then
+        skin:OnTheme(function()
+            local hr, hg, hb = rimRGB()
+            if skin.headerTextColor then
+                hr, hg, hb = skin.headerTextColor[1] or hr, skin.headerTextColor[2] or hg, skin.headerTextColor[3] or hb
+            end
+            title:SetTextColor(hr, hg, hb, 1)
+            if frame:IsShown() then Reader:QueueMapSlotFit() end
+        end)
+    end
 
     local subtitle = createFontString(headerHost, 8.0, 0.66, 0.66, 0.62, false, "LEFT")
     subtitle:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 40, -21)

@@ -200,6 +200,14 @@ local function fitWindowPortrait(frame)
     local mapDocked = WorldMapFrame and frame == WorldMapFrame.BorderFrame
         and ns.MapDrawer and ns.MapDrawer:Owns(WorldMapFrame)
         and not (WorldMapFrame.IsMaximized and WorldMapFrame:IsMaximized())
+    if mapDocked and ns.CompanionReader ~= nil then
+        -- CompanionReader owns the unified Knowledge/Map top bar while docked;
+        -- suppress the native portrait so it never peeks behind the header emblem.
+        container:SetAlpha(0)
+        container:Hide()
+        return
+    end
+    container:SetAlpha(1)
     local tucked = drawer or mapDocked
     if mapDocked then
         container:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
@@ -329,6 +337,9 @@ local function applyWindow(frame)
     if ns.NativeControlSkins then
         ns.NativeControlSkins:Scan(frame)
         ns.NativeControlSkins:FinishWindow(frame)
+    end
+    if frame == WorldMapFrame and ns.MapDrawer and type(ns.MapDrawer.SyncNativeHeader) == "function" then
+        ns.MapDrawer:SyncNativeHeader(frame)
     end
 end
 

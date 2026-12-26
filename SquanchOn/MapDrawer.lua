@@ -117,6 +117,45 @@ local function syncWayboundChrome(hide)
     end
 end
 
+local function syncWorldMapNativeHeader(map)
+    map = map or _G.WorldMapFrame
+    local bf = map and map.BorderFrame
+    if not (map and bf) then return end
+    local docked = ns.CompanionReader ~= nil and wayboundMapOwned(map)
+    local alpha = docked and 0 or 1
+    local function setVis(obj)
+        if not obj then return end
+        if obj.SetAlpha then obj:SetAlpha(alpha) end
+        local skin = ns.DarkSkin
+        local by = skin and skin.byFrame and skin.byFrame[obj]
+        if by then
+            for _, border in pairs(by) do
+                if border and border.SetAlpha then border:SetAlpha(alpha) end
+            end
+        end
+    end
+    -- Keep CloseButton Shown so CompanionReader's secure X button can click it;
+    -- only suppress its stray native visual peeking above the unified header.
+    setVis(bf.CloseButton)
+    local mm = bf.MaximizeMinimizeFrame
+    if mm then
+        setVis(mm)
+        setVis(mm.MaximizeButton)
+        setVis(mm.MinimizeButton)
+    end
+    setVis(bf.Tutorial)
+    if bf.PortraitContainer then
+        setVis(bf.PortraitContainer)
+        if not InCombatLockdown() then
+            if docked then bf.PortraitContainer:Hide() else bf.PortraitContainer:Show() end
+        end
+    end
+    if map.NavBar then
+        local hideNav = docked and (wayboundActive() or openMapStitched())
+        if map.NavBar.SetAlpha then map.NavBar:SetAlpha(hideNav and 0 or 1) end
+    end
+end
+
 local function syncWayboundDocked(map)
     map = map or _G.WorldMapFrame
     local x = wayboundX()
@@ -133,16 +172,22 @@ local function syncWayboundDocked(map)
     if math.abs((wbFrame:GetScale() or 1) - targetScale) > 0.0005 then
         wbFrame:SetScale(targetScale)
     end
-    local topOff = (ns.CompanionReader ~= nil) and 35 or (tonumber(q.TOP) or 24)
+    -- Match CompanionReader's exact 38-unit header bottom (scaled to BorderFrame)
+    -- and inset 4px inside BorderFrame's carved wood border so no parchment
+    -- sliver peeks above Waybound's bar and nothing clips the left/right beams.
+    local bf = map.BorderFrame
+    local padTop = (bf and map:GetTop() and bf:GetTop()) and math.max(0, bf:GetTop() - map:GetTop()) or 0
+    local bfW = (bf and bf:GetWidth() and bf:GetWidth() > 100) and bf:GetWidth() or (map:GetWidth() or 702)
+    local topOff = (ns.CompanionReader ~= nil) and (38 * (bfW / 780) - padTop) or (tonumber(q.TOP) or 24)
+    local sideInset = 4 * s / kk
     wbFrame:ClearAllPoints()
-    wbFrame:SetPoint('TOPLEFT', map, 'TOPLEFT', 2 * s / kk, -topOff * s / kk)
-    wbFrame:SetPoint('BOTTOMRIGHT', map.ScrollContainer or map, 'BOTTOMRIGHT', 0, 0)
+    wbFrame:SetPoint('TOPLEFT', map, 'TOPLEFT', sideInset, -topOff * s / kk)
+    wbFrame:SetPoint('BOTTOMRIGHT', map.ScrollContainer or map, 'BOTTOMRIGHT', -sideInset, sideInset)
     if type(q.Inner) == 'function' then
         local barH = tonumber(x.BAR_H) or 34
         local insetH = (x.LOOK and x.LOOK.nav) and 3 or 0
         pcall(q.Inner, 0, 0, barH + insetH, 0, 0)
     end
-    local bf = map.BorderFrame
     if bf and bf.SetFrameStrata and not (InCombatLockdown() and bf:IsProtected()) then
         local mapStrata = (map.GetFrameStrata and map:GetFrameStrata()) or 'HIGH'
         if bf:GetFrameStrata() ~= mapStrata then
@@ -150,6 +195,7 @@ local function syncWayboundDocked(map)
         end
     end
     syncWayboundChrome(true)
+    syncWorldMapNativeHeader(map)
     if x.LEISTE and type(x.LEISTE.layout) == 'function' then pcall(x.LEISTE.layout) end
     if type(x.MapDirty) == 'function' then pcall(x.MapDirty) end
     if ns.CompanionReader and type(ns.CompanionReader.SyncStrata) == 'function' then
@@ -282,6 +328,10 @@ local function installWayboundBridge()
     end
 end
 
+function Drawer:SyncNativeHeader(map)
+    syncWorldMapNativeHeader(map)
+end
+
 function Drawer:Owns(frame)
     return self.ready and frame ~= nil and frame == WorldMapFrame and enabled() or false
 end
@@ -319,6 +369,7 @@ local function place(self)
     if map:IsMaximized() then
         syncOpenMapHold(false)
         syncWayboundChrome(false)
+        syncWorldMapNativeHeader(map)
         -- Blizzard sizes the full-screen map from UIParent at the panel's own scale.
         if math.abs(map:GetScale() - 1) > .0005 then map:SetScale(1) end
         return
@@ -359,7 +410,17 @@ local function place(self)
     if math.abs(map:GetScale() - scale) > .0005 then map:SetScale(scale) end
     local point, relativePoint = 'BOTTOMLEFT', 'BOTTOMRIGHT'
     if toLeft then point, relativePoint = 'BOTTOMRIGHT', 'BOTTOMLEFT' end
-    local xOff = toLeft and -padRight or padLeft
+    -- Exact screen-pixel gap so WorldMapFrame.BorderFrame's carved dialog rim
+    -- and QuestDrawer's carved compact rim kiss flush with zero corner smash.
+    local skin = ns.DarkSkin
+    local mapEff = scale * UIParent:GetEffectiveScale()
+    local seamLocal = 0
+    if skin and skin.material and skin.material ~= 'gear' and skin.RimOuterWidth then
+        local dScale = drawer:GetEffectiveScale()
+        local gapPx = skin:RimOuterWidth('compact') * dScale + skin:RimOuterWidth('dialog') * mapEff
+        seamLocal = mapEff > 0 and (gapPx / mapEff) or 0
+    end
+    local xOff = toLeft and (-padRight - seamLocal) or (padLeft + seamLocal)
     local yOff = padBot
     local current, relative, curRelPoint, curX, curY = map:GetPoint(1)
     if map:GetNumPoints() ~= 1 or current ~= point or relative ~= drawer
@@ -369,6 +430,7 @@ local function place(self)
         map:ClearAllPoints()
         map:SetPoint(point, drawer, relativePoint, xOff, yOff)
     end
+    syncWorldMapNativeHeader(map)
     if wayboundActive() then
         syncWayboundDocked(map)
     end
@@ -428,8 +490,11 @@ function Drawer:Opened()
 end
 
 -- Move Spoken_Places's map side-tab toggle off the QuestDrawer edge onto a
--- compact slot on the Minimap (beside the tracking magnifying glass), and open
--- its lore panel on the clear outer side of the map instead of over Quests.
+-- compact square slot on the Minimap (beside the tracking magnifying glass),
+-- and open its lore panel on the clear outer side of the map instead of over
+-- Quests. Hooks run SYNCHRONOUSLY (never C_Timer.After(0)) so Spoken_Places's
+-- Relayout/FollowMap calls never render a single flash frame on the map header
+-- or strobe on the minimap.
 function Drawer:DockSpokenPlaces()
     local toggle = _G.SpokenPlacesPanelToggle
     local panel = _G.SpokenPlacesPanel
@@ -440,40 +505,87 @@ function Drawer:DockSpokenPlaces()
         toggle._sqMinimapHooked = true
         local function redockToggle()
             if self._dockingSpoken then return end
-            C_Timer.After(0, function() self:DockSpokenPlaces() end)
+            self:DockSpokenPlaces()
         end
         hooksecurefunc(toggle, 'SetPoint', redockToggle)
         hooksecurefunc(toggle, 'SetScale', redockToggle)
+        if toggle.SetParent then hooksecurefunc(toggle, 'SetParent', redockToggle) end
+        if toggle.SetFrameStrata then hooksecurefunc(toggle, 'SetFrameStrata', redockToggle) end
+        if toggle.SetFrameLevel then hooksecurefunc(toggle, 'SetFrameLevel', redockToggle) end
         toggle:HookScript('OnShow', redockToggle)
     end
     if panel and not panel._sqMapSideHooked then
         panel._sqMapSideHooked = true
         local function redockPanel()
             if self._dockingSpoken then return end
-            C_Timer.After(0, function() self:DockSpokenPlaces() end)
+            self:DockSpokenPlaces()
         end
         hooksecurefunc(panel, 'SetPoint', redockPanel)
         panel:HookScript('OnShow', redockPanel)
     end
 
     if not docked then return end
+    if self._dockingSpoken then return end
     self._dockingSpoken = true
     if toggle and _G.Minimap then
-        local uiScale = UIParent:GetEffectiveScale()
-        local parentScale = toggle:GetParent() and toggle:GetParent():GetEffectiveScale() or uiScale
-        local targetRatio = 0.56
-        local desiredScale = (parentScale > 0 and uiScale > 0) and (targetRatio * uiScale / parentScale) or targetRatio
-        toggle:SetScale(desiredScale)
-        toggle:ClearAllPoints()
-        toggle:SetPoint('BOTTOMLEFT', _G.Minimap, 'BOTTOMLEFT', 28 / targetRatio, 4 / targetRatio)
-        toggle:SetFrameStrata('HIGH')
-        toggle:SetFrameLevel(30)
+        -- Style LargeSideTabButtonTemplate into a clean compact square matching
+        -- the Minimap tracking magnifying glass instead of a protruding side tab.
+        if not toggle._sqCleanChrome then
+            toggle._sqCleanChrome = true
+            if not InCombatLockdown() and toggle.SetSize then
+                toggle:SetSize(36, 36)
+            end
+            for _, key in ipairs({ 'Background', 'SelectedTexture', 'TabGlow', 'HighlightTexture' }) do
+                if toggle[key] and toggle[key].SetAlpha then
+                    toggle[key]:SetAlpha(0)
+                end
+            end
+            if toggle.Icon and toggle.Icon.SetTexCoord then
+                toggle.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                toggle.Icon:ClearAllPoints()
+                toggle.Icon:SetPoint('TOPLEFT', toggle, 'TOPLEFT', 2, -2)
+                toggle.Icon:SetPoint('BOTTOMRIGHT', toggle, 'BOTTOMRIGHT', -2, 2)
+                local bg = toggle:CreateTexture(nil, 'BACKGROUND', nil, -6)
+                bg:SetColorTexture(0.05, 0.04, 0.04, 0.92)
+                bg:SetAllPoints(toggle)
+                if ns.DarkSkin and ns.DarkSkin.SmallBorder then
+                    ns.DarkSkin:SmallBorder(toggle)
+                end
+            end
+        end
+        local mmScale = _G.Minimap:GetEffectiveScale()
+        local parentScale = toggle:GetParent() and toggle:GetParent():GetEffectiveScale() or mmScale
+        local baseW = toggle.GetWidth and toggle:GetWidth() or 36
+        if baseW <= 0 then baseW = 36 end
+        -- Target exact 20x20 Minimap units (matching MinimapCluster.Tracking!)
+        local desiredScale = (parentScale > 0 and mmScale > 0) and ((20 / baseW) * mmScale / parentScale) or 0.48
+        if math.abs((toggle:GetScale() or 1) - desiredScale) > 0.001 then
+            toggle:SetScale(desiredScale)
+        end
+        local toggleEff = parentScale * desiredScale
+        local k = (toggleEff > 0 and mmScale > 0) and (mmScale / toggleEff) or 1
+        local wantX, wantY = 25 * k, 3 * k
+        local p, rel, rp, cx, cy = toggle:GetPoint(1)
+        if toggle:GetNumPoints() ~= 1 or p ~= 'BOTTOMLEFT' or rel ~= _G.Minimap or rp ~= 'BOTTOMLEFT'
+            or math.abs((cx or 0) - wantX) > 0.25 or math.abs((cy or 0) - wantY) > 0.25 then
+            toggle:ClearAllPoints()
+            toggle:SetPoint('BOTTOMLEFT', _G.Minimap, 'BOTTOMLEFT', wantX, wantY)
+        end
+        local wantLevel = (_G.Minimap:GetFrameLevel() or 26) + 15
+        if toggle:GetFrameStrata() ~= 'MEDIUM' then toggle:SetFrameStrata('MEDIUM') end
+        if toggle:GetFrameLevel() ~= wantLevel then toggle:SetFrameLevel(wantLevel) end
     end
     if panel and panel:IsShown() and leftward(panelRect()) then
         local edge = map.BorderFrame or map
-        panel:ClearAllPoints()
-        panel:SetPoint('TOPRIGHT', edge, 'TOPLEFT', -4, 0)
-        panel:SetPoint('BOTTOMRIGHT', edge, 'BOTTOMLEFT', -4, 0)
+        local gap = (ns.DarkSkin and ns.DarkSkin.StackedGap and ns.DarkSkin:StackedGap('dialog', 'dialog')) or 4
+        local wantX = -math.max(4, gap)
+        local p, rel, rp, cx = panel:GetPoint(1)
+        if panel:GetNumPoints() ~= 2 or p ~= 'TOPRIGHT' or rel ~= edge or rp ~= 'TOPLEFT'
+            or math.abs((cx or 0) - wantX) > 0.25 then
+            panel:ClearAllPoints()
+            panel:SetPoint('TOPRIGHT', edge, 'TOPLEFT', wantX, 0)
+            panel:SetPoint('BOTTOMRIGHT', edge, 'BOTTOMLEFT', wantX, 0)
+        end
     end
     self._dockingSpoken = nil
 end
@@ -583,6 +695,9 @@ function Drawer:Initialize()
     -- Panel management re-anchors the map to its native place whenever panels
     -- change; place it back at once, before a frame is drawn there.
     hooksecurefunc(map, 'SetPoint', function() self:Fit() end)
+    if type(map.SynchronizeDisplayState) == 'function' then
+        hooksecurefunc(map, 'SynchronizeDisplayState', function() syncWorldMapNativeHeader(map) end)
+    end
     map:HookScript('OnShow', function()
         self:Opened()
         self:SyncArrow()
@@ -675,7 +790,7 @@ function Drawer:PlaceCloser()
     -- outside the list, centred on the map's height. List frame units, like
     -- the opener's offset.
     local k = map:GetEffectiveScale() / drawer:GetEffectiveScale()
-    local inset = skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13 + 2
+    local inset = (skin.RimOuterWidth and skin:RimOuterWidth('compact') or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)) + 2
     local x = leftward(panelRect()) and (left + width) * k - inset or left * k + inset
     back:ClearAllPoints()
     back:SetPoint('CENTER', drawer, 'BOTTOMLEFT', x - dleft, (bottom + height / 2) * k - dbottom)
@@ -707,7 +822,7 @@ function Drawer:Attach()
     quests.closeButton:SetAttribute('type', enabled() and self.closeTarget and 'click' or nil)
     -- Centred on that side, 2 beyond the compact rim's painted outer edge: the
     -- meter arrow's place on the minimap panel's side.
-    local out = skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13 + 2
+    local out = (skin.RimOuterWidth and skin:RimOuterWidth('compact') or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)) + 2
     arrow:ClearAllPoints()
     if leftward(panelRect()) then arrow:SetPoint('CENTER', frame, 'LEFT', -out, 0)
     else arrow:SetPoint('CENTER', frame, 'RIGHT', out, 0) end
@@ -715,6 +830,15 @@ function Drawer:Attach()
     self:SyncArrow()
     self:QueueCloser()
     syncOpenMapHold(enabled() and not (WorldMapFrame and WorldMapFrame:IsMaximized()))
+    if skin.OnTheme and not self.themeHooked then
+        self.themeHooked = true
+        skin:OnTheme(function()
+            if not InCombatLockdown() then
+                self:Attach()
+                if WorldMapFrame and WorldMapFrame:IsShown() then self:Fit() end
+            end
+        end)
+    end
 end
 
 hooksecurefunc(ns.QuestDrawer, 'Layout', function() Drawer:Attach() end)
