@@ -2577,15 +2577,18 @@ end
 
 local function formatInlineMarkdown(line)
     local s = escapePipes(line)
+    local esp = ns.DarkSkin and ns.DarkSkin.material == "espresso"
+    local codeCol = esp and "|cffdcc28a" or "|cff7dd3fc"
+    local linkCol = esp and "|cffe8c170" or "|cff7cc4fa"
     -- Code spans first so markdown characters inside code stay clean
     local codeTokens = {}
     s = s:gsub("`([^`]+)`", function(inner)
         local idx = #codeTokens + 1
-        codeTokens[idx] = "|cff7dd3fc" .. inner .. "|r"
+        codeTokens[idx] = codeCol .. inner .. "|r"
         return "\001CODE" .. idx .. "\002"
     end)
     -- Links [label](url)
-    s = s:gsub("%[([^%]]+)%]%(([^%)]+)%)", "|cff7cc4fa%1|r")
+    s = s:gsub("%[([^%]]+)%]%(([^%)]+)%)", linkCol .. "%1|r")
     -- Bold **text**
     s = s:gsub("%*%*(.-)%*%*", "|cfffff3d1%1|r")
     -- Italic *text*
@@ -6281,10 +6284,10 @@ local function buildReaderTab(parent)
     headRule:SetPoint("TOPLEFT", pane, "TOPLEFT", 10, -78)
     headRule:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -10, -78)
 
-    -- Scrollable Markdown Body
+    -- Scrollable Markdown Body (extra bottom clearance prevents mid-glyph clipping above Links bar)
     local scroll, body = createScrollArea(pane, 52)
     scroll:SetPoint("TOPLEFT", pane, "TOPLEFT", 10, -84)
-    scroll:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -16, 40)
+    scroll:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -16, 48)
 
     -- Bottom Related Links & Backlinks Chip Bar
     local linksBar = CreateFrame("Frame", nil, pane)

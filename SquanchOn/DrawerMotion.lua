@@ -19,15 +19,15 @@
 local _, ns = ...
 local Motion = {
     enabled = true, -- false: every drawer opens instantly
-    grow = .32,     -- the shell unfolds, easing out
-    fade = .26,     -- content fades in, starting while the shell still settles
-    lead = .6,      -- share of the unfold that passes before the content starts to appear
-    minHeight = 16, -- the rim's two corner caps need this much room (either axis)
+    grow = .40,     -- the shell unfolds (keystone corners -> black line -> wood sweep)
+    fade = .24,     -- content fades in, starting once the wood seats into the keystones
+    lead = .72,     -- share of the unfold that passes before the content starts to appear
+    minHeight = 16, -- fallback rim room for non-Espresso materials
 }
 ns.DrawerMotion = Motion
 -- Shipped values. Edited ones live in ns.db.windows (only keys that were
 -- changed) and are read each time a drawer opens.
-Motion.defaults = { style = 'unfold', grow = .32, fade = .26 }
+Motion.defaults = { style = 'unfold', grow = .40, fade = .24 }
 function Motion:Setting(key)
     local values = ns.db and ns.db.windows
     local value
@@ -222,9 +222,13 @@ local function open(frame, anchor, shell, style, direction, delay)
         local full0 = measure(shell) or minExt
         local initExt = math.min(minExt, math.max(1, full0))
         extent(proxy, initExt)
-        if skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, initExt) end
-        proxy:SetAlpha(0)
         skin:StylePanelBackground(state.fill, state.border)
+        if skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, state.fill, state.border, direction, 0) then
+            proxy:SetAlpha(1)
+        else
+            if skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, initExt) end
+            proxy:SetAlpha(0)
+        end
     end
     local placed = delay == 0
     if placed then place() else proxy:SetAlpha(0) end
@@ -258,13 +262,18 @@ local function open(frame, anchor, shell, style, direction, delay)
         if not placed then place(); placed = true end
         -- Unfold: a long, soft landing (quartic ease-out), respecting min corner-cap extent.
         local minExt = (skin.MinProxyExtent and skin:MinProxyExtent(state.style or style)) or Motion.minHeight
-        local curExt = math.max(math.min(minExt, full), full * Motion:Ease(t / Motion.grow))
+        local u = math.max(0, math.min(1, t / Motion.grow))
+        local curExt = math.max(math.min(minExt, full), full * Motion:Ease(u))
         extent(proxy, curExt)
-        if skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, curExt) end
-        -- Smooth fade-in over first 12% of unfold + constant-opacity hand-over as content appears.
-        local intro = math.min(1, t / math.max(0.03, Motion.grow * 0.14))
         local shown = math.max(0, math.min(1, (t - hold) / Motion.fade))
-        proxy:SetAlpha(intro * (1 - shown) / (1 - fillAlpha * shown))
+        if skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, state.fill, state.border, direction, u) then
+            proxy:SetAlpha((1 - shown) / (1 - fillAlpha * shown))
+        else
+            if skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, curExt) end
+            -- Smooth fade-in over first 14% of unfold + constant-opacity hand-over as content appears.
+            local intro = math.min(1, t / math.max(0.03, Motion.grow * 0.14))
+            proxy:SetAlpha(intro * (1 - shown) / (1 - fillAlpha * shown))
+        end
     end)
     proxy:Show()
     play(state.group, delay)
@@ -490,14 +499,17 @@ local function closeMotion(frame, anchor, shell, style, onDone, onProgress, dire
             curExtent = math.max(math.min(minExt, fullH), fullH * (1 - eased))
             proxy:SetHeight(curExtent)
         end
-        if skin.SyncProxyCorners then skin:SyncProxyCorners(cs.border, curExtent) end
-
-        -- Constant-opacity hand-over while content dissolves, then smooth fade into rim.
         local proxyAlpha = (1 - contentAlpha) / (1 - fillAlpha * contentAlpha)
-        if slideP > 0.72 then
-            proxyAlpha = proxyAlpha * math.max(0, 1 - (slideP - 0.72) / 0.28)
+        if skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, cs.fill, cs.border, direction, 1 - slideP) then
+            proxy:SetAlpha(math.max(0, math.min(1, proxyAlpha)))
+        else
+            if skin.SyncProxyCorners then skin:SyncProxyCorners(cs.border, curExtent) end
+            -- Constant-opacity hand-over while content dissolves, then smooth fade into rim.
+            if slideP > 0.72 then
+                proxyAlpha = proxyAlpha * math.max(0, 1 - (slideP - 0.72) / 0.28)
+            end
+            proxy:SetAlpha(math.max(0, math.min(1, proxyAlpha)))
         end
-        proxy:SetAlpha(math.max(0, math.min(1, proxyAlpha)))
 
         if type(cs.onProgress) == 'function' then
             pcall(cs.onProgress, p, contentAlpha, curExtent, proxy)

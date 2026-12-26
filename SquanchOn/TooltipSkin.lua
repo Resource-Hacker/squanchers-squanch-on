@@ -196,13 +196,14 @@ function Tooltip:HealthBar(tt,db,general)
         edge:ClearAllPoints();edge:SetPoint('TOPLEFT',bar,'TOPLEFT',-outside,outside)
         edge:SetPoint('BOTTOMRIGHT',bar,'BOTTOMRIGHT',outside,-outside)
         edge:SetBackdropBorderColor(0,0,0,1)
+        local padX = (ns.DarkSkin and ns.DarkSkin.material == 'espresso') and math.max(border, quantize(6, tt)) or border
         bar:ClearAllPoints()
         if position=='TOP' then
-            bar:SetPoint('BOTTOMLEFT',tt,'TOPLEFT',border,0)
-            bar:SetPoint('BOTTOMRIGHT',tt,'TOPRIGHT',-border,0)
+            bar:SetPoint('BOTTOMLEFT',tt,'TOPLEFT',padX,0)
+            bar:SetPoint('BOTTOMRIGHT',tt,'TOPRIGHT',-padX,0)
         elseif position=='BOTTOM' then
-            bar:SetPoint('TOPLEFT',tt,'BOTTOMLEFT',border,0)
-            bar:SetPoint('TOPRIGHT',tt,'BOTTOMRIGHT',-border,0)
+            bar:SetPoint('TOPLEFT',tt,'BOTTOMLEFT',padX,0)
+            bar:SetPoint('TOPRIGHT',tt,'BOTTOMRIGHT',-padX,0)
         end
     end
     -- No OnValueChanged replacement, unit query or duplicate health writer.

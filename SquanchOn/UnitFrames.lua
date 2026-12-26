@@ -328,8 +328,8 @@ end
 -- cell: optional countFont, countSize and countPosition replace each row's saved value.
 UF.auraDefaults={
     split={
-        player={enable=true,left='Debuffs',gap=1,rows=4,yOffset=5,grow='UP',allBuffs=true},
-        target={enable=true,left='Buffs',gap=1,rows=4,yOffset=5,grow='UP',allBuffs=false}},
+        player={enable=true,left='Debuffs',gap=1,rows=4,yOffset=12,grow='UP',allBuffs=true},
+        target={enable=true,left='Buffs',gap=1,rows=4,yOffset=12,grow='UP',allBuffs=false}},
     small={targettarget=false,targettargettarget=false,pettarget=false,focustarget=false},
     cell={rim=true,desaturate='SAVED',swipe=true,numbers=false},
     bars={
@@ -925,22 +925,49 @@ function UF:ConfigureFrame(frame)
     if InCombatLockdown() and not frame.squancherBuilding then self.pending=true;return end
     local c=self.db.units[frame.squancherKey];if not c then return end
     frame.squancherConfig=c;frame.db=c;frame.unitframeType=frame.squancherKey:gsub("_target$","target")
-    frame.ORIENTATION=c.orientation or 'LEFT';frame.UNIT_WIDTH=c.width;frame.UNIT_HEIGHT=c.height
+    local effW, effH = c.width, c.height
+    local effPortW = c.portrait and c.portrait.width or 0
+    local skin = ns.DarkSkin
+    local infoH = (c.infoPanel and c.infoPanel.enable == true) and (c.infoPanel.height or 0) or 0
+    frame.squancherMoverW, frame.squancherMoverH, frame.squancherExtraInset = nil, nil, nil
+    -- Compensate inward for Espresso's thicker outer wood+black border (11.04u vs Classic's 7.50u)
+    -- using exact whole physical pixels per side so the frame centers symmetrically inside its
+    -- Classic-sized mover with 0.0px left/right/top/bottom shift while preserving outer border,
+    -- inner border, ambient glow gutter & spaced power bar!
+    if skin and skin.material == 'espresso' and skin.RimOuterWidth and not groupTypes[frame.squancherKey] then
+        local extra = math.max(0, skin:RimOuterWidth('unit') - 7.5)
+        local m = self.pixelMult or 1
+        local extraPx = math.floor(extra / m + 0.5)
+        local insetU = extraPx * m
+        if insetU > 0 then
+            local moverW = math.floor(c.width / m + 0.5) * m
+            local moverH = math.floor(c.height / m + 0.5) * m
+            effW = math.max(40, moverW - 2 * insetU) + 0.001 * m
+            effH = math.max(18, moverH - 2 * insetU) + 0.001 * m
+            if type(effPortW) == 'number' and effPortW > 0 and c.height > 0 then
+                effPortW = math.max(16, effPortW * ((moverH - 2 * insetU) / c.height))
+            end
+            frame.squancherMoverW = moverW + 0.001 * m
+            frame.squancherMoverH = moverH + infoH + 0.001 * m
+            frame.squancherExtraInset = insetU
+        end
+    end
+    frame.ORIENTATION=c.orientation or 'LEFT';frame.UNIT_WIDTH=effW;frame.UNIT_HEIGHT=effH
     frame.USE_POWERBAR=c.power.enable~=false;frame.POWERBAR_DETACHED=c.power.detachFromFrame==true
     frame.USE_MINI_POWERBAR=frame.USE_POWERBAR and not frame.POWERBAR_DETACHED and c.power.width=='spaced'
     frame.USE_INSET_POWERBAR=frame.USE_POWERBAR and not frame.POWERBAR_DETACHED and c.power.width=='inset'
     frame.USE_POWERBAR_OFFSET=frame.USE_POWERBAR and not frame.POWERBAR_DETACHED and c.power.width=='offset' and (c.power.offset or 0)~=0
     frame.POWERBAR_HEIGHT=frame.USE_POWERBAR and c.power.height or 0
     frame.POWERBAR_OFFSET=frame.USE_POWERBAR_OFFSET and c.power.offset or 0
-    frame.POWERBAR_WIDTH=frame.USE_MINI_POWERBAR and (c.width-2*self.BORDER)/2 or c.width-2*(self.BORDER+self.SPACING)
+    frame.POWERBAR_WIDTH=frame.USE_MINI_POWERBAR and (effW-2*self.BORDER)/2 or effW-2*(self.BORDER+self.SPACING)
     frame.USE_PORTRAIT=c.portrait.enable~=false
     frame.USE_PORTRAIT_OVERLAY=frame.USE_PORTRAIT and (c.portrait.overlay or frame.ORIENTATION=='MIDDLE')
-    frame.PORTRAIT_WIDTH=frame.USE_PORTRAIT and not frame.USE_PORTRAIT_OVERLAY and c.portrait.width or 0
+    frame.PORTRAIT_WIDTH=frame.USE_PORTRAIT and not frame.USE_PORTRAIT_OVERLAY and effPortW or 0
     frame.POWERBAR_SHOWN=frame.USE_POWERBAR;frame.CLASSBAR_YOFFSET=0
     frame.USE_INFO_PANEL=c.infoPanel.enable==true;frame.INFO_PANEL_HEIGHT=frame.USE_INFO_PANEL and c.infoPanel.height or 0
     frame.BOTTOM_OFFSET=(frame.USE_POWERBAR and not frame.POWERBAR_DETACHED and not frame.USE_INSET_POWERBAR and
         (frame.POWERBAR_HEIGHT-(self.BORDER-self.SPACING)) or 0)+frame.INFO_PANEL_HEIGHT
-    setSize(frame,c.width,c.height+frame.INFO_PANEL_HEIGHT)
+    setSize(frame,effW,effH+frame.INFO_PANEL_HEIGHT)
     local strata=c.strataAndLevel or {};frame:SetFrameStrata(strata.useCustomStrata and strata.frameStrata or 'LOW')
     frame:SetFrameLevel(strata.useCustomLevel and strata.frameLevel or 1)
     local B,S=self.BORDER,self.SPACING;local edge=B+S;local right=frame.ORIENTATION=='RIGHT'
@@ -1147,15 +1174,19 @@ end
 
 function UF:CreateMover(key,owner)
     local mover=self.movers[key]
+    local mw,mh=owner.squancherMoverW,owner.squancherMoverH
     if mover then
-        setSize(mover,owner:GetSize());return mover
+        if mw and mh then setSize(mover,mw,mh) else setSize(mover,owner:GetSize()) end
+        return mover
     end
     mover=CreateFrame('Frame','SquanchOnUF_'..(unitNames[key] or key)..'Mover',UIParent)
-    setSize(mover,owner:GetSize());mover.parent=owner
+    if mw and mh then setSize(mover,mw,mh) else setSize(mover,owner:GetSize()) end
+    mover.parent=owner
     self.movers[key]=mover
-    owner:HookScript('OnSizeChanged',function(_,width,height)
+    owner:HookScript('OnSizeChanged',function(self,width,height)
         if InCombatLockdown() then UF.pending=true;return end
-        setSize(mover,width,height)
+        if self.squancherMoverW and self.squancherMoverH then setSize(mover,self.squancherMoverW,self.squancherMoverH)
+        else setSize(mover,width,height) end
     end)
     return mover
 end
@@ -1191,7 +1222,12 @@ local function place(key,owner)
     local relative=type(p[2])=='string' and (UF.frames[p[2]] or UF.headers[p[2]]) or p[2]
     local mover=UF:CreateMover(key,owner)
     UF:PlaceMover(key,mover,p[1],relative or UIParent,p[3],p[4],p[5])
-    owner:ClearAllPoints();setPoint(owner,'TOPLEFT',mover,'TOPLEFT')
+    owner:ClearAllPoints()
+    if owner.squancherExtraInset and owner.squancherExtraInset > 0 then
+        setPoint(owner,'CENTER',mover,'CENTER')
+    else
+        setPoint(owner,'TOPLEFT',mover,'TOPLEFT')
+    end
 end
 
 local function headerAttributes(key,config)
@@ -1612,6 +1648,54 @@ function UF:RangeState(unit)
     return inSpellsRange(unit,'FRIENDLY')
 end
 
+local function symmetrizeCenterUnits(config)
+    if not (ns.db and config and config.units and config.movers) then return end
+    ns.db.appearance = ns.db.appearance or {}
+    if ns.db.appearance.symmetricCenterUF20261226 then return end
+    local m = UF.pixelMult or 1
+    local function snap(v) return math.floor(v / m + 0.5) * m end
+    local screenW = UIParent and UIParent:GetWidth() or 0
+    if screenW <= 0 then return end
+    local function parseTL(val)
+        if type(val) == 'table' and tonumber(val.x) and tonumber(val.y) then
+            return tonumber(val.x), tonumber(val.y)
+        elseif type(val) == 'string' then
+            local a, b, c, d, e = val:match('^([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$')
+            if a == 'TOPLEFT' and (b == 'UIParent' or b == 'ElvUIParent') and c == 'BOTTOMLEFT' and tonumber(d) and tonumber(e) then
+                return tonumber(d), tonumber(e)
+            end
+        end
+    end
+    local function fmtTL(x, y)
+        return string.format('TOPLEFT,UIParent,BOTTOMLEFT,%.8f,%.8f', x, y)
+    end
+    local p, t, pet, tt = config.units.player, config.units.target, config.units.pet, config.units.targettarget
+    local px, py = parseTL(config.movers.player)
+    local tx, ty = parseTL(config.movers.target)
+    local petx, pety = parseTL(config.movers.pet)
+    local ttx, tty = parseTL(config.movers.targettarget)
+    if p and t and px and py and tx and ty then
+        local pw = snap((p.width + t.width) * 0.5)
+        local ph = snap((p.height + t.height) * 0.5)
+        local leftX = snap((px + (screenW - tx - t.width)) * 0.5)
+        local topY = snap((py + ty) * 0.5)
+        p.width, p.height = pw, ph
+        t.width, t.height = pw, ph
+        config.movers.player = fmtTL(leftX, topY)
+        config.movers.target = fmtTL(screenW - leftX - pw, topY)
+        if pet and tt and petx and pety and ttx and tty then
+            local sw = snap((pet.width + tt.width) * 0.5)
+            local sh = snap((pet.height + tt.height) * 0.5)
+            local sTopY = snap(math.max(pety, tty))
+            pet.width, pet.height = sw, sh
+            tt.width, tt.height = sw, sh
+            config.movers.pet = fmtTL(leftX, sTopY)
+            config.movers.targettarget = fmtTL(screenW - leftX - sw, sTopY)
+        end
+        ns.db.appearance.symmetricCenterUF20261226 = true
+    end
+end
+
 local function initialize()
     if UF.Initialized then return end
     if not oUF then UF.status.error='SquanchOnUF engine did not load (check X-oUF and load order)';return end
@@ -1629,7 +1713,7 @@ local function initialize()
         end
         state.localTextRev=localMedia.unitTextRev
     end
-    UF.db=config;UF.state=state;UF:PrepareProfile();installTags()
+    UF.db=config;UF.state=state;UF:PrepareProfile();symmetrizeCenterUnits(config);installTags()
     -- A local adapter for Squancher's existing decoration code, never _G.ElvUI.
     local engine={db={unitframe=config,movers=config.movers},oUF=oUF,
         -- Bars are created with the profile's neutral black edge; the border

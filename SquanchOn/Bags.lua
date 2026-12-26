@@ -356,9 +356,14 @@ function Bags:PlayOpen()
     local minExt = (skin.MinProxyExtent and skin:MinProxyExtent('dialog')) or 16
     local least = math.min(minExt, full)
     proxy:SetWidth(least)
-    if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, least) end
-    proxy:SetAlpha(0)
     skin:StylePanelBackground(proxy.fill, proxy.border)
+    local isKeystone = skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, proxy.fill, proxy.border, 'left', 0)
+    if isKeystone then
+        proxy:SetAlpha(1)
+    else
+        if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, least) end
+        proxy:SetAlpha(0)
+    end
     self.opening = true
     frame:SetAlpha(0)
     local elapsed = 0
@@ -366,15 +371,22 @@ function Bags:PlayOpen()
         elapsed = elapsed + delta
         if elapsed >= grow + fade or not frame:IsShown() then self:StopOpen(); return end
         if elapsed < grow then
-            local eased = 1 - (1 - elapsed / grow) ^ 3
+            local u = elapsed / grow
+            local eased = 1 - (1 - u) ^ 3
             local curW = math.max(least, full * eased)
             proxy:SetWidth(curW)
-            if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, curW) end
-            proxy:SetAlpha(math.min(1, elapsed / math.max(0.03, grow * 0.14)))
+            if skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, proxy.fill, proxy.border, 'left', u) then
+                proxy:SetAlpha(1)
+            else
+                if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, curW) end
+                proxy:SetAlpha(math.min(1, elapsed / math.max(0.03, grow * 0.14)))
+            end
         else
             local t = (elapsed - grow) / fade
             proxy:SetWidth(full)
-            if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, full) end
+            if not (skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, proxy.fill, proxy.border, 'left', 1)) then
+                if skin.SyncProxyCorners then skin:SyncProxyCorners(proxy.border, full) end
+            end
             proxy:SetAlpha(1 - t)
             frame:SetAlpha(t)
         end
@@ -532,8 +544,8 @@ function Bags:Layout()
     local right = -PAD
     if self.sort then
         self.sort:ClearAllPoints()
-        self.sort:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', right, -PAD)
-        right = right - self.sort:GetWidth() - 6
+        self.sort:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', right - 4, -PAD)
+        right = right - self.sort:GetWidth() - 10
     end
     self.free:ClearAllPoints()
     self.free:SetPoint('RIGHT', frame, 'TOPRIGHT', right, -PAD - ROW / 2 + 1)
@@ -563,7 +575,8 @@ function Bags:Layout()
         editor:ScaleToWidth(frame, record.w)
         editor:Place(frame, record)
     elseif panel then
-        frame:SetPoint('BOTTOMRIGHT', panel, 'BOTTOMLEFT', 0, -panelOutside(panel) * panel:GetEffectiveScale() / effective)
+        local gap = (ns.DarkSkin and ns.DarkSkin.StackedGap and ns.DarkSkin:StackedGap('dialog', 'minimap') or 0) * panel:GetEffectiveScale() / effective
+        frame:SetPoint('BOTTOMRIGHT', panel, 'BOTTOMLEFT', -gap, -panelOutside(panel) * panel:GetEffectiveScale() / effective)
     else
         frame:SetPoint('BOTTOMRIGHT', UIParent, 'BOTTOMRIGHT', -260, 120)
     end
@@ -618,7 +631,7 @@ function Bags:Build()
     local skin = ns.DarkSkin
     local frame = CreateFrame('Frame', 'SquanchOnBags', UIParent)
     frame:Hide()
-    frame:SetFrameStrata('MEDIUM'); frame:SetFrameLevel(2)
+    frame:SetFrameStrata('HIGH'); frame:SetFrameLevel(20)
     frame:EnableMouse(true) -- gaps do not click through to the world
     frame:SetSize(200, 100)
     frame:SetPoint('BOTTOMRIGHT', UIParent, 'BOTTOMRIGHT', -260, 120)
@@ -627,6 +640,12 @@ function Bags:Build()
         frame.fill = frame:CreateTexture(nil, 'BACKGROUND', nil, -8)
         local rim = skin:Panel(frame, 'dialog', 0)
         skin:StylePanelBackground(frame.fill, rim)
+        if skin.material == 'espresso' then frame.fill:SetAlpha(0.96) end
+        if skin.OnTheme then
+            skin:OnTheme(function()
+                if frame.fill then frame.fill:SetAlpha(skin.material == 'espresso' and 0.96 or 1) end
+            end)
+        end
         -- Title plate straddling the top rim, the quest drawer's numbers. A
         -- child of the window (shows and fades with it); it takes no mouse.
         local plate = CreateFrame('Frame', nil, frame)

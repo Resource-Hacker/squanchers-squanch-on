@@ -201,32 +201,42 @@ function Drawer:Layout()
     local map=Minimap
     local scale=frame:GetEffectiveScale()
     local mapScale=map:GetEffectiveScale()
-    -- Match the equipment atlas's painted edge, not its transparent margins.
-    local spec=skin.styles.minimap
-    local pixel=PixelUtil.GetPixelToUIUnitFactor()/mapScale
-    local outside=spec.edge*9/13-pixel/2-spec.edge*5/13
-    local width=(map:GetWidth()+outside*2)*mapScale/scale
-    local left=-outside*mapScale/scale
-    local xp=ns.NativeDataBars and ns.NativeDataBars.xp
-    local anchor=xp or map
-    local anchorScale=anchor:GetEffectiveScale()
-    local anchorLeft=anchor:GetLeft()
-    local anchorTop=anchor:GetTop()
-    if not anchorLeft or not anchorTop or width<=35 then
-        self.layouting=false;self.pending=true;return
+    -- Match MinimapPanel's exact painted outer edges so Quests stands cleanly as its own
+    -- 4-sided framed window directly above MinimapPanel with all 4 corners crisp and aligned
+    -- (identical to how Companion Drawer slides cleanly above Chat!).
+    local panel = ns.MinimapPanel and ns.MinimapPanel.frame
+    local xp = ns.NativeDataBars and ns.NativeDataBars.xp
+    local anchor = panel or xp or map
+    local anchorScale = anchor:GetEffectiveScale()
+    local anchorLeft = anchor:GetLeft()
+    local anchorTop = anchor:GetTop()
+    local isCustom = skin.material and skin.material ~= 'gear' and skin.RimOuterWidth
+    local width, left, seamY, handleY
+    if isCustom then
+        local mOut = skin:RimOuterWidth('minimap') * anchorScale / scale
+        local qOut = skin:RimOuterWidth('compact')
+        width = (anchor:GetWidth() * anchorScale / scale) + (mOut - qOut) * 2
+        left = -(mOut - qOut)
+        seamY = mOut + qOut
+        handleY = mOut + 1
+    else
+        local spec = skin.styles.minimap
+        local pixel = PixelUtil.GetPixelToUIUnitFactor() / mapScale
+        local outside = spec.edge * 9 / 13 - pixel / 2 - spec.edge * 5 / 13
+        width = (map:GetWidth() + outside * 2) * mapScale / scale
+        left = -outside * mapScale / scale
+        seamY = 0
+        handleY = 0
     end
-    -- On carved custom materials, raise QuestDrawer by compact's outer rim width
-    -- so its bottom carved beam seats cleanly onto MinimapPanel's top carved beam
-    -- instead of overlapping the XP bar, and lift the toggle handle above the beam.
-    local seamY = (skin.material and skin.material ~= 'gear' and skin.RimOuterWidth)
-        and (skin:RimOuterWidth('compact') * mapScale / scale) or 0
-    local handleY = (skin.material and skin.material ~= 'gear') and 3.0 or 0
+    if not anchorLeft or not anchorTop or width <= 35 then
+        self.layouting = false; self.pending = true; return
+    end
     frame:ClearAllPoints()
-    frame:SetPoint('BOTTOMLEFT',anchor,'TOPLEFT',left,seamY)
+    frame:SetPoint('BOTTOMLEFT', anchor, 'TOPLEFT', left, seamY)
     frame:SetWidth(width)
     self.handle:ClearAllPoints()
-    self.handle:SetPoint('BOTTOM',anchor,'TOP',0,handleY)
-    self.handle:SetSize(22,18)
+    self.handle:SetPoint('BOTTOM', anchor, 'TOP', 0, handleY)
+    self.handle:SetSize(22, 18)
     local available=math.max(64,(UIParent:GetHeight()*UIParent:GetEffectiveScale()
         -anchorTop*anchorScale)/scale-8)
     local contentWidth=width-23 -- collapse control18 and right gutter5

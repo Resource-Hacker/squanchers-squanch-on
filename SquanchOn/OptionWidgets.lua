@@ -352,7 +352,7 @@ function W:Slider(parent, width)
     slider:SetOrientation('HORIZONTAL'); slider:SetPoint('LEFT', 0, 0); slider:SetSize(width - 50, 12)
     slider:EnableMouseWheel(false)
     local track = slider:CreateTexture(nil, 'BACKGROUND')
-    paintControlFace(track, .90); track:SetHeight(4)
+    paintControlFace(track, .94); track:SetHeight(5)
     track:SetPoint('LEFT', 0, 0); track:SetPoint('RIGHT', 0, 0)
     -- The small border one unit outside the track, under the slider's own
     -- regions so the thumb crosses over it.
@@ -361,20 +361,33 @@ function W:Slider(parent, width)
     edge:SetPoint('TOPLEFT', track, -1, 1); edge:SetPoint('BOTTOMRIGHT', track, 1, -1)
     edge:SetFrameLevel(math.max(0, slider:GetFrameLevel() - 1))
     local thumb = slider:CreateTexture(nil, 'OVERLAY')
-    thumb:SetColorTexture(1, 1, 1, 1); thumb:SetSize(6, 12); thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3])
+    local isEsp = Skin and Skin.material == 'espresso'
+    thumb:SetColorTexture(1, 1, 1, 1); thumb:SetSize(7, 13)
+    if isEsp then thumb:SetVertexColor(0.84, 0.67, 0.36, 1)
+    else thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3]) end
     followers[thumb] = ACCENT
     slider:SetThumbTexture(thumb)
     local fill = slider:CreateTexture(nil, 'ARTWORK')
-    flat(fill, GOLD, .6); fill:SetHeight(4)
+    if isEsp then fill:SetColorTexture(0.72, 0.56, 0.28, 0.78)
+    else flat(fill, GOLD, .6) end
+    fill:SetHeight(5)
     fill:SetPoint('LEFT', track, 'LEFT'); fill:SetPoint('RIGHT', thumb, 'CENTER')
     local edit = self:ValueEdit(holder, 44)
     edit:SetPoint('RIGHT', 0, 0); edit:SetJustifyH('RIGHT')
     holder.slider, holder.edit, holder.spec = slider, edit, {}
 
     local function paint()
-        if holder.dragging then thumb:SetVertexColor(1, .92, .72)
-        elseif holder.hovered then thumb:SetVertexColor(HOVER[1], HOVER[2], HOVER[3])
-        else thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3]) end
+        local esp = Skin and Skin.material == 'espresso'
+        if esp then
+            if holder.dragging then thumb:SetVertexColor(0.96, 0.82, 0.50, 1)
+            elseif holder.hovered then thumb:SetVertexColor(0.92, 0.76, 0.44, 1)
+            else thumb:SetVertexColor(0.82, 0.65, 0.35, 1) end
+            fill:SetColorTexture(0.72, 0.56, 0.28, 0.80)
+        else
+            if holder.dragging then thumb:SetVertexColor(1, .92, .72)
+            elseif holder.hovered then thumb:SetVertexColor(HOVER[1], HOVER[2], HOVER[3])
+            else thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3]) end
+        end
     end
     function holder:Snap(value)
         local spec = self.spec

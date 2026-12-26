@@ -96,8 +96,18 @@ end
 function Drawer:StyleFriendCard(card)
  if not card or not card.PartyButton or not card.InitializeBackground then return end
  local rim=ns.DarkSkin:SmallBox(card)
- -- The card's own fill runs to the border's outer edge, under it.
- if card.Background then card.Background:ClearAllPoints();card.Background:SetAllPoints(rim) end
+ local function tintCardBg()
+  if not card.Background then return end
+  card.Background:ClearAllPoints();card.Background:SetAllPoints(rim)
+  if ns.DarkSkin and ns.DarkSkin.material=='espresso' then
+   card.Background:SetColorTexture(0.068,0.052,0.038,0.94)
+  end
+ end
+ tintCardBg()
+ if not card._sqEspBgHooked then
+  card._sqEspBgHooked=true
+  hooksecurefunc(card,'InitializeBackground',tintCardBg)
+ end
  updateCompanionFriendBadge(card)
 end
 function Drawer:StyleFriendCards()
@@ -166,6 +176,28 @@ function Drawer:Fit()
    bar.Background:ClearAllPoints()
    bar.Background:SetPoint('TOPLEFT',bar,'TOPLEFT',pixel,0)
    bar.Background:SetPoint('BOTTOMRIGHT',bar,'BOTTOMRIGHT',-pixel,0)
+   if ns.DarkSkin and ns.DarkSkin.material=='espresso' then
+    bar.Background:SetColorTexture(0.052,0.040,0.030,0.96)
+   end
+  end
+  -- Skin cold Battle.net blue BattleTag header strip into smoked espresso + antique brass
+  if ns.DarkSkin and ns.DarkSkin.material=='espresso' then
+   for _, child in ipairs({bar:GetChildren()}) do
+    for _, reg in ipairs({child:GetRegions()}) do
+     if reg and reg.GetObjectType and reg:GetObjectType()=='Texture' then
+      local layer = reg.GetDrawLayer and reg:GetDrawLayer()
+      if layer == 'BACKGROUND' or layer == 'BORDER' then
+       reg:SetColorTexture(0.068, 0.052, 0.038, 0.94)
+      end
+     end
+    end
+   end
+   for _, reg in ipairs({bar:GetRegions()}) do
+    if reg and reg ~= bar.Background and reg.GetObjectType and reg:GetObjectType()=='Texture' then
+     local layer = reg.GetDrawLayer and reg:GetDrawLayer()
+     if layer == 'BACKGROUND' then reg:SetColorTexture(0.052, 0.040, 0.030, 0.94) end
+    end
+   end
   end
  end
  local active

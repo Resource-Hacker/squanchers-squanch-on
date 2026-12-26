@@ -789,7 +789,7 @@ function Window:Build()
     local drag = CreateFrame('Frame', nil, frame)
     drag:SetPoint('TOPLEFT', 0, 0); drag:SetPoint('TOPRIGHT', 0, 0); drag:SetHeight(TOP)
     local plate = CreateFrame('Frame', nil, frame)
-    plate:SetSize(76, 18); plate:SetPoint('BOTTOMLEFT', frame, 'TOPLEFT', 10, -4)
+    plate:SetSize(84, 18); plate:SetPoint('BOTTOM', frame, 'TOP', 0, -4)
     if border then plate:SetFrameLevel(border:GetFrameLevel() + 2) end
     if skin then
         skin:RaisedPlate(plate, 'compact')

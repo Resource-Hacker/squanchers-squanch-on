@@ -1359,13 +1359,14 @@ function M.wowLinkStyleForOption(opt)
         local fallbackTag = (kind == "waypoint") and "Gear · Pin" or "Gear"
         return qColor, itemIcon or fallbackIcon, fallbackTag
     end
+    local esp = ns.DarkSkin and ns.DarkSkin.material == "espresso"
     local kind = M.optionKindOf(opt)
     if kind == "waypoint" then
-        return "|cffffd100", M.ICON_WAYPOINT, "Waypoint"
+        return esp and "|cffe8be62" or "|cffffd100", M.ICON_WAYPOINT, "Waypoint"
     elseif kind == "chat" then
-        return "|cff7cff8c", M.ICON_CHAT, "Say"
+        return esp and "|cff9cd688" or "|cff7cff8c", M.ICON_CHAT, "Say"
     end
-    return "|cff71d5ff", M.ICON_RESEARCH, "Ask"
+    return esp and "|cffe8c170" or "|cff71d5ff", M.ICON_RESEARCH, "Ask"
 end
 
 function M.formatWaypointMeta(wp)
@@ -1442,7 +1443,8 @@ function M.formatCompanionMarkdown(rawText, options)
             t = t:gsub("%*%*(.-)%*%*", "|cffffd873%1|r")
             t = t:gsub("%*([^%*]+)%*", "|cffe8d5ad%1|r")
             t = t:gsub("`([^`]+)`", "|cff71d5ff%1|r")
-            t = t:gsub("%((%d+%.?%d*,%s*%d+%.?%d*)%)", "|cff70d6ff(%1)|r")
+            local coordCol = (ns.DarkSkin and ns.DarkSkin.material == "espresso") and "|cffdfc07a" or "|cff70d6ff"
+            t = t:gsub("%((%d+%.?%d*,%s*%d+%.?%d*)%)", coordCol .. "(%1)|r")
             if #lines > 0 and lines[#lines] ~= "" then
                 lines[#lines + 1] = ""
             end
@@ -1466,7 +1468,8 @@ function M.formatCompanionMarkdown(rawText, options)
                     if nextOut == out and type(opt.waypoint) == "table" then
                         local zone = M.sanitizeDisplayText(tostring(opt.waypoint.zone or ""))
                         if #zone >= 4 then
-                            nextOut = M.highlightCaseInsensitive(out, zone, "|cff70d6ff[" .. zone .. "]|r")
+                            local zoneCol = (ns.DarkSkin and ns.DarkSkin.material == "espresso") and "|cffdfc07a" or "|cff70d6ff"
+                            nextOut = M.highlightCaseInsensitive(out, zone, zoneCol .. "[" .. zone .. "]|r")
                         end
                     end
                     out = nextOut
@@ -2389,7 +2392,11 @@ local function styleCompanionTheme()
         end
         if card.meta then
             card.meta:SetFont(bodyFont, 9, "")
-            card.meta:SetTextColor(0.46, 0.84, 1.0, 0.92)
+            if ns.DarkSkin and ns.DarkSkin.material == "espresso" then
+                card.meta:SetTextColor(0.88, 0.72, 0.42, 0.94)
+            else
+                card.meta:SetTextColor(0.46, 0.84, 1.0, 0.92)
+            end
         end
         local warm = ns.DarkSkin and (ns.DarkSkin.material == "espresso" or ns.DarkSkin.panelGrain == true)
         if warm then card.tagBg:SetColorTexture(0.046, 0.036, 0.028, 0.95)
@@ -3530,6 +3537,11 @@ layoutCompanionDrawer = function()
                     card.optionData = opt
                     card.optionIndex = i
                     card.iconTex:SetTexture(iconPath)
+                    if ns.DarkSkin and ns.DarkSkin.material == "espresso" and iconPath == M.ICON_RESEARCH then
+                        card.iconTex:SetVertexColor(0.92, 0.76, 0.42, 0.96)
+                    else
+                        card.iconTex:SetVertexColor(1, 1, 1, 1)
+                    end
                     if opt.itemId and not M.getItemIconTexture(opt.itemId) and _G.C_Timer and _G.C_Timer.After then
                         local pendingId = tonumber(opt.itemId)
                         local targetCard = card

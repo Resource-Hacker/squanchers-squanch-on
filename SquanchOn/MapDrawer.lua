@@ -201,83 +201,111 @@ local function skinWayboundBar()
         end
     end
 
-    -- 2. Breadcrumb bar (World > Kalimdor > Orgrimmar) -> 3D matte-obsidian & brass capsules
+    -- 2. Breadcrumb bar (World > Kalimdor > Orgrimmar) -> sleek flat obsidian + 1px antique-brass pills
+    -- matching Knowledge's Reader/Map tabs (zero gray Blizzard bevel, zero muddy olive halo, zero stray trailing chevron!)
     local nav = x.NAV
     if nav then
-        local function skinCrumbButton(b, isHome)
+        local function skinCrumbButton(b, isHome, isLastVisible)
             if not b then return end
             local nt = b.GetNormalTexture and b:GetNormalTexture()
             local pt = b.GetPushedTexture and b:GetPushedTexture()
             local ht = b.GetHighlightTexture and b:GetHighlightTexture()
-            if nt then
-                nt:SetTexture(media.crumb)
-                nt:SetTexCoord(0, 1, 0, 1)
-                nt:SetVertexColor(isHome and 1.0 or 0.94, isHome and 0.95 or 0.92, isHome and 0.88 or 0.88, 0.96)
+            if nt then nt:SetColorTexture(0, 0, 0, 0) end
+            if pt then pt:SetColorTexture(0.18, 0.13, 0.07, 0.40) end
+            if ht then ht:SetColorTexture(0.84, 0.66, 0.32, 0.14) end
+            if not b._sqEspPill then
+                local bg = b:CreateTexture(nil, 'BACKGROUND', nil, -4)
+                bg:SetPoint('TOPLEFT', b, 'TOPLEFT', 2, -3)
+                bg:SetPoint('BOTTOMRIGHT', b, 'BOTTOMRIGHT', -2, 4)
+                bg:SetColorTexture(0.052, 0.042, 0.032, 0.94)
+                local edges = {}
+                for _, side in ipairs({'TOP','BOTTOM','LEFT','RIGHT'}) do
+                    local e = b:CreateTexture(nil, 'BORDER', nil, 1)
+                    if side == 'TOP' or side == 'BOTTOM' then
+                        e:SetHeight(1)
+                        e:SetPoint(side..'LEFT', bg, side..'LEFT')
+                        e:SetPoint(side..'RIGHT', bg, side..'RIGHT')
+                    else
+                        e:SetWidth(1)
+                        e:SetPoint('TOP'..side, bg, 'TOP'..side)
+                        e:SetPoint('BOTTOM'..side, bg, 'BOTTOM'..side)
+                    end
+                    e:SetColorTexture(0.66, 0.52, 0.27, 0.72)
+                    edges[side] = e
+                end
+                b._sqEspPill = bg
+                b._sqEspPillEdges = edges
             end
-            if pt then
-                pt:SetTexture(media.crumb)
-                pt:SetTexCoord(0, 1, 0, 1)
-                pt:SetVertexColor(0.75, 0.68, 0.56, 0.98)
-            end
-            if ht then
-                ht:SetTexture(media.crumb)
-                ht:SetTexCoord(0, 1, 0, 1)
-                ht:SetVertexColor(1.0, 0.86, 0.54, 0.22)
+            b._sqEspPill:Show()
+            if b._sqEspPillEdges then
+                for _, e in pairs(b._sqEspPillEdges) do e:Show() end
             end
             if b.shadow then b.shadow:SetAlpha(0) end
             if b.sel then
-                b.sel:SetColorTexture(0.72, 0.54, 0.24, 0.14)
+                b.sel:ClearAllPoints()
+                b.sel:SetPoint('TOPLEFT', b._sqEspPill, 'TOPLEFT', 1, -1)
+                b.sel:SetPoint('BOTTOMRIGHT', b._sqEspPill, 'BOTTOMRIGHT', -1, 1)
+                b.sel:SetColorTexture(0.76, 0.58, 0.28, 0.16)
             end
             if b.arrowUp then
                 b.arrowUp:SetTexture(media.crumbSep)
                 b.arrowUp:SetTexCoord(0, 1, 0, 1)
-                b.arrowUp:SetSize(12, 12)
+                b.arrowUp:SetSize(10, 10)
                 b.arrowUp:ClearAllPoints()
-                b.arrowUp:SetPoint('LEFT', b, 'RIGHT', -4, 0)
+                b.arrowUp:SetPoint('LEFT', b, 'RIGHT', -2, 0)
+                b.arrowUp:SetAlpha(isLastVisible and 0 or 0.92)
             end
             if b.arrowDown then
                 b.arrowDown:SetTexture(media.crumbSep)
                 b.arrowDown:SetTexCoord(0, 1, 0, 1)
-                b.arrowDown:SetSize(12, 12)
+                b.arrowDown:SetSize(10, 10)
                 b.arrowDown:ClearAllPoints()
-                b.arrowDown:SetPoint('LEFT', b, 'RIGHT', -4, -1)
+                b.arrowDown:SetPoint('LEFT', b, 'RIGHT', -2, -1)
+                b.arrowDown:SetAlpha(isLastVisible and 0 or 0.92)
             end
             if b.menuArrow and b.menuArrow.art then
                 if b.menuArrow.art.SetDesaturated then b.menuArrow.art:SetDesaturated(true) end
                 b.menuArrow.art:SetVertexColor(0.84, 0.68, 0.36, 0.95)
             end
             if b.text then
-                b.text:SetTextColor(isHome and 0.92 or 0.94, isHome and 0.78 or 0.88, isHome and 0.48 or 0.74, 1)
+                b.text:SetTextColor(isHome and 0.94 or 0.94, isHome and 0.80 or 0.88, isHome and 0.48 or 0.72, 1)
             end
         end
 
+        -- Find last currently visible breadcrumb so no stray trailing '>' hangs after it
+        local lastIdx = 0
+        if type(nav.btn) == 'table' then
+            for i = 1, (nav.maxi or #nav.btn) do
+                if nav.btn[i] and nav.btn[i]:IsShown() then lastIdx = i end
+            end
+        end
         if nav.home then
-            skinCrumbButton(nav.home, true)
+            skinCrumbButton(nav.home, true, lastIdx == 0)
             if not nav.home._sqEspSep then
                 local sep = nav.home:CreateTexture(nil, 'OVERLAY', nil, 3)
                 sep:SetTexture(media.crumbSep)
-                sep:SetSize(12, 12)
-                sep:SetPoint('RIGHT', nav.home, 'RIGHT', -6, 0)
+                sep:SetSize(10, 10)
+                sep:SetPoint('RIGHT', nav.home, 'RIGHT', -5, 0)
                 nav.home._sqEspSep = sep
             end
-            nav.home._sqEspSep:Show()
+            nav.home._sqEspSep:SetShown(lastIdx > 0)
             if not nav.home._sqFitHooked and type(nav.home.Fit) == 'function' then
                 nav.home._sqFitHooked = true
                 local origFit = nav.home.Fit
                 nav.home.Fit = function(self, name)
                     origFit(self, name)
                     if ns.DarkSkin and ns.DarkSkin.material == 'espresso' then
-                        skinCrumbButton(self, true)
+                        skinCrumbButton(self, true, false)
                     end
                 end
             end
         end
         if type(nav.btn) == 'table' then
             for i = 1, (nav.maxi or #nav.btn) do
-                skinCrumbButton(nav.btn[i], false)
+                skinCrumbButton(nav.btn[i], false, i == lastIdx)
             end
         end
-        if nav.overflow then skinCrumbButton(nav.overflow, false) end
+        if nav.overflow then skinCrumbButton(nav.overflow, false, false) end
     end
 
     -- 3. Monochrome Inkscape antique-brass toolbar icons (compass, map, lock/unlock, gear)
@@ -327,7 +355,7 @@ local function skinWayboundBar()
         end
     end
 
-    -- 5. Round layer toggle buttons -> 3D Blender cast-brass circular ring + dark obsidian tray
+    -- 5. Round layer toggle buttons -> 3D Blender cast-brass circular ring + monochrome antique-brass icons!
     local lei = x.LEISTE
     if lei then
         if lei.holder then
@@ -335,29 +363,54 @@ local function skinWayboundBar()
                 local tray = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -4)
                 tray:SetPoint('TOPLEFT', lei.holder, 'TOPLEFT', -5, 4)
                 tray:SetPoint('BOTTOMRIGHT', lei.holder, 'BOTTOMRIGHT', 5, -4)
-                tray:SetColorTexture(0.055, 0.044, 0.034, 0.88)
+                tray:SetColorTexture(0.055, 0.044, 0.034, 0.92)
                 lei.holder._sqEspTray = tray
                 local edge = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -3)
                 edge:SetPoint('TOPLEFT', tray, 'TOPLEFT', 0, 0)
                 edge:SetPoint('TOPRIGHT', tray, 'TOPRIGHT', 0, 0)
                 edge:SetHeight(1)
-                edge:SetColorTexture(0.72, 0.56, 0.26, 0.48)
+                edge:SetColorTexture(0.72, 0.56, 0.26, 0.52)
                 lei.holder._sqEspTrayEdge = edge
             end
             lei.holder._sqEspTray:Show()
             if lei.holder._sqEspTrayEdge then lei.holder._sqEspTrayEdge:Show() end
         end
-        for _, b in ipairs(lei.btns or {}) do
-            if b.ring then
-                if b.mRing and b.ring.RemoveMaskTexture then
-                    pcall(b.ring.RemoveMaskTexture, b.ring, b.mRing)
+        local function tintLayerIcons()
+            if not (ns.DarkSkin and ns.DarkSkin.material == 'espresso') then return end
+            for _, b in ipairs(lei.btns or {}) do
+                if b.ring then
+                    if b.mRing and b.ring.RemoveMaskTexture then
+                        pcall(b.ring.RemoveMaskTexture, b.ring, b.mRing)
+                    end
+                    b.ring:SetTexture(media.ring)
+                    b.ring:SetTexCoord(0, 1, 0, 1)
+                    b.ring:SetVertexColor(1, 1, 1, 1)
                 end
-                b.ring:SetTexture(media.ring)
-                b.ring:SetTexCoord(0, 1, 0, 1)
-                b.ring:SetVertexColor(1, 1, 1, 1)
+                if b.disc then
+                    b.disc:SetColorTexture(0.052, 0.042, 0.032, 0.95)
+                end
+                if b.icon then
+                    if b.icon.SetDesaturated then b.icon:SetDesaturated(true) end
+                    local dimmed = b.strike and b.strike:IsShown()
+                    if dimmed then
+                        b.icon:SetVertexColor(0.52, 0.42, 0.26, 0.68)
+                    else
+                        b.icon:SetVertexColor(0.92, 0.76, 0.44, 0.98)
+                    end
+                end
+                if b.strike then
+                    b.strike:SetColorTexture(0.74, 0.46, 0.28, 0.85)
+                end
             end
-            if b.disc then
-                b.disc:SetColorTexture(0.055, 0.044, 0.034, 0.94)
+        end
+        tintLayerIcons()
+        if not lei._sqEspIconHooked then
+            lei._sqEspIconHooked = true
+            if type(lei.sync) == 'function' then
+                hooksecurefunc(lei, 'sync', tintLayerIcons)
+            end
+            if type(lei.apply) == 'function' then
+                hooksecurefunc(lei, 'apply', tintLayerIcons)
             end
         end
     end
@@ -387,9 +440,12 @@ local function syncWayboundDocked(map)
     local bfW = (bf and bf:GetWidth() and bf:GetWidth() > 100) and bf:GetWidth() or (map:GetWidth() or 702)
     local topOff = (ns.CompanionReader ~= nil) and (38 * (bfW / 780) - padTop) or (tonumber(q.TOP) or 24)
     local sideInset = 4 * s / kk
+    local sc = map.ScrollContainer
+    local leftHost = (sc and sc.GetLeft and sc:GetLeft() and map.GetLeft and map:GetLeft() and sc:GetLeft() > map:GetLeft() + 10) and sc or map
     wbFrame:ClearAllPoints()
-    wbFrame:SetPoint('TOPLEFT', map, 'TOPLEFT', sideInset, -topOff * s / kk)
-    wbFrame:SetPoint('BOTTOMRIGHT', map.ScrollContainer or map, 'BOTTOMRIGHT', -sideInset, sideInset)
+    wbFrame:SetPoint('TOP', map, 'TOP', 0, -topOff * s / kk)
+    wbFrame:SetPoint('LEFT', leftHost, 'LEFT', sideInset, 0)
+    wbFrame:SetPoint('BOTTOMRIGHT', sc or map, 'BOTTOMRIGHT', -sideInset, sideInset)
     if type(q.Inner) == 'function' then
         local barH = tonumber(x.BAR_H) or 34
         local insetH = (x.LOOK and x.LOOK.nav) and 3 or 0

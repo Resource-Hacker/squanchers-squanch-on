@@ -3692,17 +3692,22 @@ function TraceTip:Anchor(_, _)
             tip:SetFrameStrata("HIGH")
             tip:SetFrameLevel(50)
         end
-        -- Match QuestDrawer's exact outer carved-rim alignment against MinimapPanel:
-        -- MinimapPanel's contentFit rim extends 4 units wider per side than compact's
-        -- offset=5 rim, so expand TraceTip outward by `outside` on left/right and
-        -- lift by `seamY` so its bottom beam seats cleanly on MinimapPanel's top beam!
+        -- Match QuestDrawer's exact outer carved-rim alignment above MinimapPanel:
+        -- standalone 4-sided window lined up flush on left/right edges with clean vertical gap!
         local skin = ns.DarkSkin
-        local spec = skin and skin.styles and skin.styles.minimap
-        local outside = spec and (spec.edge * 9 / 13 - spec.edge * 5 / 13) or 4
-        local seamY = (skin and skin.material and skin.material ~= "gear" and skin.RimOuterWidth)
-            and skin:RimOuterWidth("compact") or 0
-        tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", -outside, seamY)
-        tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", outside, seamY)
+        if skin and skin.material and skin.material ~= "gear" and skin.RimOuterWidth then
+            local mOut = skin:RimOuterWidth("minimap")
+            local qOut = skin:RimOuterWidth("compact")
+            local outside = mOut - qOut
+            local seamY = mOut + qOut
+            tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", -outside, seamY)
+            tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", outside, seamY)
+        else
+            local spec = skin and skin.styles and skin.styles.minimap
+            local outside = spec and (spec.edge * 9 / 13 - spec.edge * 5 / 13) or 4
+            tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", -outside, 0)
+            tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", outside, 0)
+        end
         return
     end
     tip:SetWidth(CONST.DEFAULT_MAP_SIZE)

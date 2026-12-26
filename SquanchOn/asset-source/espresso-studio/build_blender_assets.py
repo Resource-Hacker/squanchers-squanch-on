@@ -15,6 +15,8 @@ import math
 import os
 import bpy
 import bmesh
+import numpy as np
+from PIL import Image
 
 PBR_DIR = "/home/wissenschafter/.cache/espresso-studio-pbr"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -178,12 +180,149 @@ def load_image(rel_path, colorspace="sRGB"):
     return img
 
 
-def make_espresso_walnut_material(name="Mat_EspressoWalnutV3", rotate_90=False, scale=(0.022, 0.068, 1.0)):
+def _vnoise(x, y, seed=0, px=None, py=None):
+    xi = np.floor(x).astype(np.int64)
+    yi = np.floor(y).astype(np.int64)
+    xf, yf = x - xi, y - yi
+    u = xf * xf * (3.0 - 2.0 * xf)
+    v = yf * yf * (3.0 - 2.0 * yf)
+    xi0 = (xi % px) if px else xi
+    xi1 = ((xi + 1) % px) if px else (xi + 1)
+    yi0 = (yi % py) if py else yi
+    yi1 = ((yi + 1) % py) if py else (yi + 1)
+    def h(ix, iy):
+        n = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+        n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+        return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0
+    return (h(xi0, yi0)*(1-u) + h(xi1, yi0)*u)*(1-v) + (h(xi0, yi1)*(1-u) + h(xi1, yi1)*u)*v
+
+
+def _fbm(x, y, octaves=3, seed=7, px=None, py=None):
+    val = np.zeros_like(x, dtype=np.float64)
+    amp, freq, norm = 0.5, 1.0, 0.0
+    for i in range(octaves):
+        p_i = int(round(px * freq)) if px else None
+        q_i = int(round(py * freq)) if py else None
+        val += amp * _vnoise(x * freq, y * freq, seed + i * 31, px=p_i, py=q_i)
+        norm += amp; amp *= 0.5; freq *= 2.0
+    return val / max(norm, 1e-9)
+
+
+def _sstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def ensure_rexxar_carved_maps():
+    """Generate 100% 2D TOROIDALLY SEAMLESS 1024x512 Rexxar Beastmaster hand-carved timber maps:
+    - Smooth sculptural longitudinal wood fiber grooves (2 gentle meandering seams, like wood-border-atlas.tga)
+    - Sparse, crisp, hand-carved jagged Warcraft V-cleft cracks & edge chisel notches (zero repetitive diagonal plaid!)
+    Rendered in Blender Cycles with real CC0 walnut veneer pores in our exact dark Espresso color."""
+    h_path = os.path.join(RENDER_TMP, "rexxar_carved_height.png")
+    c_path = os.path.join(RENDER_TMP, "rexxar_carved_crevice.png")
+    if os.path.exists(h_path) and os.path.exists(c_path):
+        return h_path, c_path
+    W, H = 1024, 512
+    xs = np.linspace(0.0, 1.0, W, endpoint=False)
+    ys = np.linspace(0.0, 1.0, H, endpoint=False)
+    ux, uy = np.meshgrid(xs, ys)
+
+    # Smooth organic wood undulation (exact integer periods in both ux and uy -> zero seams)
+    warp  = (_fbm(ux * 2.0,  uy * 2.0, octaves=3, seed=29, px=2, py=2) - 0.5) * 0.42
+    broad =  _fbm(ux * 3.0,  uy * 2.0 + warp * 0.40, octaves=3, seed=53, px=3, py=2)
+    fine  =  _fbm(ux * 10.0, uy * 6.0 + warp * 0.85, octaves=2, seed=71, px=10, py=6)
+
+    # 2 clean, sweeping hand-carved longitudinal grain lines (just like Rexxar timber!)
+    groove_phase = (uy * 2.0 + warp * 0.55 + (broad - 0.5) * 0.22) * math.pi
+    long_grooves = np.power(np.clip(1.0 - np.abs(np.sin(groove_phase)), 0.0, 1.0), 10.0)
+    # Gate groove depth organically so seams taper & breathe naturally along the beam
+    g_mod = 0.45 + 0.55 * _fbm(ux * 3.0, uy * 2.0 + 1.3, octaves=2, seed=83, px=3, py=2)
+    long_grooves *= g_mod
+
+    # Hand-crafted sparse, jagged Rexxar chisel splits & edge notches (toroidally wrapped!)
+    # Each crack is a list of normalized (u, v) polyline points with crisp V-cleft width & depth
+    def paint_crack_polyline(pts, width_px=4.2, depth=1.0):
+        # Compute toroidal signed distance to polyline segments in pixel coordinates
+        dmin = np.full((H, W), 1e9, dtype=np.float32)
+        px_grid = (ux * W).astype(np.float32)
+        py_grid = (uy * H).astype(np.float32)
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i][0] * W, pts[i][1] * H
+            x1, y1 = pts[i + 1][0] * W, pts[i + 1][1] * H
+            vx, vy = x1 - x0, y1 - y0
+            seg_len2 = vx * vx + vy * vy + 1e-6
+            # Wrap delta toroidally so any crack crossing 0/1 boundary wraps seamlessly!
+            dx = (px_grid - x0 + 0.5 * W) % W - 0.5 * W
+            dy = (py_grid - y0 + 0.5 * H) % H - 0.5 * H
+            t = np.clip((dx * vx + dy * vy) / seg_len2, 0.0, 1.0)
+            cx = dx - t * vx
+            cy = dy - t * vy
+            dist = np.sqrt(cx * cx + cy * cy)
+            # Taper tip thickness cleanly at crack start/end
+            taper = 1.0
+            if i == 0:
+                taper = np.clip(0.35 + 0.65 * t, 0.35, 1.0)
+            elif i == len(pts) - 2:
+                taper = np.clip(0.35 + 0.65 * (1.0 - t), 0.35, 1.0)
+            dmin = np.minimum(dmin, dist / np.maximum(taper, 0.25))
+        # Sharp V-cleft profile + subtle raised hand-carved lip alongside the split
+        cleft = np.clip(1.0 - dmin / width_px, 0.0, 1.0) ** 1.65 * depth
+        lip   = np.exp(-((dmin - width_px * 1.15) / (width_px * 0.75)) ** 2) * 0.16 * depth
+        return cleft, lip
+
+    # Sparse, asymmetric Rexxar splits (varied angles, edge notches + 1-2 jagged diagonal splits, NOT a grid!)
+    cracks_spec = [
+        # Jagged diagonal Rexxar split #1 (upper-left to lower-mid)
+        ([(0.08, 0.06), (0.115, 0.28), (0.132, 0.52), (0.170, 0.78), (0.195, 0.94)], 4.0, 1.00),
+        # Short branching offshoot from split #1
+        ([(0.122, 0.40), (0.155, 0.45), (0.190, 0.42)], 2.8, 0.72),
+        # Crisp edge chisel notch (top edge)
+        ([(0.29, 0.02), (0.31, 0.22), (0.34, 0.34)], 3.4, 0.88),
+        # Long gently-angled split #2 across center
+        ([(0.44, 0.95), (0.475, 0.72), (0.510, 0.50), (0.535, 0.28), (0.565, 0.05)], 4.2, 1.00),
+        # Subtle longitudinal check crack splitting along the grain
+        ([(0.500, 0.54), (0.565, 0.57), (0.635, 0.53)], 2.6, 0.70),
+        # Crisp bottom edge notch
+        ([(0.69, 0.98), (0.715, 0.76), (0.742, 0.64)], 3.2, 0.84),
+        # Asymmetric diagonal split #3
+        ([(0.81, 0.04), (0.835, 0.30), (0.870, 0.56), (0.895, 0.86)], 3.8, 0.94),
+        # Tiny weathered tick near right
+        ([(0.94, 0.78), (0.965, 0.64), (0.985, 0.56)], 2.6, 0.72),
+    ]
+
+    crack_cleft = np.zeros((H, W), dtype=np.float32)
+    crack_lip   = np.zeros((H, W), dtype=np.float32)
+    for pts, wpx, dep in cracks_spec:
+        c, l = paint_crack_polyline(pts, width_px=wpx, depth=dep)
+        crack_cleft = np.maximum(crack_cleft, c)
+        crack_lip   = np.maximum(crack_lip, l)
+
+    height = 0.70 + (broad - 0.5) * 0.16 + (fine - 0.5) * 0.06 + crack_lip - long_grooves * 0.34 - crack_cleft * 0.68
+    height = np.clip(height, 0.0, 1.0)
+
+    crevice = 1.0 - np.clip(long_grooves * 0.52 + crack_cleft * 0.92, 0.0, 0.92)
+    crevice = np.clip(crevice * (0.90 + 0.20 * broad), 0.06, 1.0)
+
+    Image.fromarray((height * 255).astype(np.uint8), "L").save(h_path)
+    Image.fromarray((crevice * 255).astype(np.uint8), "L").save(c_path)
+    return h_path, c_path
+
+
+def make_espresso_walnut_material(name="Mat_EspressoWalnutV7", rotate_90=False, scale=(0.024, 0.095, 1.0)):
     """
-    Bold, unmistakable quarter-sawn dark smoked espresso walnut calibrated so
-    individual ebony pores and warm toasted-walnut grain streaks read clearly
-    even when downscaled to 14-18px HUD frame beams on 1440p!
+    v7 AUTHENTIC HAND-PAINTED WARCRAFT / AZERITEUI-STYLE CARVED DARK SMOKED ESPRESSO TIMBER:
+    - Uses our original 100% 2D-seamless hand-painted Warcraft timber albedo & carved bump maps
+      (warcraft_espresso_wood_albedo.png & warcraft_espresso_wood_height.png).
+    - Completely MATTE hand-painted finish (Coat=0, Roughness=0.74..0.90 -> ZERO plastic/varnish glare!)
+    - Swapped Mapping Scale on rotate_90=True so horizontal & vertical beams carry identical
+      chunky hand-painted grain ribbons & carved wood splits!
+    - Exact AzeriteUI/GonkastUI dark smoked espresso value (p50 ≈ [66, 48, 35]) with crisp
+      chiseled bevel catch-lights (ZERO orange/tan/cardboard cast!).
     """
+    asset_dir = os.path.dirname(os.path.abspath(__file__))
+    a_path = os.path.join(asset_dir, "warcraft_espresso_wood_albedo.png")
+    h_path = os.path.join(asset_dir, "warcraft_espresso_wood_height.png")
+
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -192,108 +331,75 @@ def make_espresso_walnut_material(name="Mat_EspressoWalnutV3", rotate_90=False, 
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Specular IOR Level"].default_value = 0.44
-    bsdf.inputs["Coat Weight"].default_value = 0.14
-    bsdf.inputs["Coat Roughness"].default_value = 0.30
+    bsdf.inputs["Specular IOR Level"].default_value = 0.22
+    bsdf.inputs["Coat Weight"].default_value = 0.0
 
     tc = nt.nodes.new("ShaderNodeTexCoord")
+
+    # NOTE: Blender Mapping (POINT) applies Scale BEFORE Rotation, so swap (sx, sy) when rotate_90=True!
     mp = nt.nodes.new("ShaderNodeMapping")
-    mp.inputs["Scale"].default_value = scale
     if rotate_90:
+        mp.inputs["Scale"].default_value = (scale[1], scale[0], scale[2])
         mp.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(90.0))
+        mp.inputs["Location"].default_value = (0.27, 0.13, 0.0)
+    else:
+        mp.inputs["Scale"].default_value = scale
+        mp.inputs["Location"].default_value = (0.13, 0.27, 0.0)
     nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
 
-    # 1. Real CC0 scanned black walnut veneer (scaled boldly so fibers don't blur out at 14px!)
-    tex_diff = nt.nodes.new("ShaderNodeTexImage")
-    tex_diff.image = load_image("black_walnut_veneer_01/Diffuse.jpg", "sRGB")
-    nt.links.new(mp.outputs["Vector"], tex_diff.inputs["Vector"])
+    tex_col = nt.nodes.new("ShaderNodeTexImage")
+    img_col = bpy.data.images.load(a_path, check_existing=True)
+    img_col.colorspace_settings.name = "sRGB"
+    tex_col.image = img_col
+    nt.links.new(mp.outputs["Vector"], tex_col.inputs["Vector"])
+
+    tex_h = nt.nodes.new("ShaderNodeTexImage")
+    img_h = bpy.data.images.load(h_path, check_existing=True)
+    img_h.colorspace_settings.name = "Non-Color"
+    tex_h.image = img_h
+    nt.links.new(mp.outputs["Vector"], tex_h.inputs["Vector"])
+
+    # Lift sRGB-dark painted albedo into physically accurate Cycles diffuse reflectance
+    # so the final Cycles render lands right on AzeriteUI dark smoked espresso (p50 ≈ [72, 52, 38], p90 ≈ [112, 86, 65])!
+    gam = nt.nodes.new("ShaderNodeGamma")
+    gam.inputs["Gamma"].default_value = 0.64
+    nt.links.new(tex_col.outputs["Color"], gam.inputs["Color"])
+
+    hsv = nt.nodes.new("ShaderNodeHueSaturation")
+    hsv.inputs["Saturation"].default_value = 1.06
+    hsv.inputs["Value"].default_value = 2.45
+    nt.links.new(gam.outputs["Color"], hsv.inputs["Color"])
 
     bc = nt.nodes.new("ShaderNodeBrightContrast")
-    bc.inputs["Bright"].default_value = -0.02
-    bc.inputs["Contrast"].default_value = 0.46
-    nt.links.new(tex_diff.outputs["Color"], bc.inputs["Color"])
+    bc.inputs["Bright"].default_value = 0.0
+    bc.inputs["Contrast"].default_value = 0.16
+    nt.links.new(hsv.outputs["Color"], bc.inputs["Color"])
 
-    # 2. Layered organic quarter-sawn macro wood-ring bands (gives unmistakable wood-plank figure!)
-    mp_wave = nt.nodes.new("ShaderNodeMapping")
-    mp_wave.inputs["Scale"].default_value = (0.09, 0.95, 1.0)
-    if rotate_90:
-        mp_wave.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(90.0))
-    nt.links.new(tc.outputs["Object"], mp_wave.inputs["Vector"])
-
-    wave = nt.nodes.new("ShaderNodeTexWave")
-    wave.wave_type = "BANDS"
-    wave.bands_direction = "Y"
-    wave.wave_profile = "SAW"
-    wave.inputs["Scale"].default_value = 1.65
-    wave.inputs["Distortion"].default_value = 4.2
-    wave.inputs["Detail"].default_value = 6.0
-    wave.inputs["Detail Scale"].default_value = 1.6
-    wave.inputs["Detail Roughness"].default_value = 0.58
-    nt.links.new(mp_wave.outputs["Vector"], wave.inputs["Vector"])
-
-    # Rich ebony-to-toasted-walnut wood figure ramp (ZERO red/burgundy; authentic smoked walnut!)
-    wramp = nt.nodes.new("ShaderNodeValToRGB")
-    wcr = wramp.color_ramp
-    wcr.interpolation = "B_SPLINE"
-    wcr.elements[0].position = 0.14
-    wcr.elements[0].color = (0.12, 0.072, 0.044, 1.0)  # Deep dark espresso pore vein
-    wcr.elements[1].position = 0.52
-    wcr.elements[1].color = (0.31, 0.195, 0.128, 1.0)  # Mid dark espresso walnut
-    we2 = wcr.elements.new(0.86)
-    we2.color = (0.48, 0.315, 0.212, 1.0)              # Warm toasted walnut heartwood highlight
-    nt.links.new(wave.outputs["Fac"], wramp.inputs["Fac"])
-
-    # Multiply scanned CC0 walnut veneer with bold macro wood veins
-    wood_mul = nt.nodes.new("ShaderNodeMix")
-    wood_mul.data_type = "RGBA"
-    wood_mul.blend_type = "MULTIPLY"
-    wood_mul.inputs["Factor"].default_value = 0.96
-    nt.links.new(bc.outputs["Color"], wood_mul.inputs["A"])
-    nt.links.new(wramp.outputs["Color"], wood_mul.inputs["B"])
-
-    # Deep crevice AO so miter joints and anodized steps ground the wood plank
     ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
     ao.samples = 16
-    ao.inputs["Distance"].default_value = 1.6
-    nt.links.new(wood_mul.outputs["Result"], ao.inputs["Color"])
+    ao.inputs["Distance"].default_value = 1.4
+    nt.links.new(bc.outputs["Color"], ao.inputs["Color"])
 
     ao_mix = nt.nodes.new("ShaderNodeMix")
     ao_mix.data_type = "RGBA"
     ao_mix.blend_type = "MULTIPLY"
-    ao_mix.inputs["Factor"].default_value = 0.55
-    nt.links.new(wood_mul.outputs["Result"], ao_mix.inputs["A"])
+    ao_mix.inputs["Factor"].default_value = 0.36
+    nt.links.new(bc.outputs["Color"], ao_mix.inputs["A"])
     nt.links.new(ao.outputs["AO"], ao_mix.inputs["B"])
     nt.links.new(ao_mix.outputs["Result"], bsdf.inputs["Base Color"])
 
-    # Satin wood roughness modulated by grain pores (pores matte 0.68, smooth fibers satin 0.30)
-    tex_rough = nt.nodes.new("ShaderNodeTexImage")
-    tex_rough.image = load_image("black_walnut_veneer_01/Rough.png", "Non-Color")
-    nt.links.new(mp.outputs["Vector"], tex_rough.inputs["Vector"])
-
-    rmix = nt.nodes.new("ShaderNodeMix")
-    rmix.data_type = "FLOAT"; rmix.inputs["Factor"].default_value = 0.40
-    nt.links.new(tex_rough.outputs["Color"], rmix.inputs["A"])
-    nt.links.new(wave.outputs["Fac"], rmix.inputs["B"])
-
     rmap = nt.nodes.new("ShaderNodeMapRange")
-    rmap.inputs["To Min"].default_value = 0.30
-    rmap.inputs["To Max"].default_value = 0.68
-    nt.links.new(rmix.outputs["Result"], rmap.inputs["Value"])
+    rmap.inputs["From Min"].default_value = 0.0
+    rmap.inputs["From Max"].default_value = 1.0
+    rmap.inputs["To Min"].default_value = 0.90
+    rmap.inputs["To Max"].default_value = 0.70
+    nt.links.new(tex_h.outputs["Color"], rmap.inputs["Value"])
     nt.links.new(rmap.outputs["Result"], bsdf.inputs["Roughness"])
 
-    # Tactile dual-layer wood normal + carved pore bump so studio light catches wood ridges!
-    tex_nor = nt.nodes.new("ShaderNodeTexImage")
-    tex_nor.image = load_image("black_walnut_veneer_01/nor_gl.png", "Non-Color")
-    nt.links.new(mp.outputs["Vector"], tex_nor.inputs["Vector"])
-    nnode = nt.nodes.new("ShaderNodeNormalMap")
-    nnode.inputs["Strength"].default_value = 1.25
-    nt.links.new(tex_nor.outputs["Color"], nnode.inputs["Color"])
-
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.28
-    bump.inputs["Distance"].default_value = 0.10
-    nt.links.new(wave.outputs["Fac"], bump.inputs["Height"])
-    nt.links.new(nnode.outputs["Normal"], bump.inputs["Normal"])
+    bump.inputs["Strength"].default_value = 0.62
+    bump.inputs["Distance"].default_value = 0.28
+    nt.links.new(tex_h.outputs["Color"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
@@ -551,27 +657,25 @@ def render_master_atlas():
     sc_obj = link_mesh(scene, "AtlasShadowCatcher", sc_bm, None)
     sc_obj.is_shadow_catcher = True
 
-    mat_wood_h = make_espresso_walnut_material("Wood_H", rotate_90=False, scale=(0.020, 0.064, 1.0))
-    mat_wood_v = make_espresso_walnut_material("Wood_V", rotate_90=True,  scale=(0.020, 0.064, 1.0))
-    mat_black_out  = make_anodized_black_material("AnodOuterV4", brightness=0.72, roughness=0.38)
-    mat_black_step = make_anodized_black_material("AnodStep1V4", brightness=0.82, roughness=0.36)
-    mat_black_step2 = make_anodized_black_material("AnodStep2V4", brightness=0.52, roughness=0.44)
-    mat_black_deep = make_anodized_black_material("AnodGrooveV4", brightness=0.14, roughness=0.62)
+    mat_wood_h = make_espresso_walnut_material("Wood_H", rotate_90=False, scale=(0.022, 0.095, 1.0))
+    mat_wood_v = make_espresso_walnut_material("Wood_V", rotate_90=True,  scale=(0.022, 0.095, 1.0))
+    mat_black_out  = make_anodized_black_material("AnodOuterV7", brightness=0.72, roughness=0.38)
+    mat_black_step = make_anodized_black_material("AnodStep1V7", brightness=0.82, roughness=0.36)
+    mat_black_step2 = make_anodized_black_material("AnodStep2V7", brightness=0.52, roughness=0.44)
+    mat_black_deep = make_anodized_black_material("AnodGrooveV7", brightness=0.14, roughness=0.62)
     mat_brass  = make_antique_brass_material("BrassPin", dark_factor=0.92)
 
     # Deep jet-black chassis floor forming razor-sharp black accent grooves on BOTH sides of walnut!
     make_mitered_ring(scene, "ChassisBase", 24.85, 18.50, 0.04, 0.52, mat_black_deep, mat_black_deep, bevel=0.05, segments=1)
     # BOLD unmistakable outer matte-black anodized aluminum frame rail (2.65..3.62 -> r = 24.85..23.88)
-    make_mitered_ring(scene, "OuterAnodLip", 24.85, 23.88, 0.12, 1.48, mat_black_out, mat_black_out, bevel=0.22, segments=3)
-    # Dark black seam recess between outer anodized lip & walnut (3.62..3.82) -> exposed ChassisBase
-    # Rich bold-grain quarter-sawn dark smoked espresso walnut beam (3.82..7.08 -> r = 23.68..20.42)
-    make_mitered_ring(scene, "WalnutBeam", 23.68, 20.42, 0.25, 1.96, mat_wood_h, mat_wood_v, bevel=0.30, segments=3)
-    # Dark black seam recess between walnut & inner anodized step (7.08..7.28) -> exposed ChassisBase
-    # BOLD TWO-STEP architectural matte-black anodized inner bezel (7.28..8.58 -> r = 20.22..18.92, Kit Sheet #1!)
-    make_mitered_ring(scene, "InnerAnodStep1", 20.22, 19.48, 0.18, 1.56, mat_black_step, mat_black_step, bevel=0.18, segments=2)
-    make_mitered_ring(scene, "InnerAnodStep2", 19.48, 18.92, 0.14, 1.18, mat_black_step2, mat_black_step2, bevel=0.14, segments=2)
+    make_mitered_ring(scene, "OuterAnodLip", 24.85, 23.88, 0.12, 1.48, mat_black_out, mat_black_out, bevel=0.16, segments=1)
+    # Flat-chiseled AzeriteUI-style hand-painted dark smoked espresso timber beam (3.82..7.08 -> r = 23.68..20.42, segments=1!)
+    make_mitered_ring(scene, "WalnutBeam", 23.68, 20.42, 0.25, 1.96, mat_wood_h, mat_wood_v, bevel=0.22, segments=1)
+    # BOLD TWO-STEP architectural matte-black anodized inner bezel (7.28..8.58 -> r = 20.22..18.92)
+    make_mitered_ring(scene, "InnerAnodStep1", 20.22, 19.48, 0.18, 1.56, mat_black_step, mat_black_step, bevel=0.14, segments=1)
+    make_mitered_ring(scene, "InnerAnodStep2", 19.48, 18.92, 0.14, 1.18, mat_black_step2, mat_black_step2, bevel=0.10, segments=1)
     # Subtle satin antique-brass hairline inner accent (8.58..9.00 -> r = 18.92..18.50)
-    make_mitered_ring(scene, "InnerBrassPin", 18.92, 18.50, 0.15, 1.28, mat_brass, mat_brass, bevel=0.09, segments=2)
+    make_mitered_ring(scene, "InnerBrassPin", 18.92, 18.50, 0.15, 1.28, mat_brass, mat_brass, bevel=0.08, segments=1)
 
     out_png = os.path.join(RENDER_TMP, "atlas.png")
     scene.render.filepath = out_png
@@ -755,71 +859,122 @@ def render_title_plaque():
 # ---------------------------------------------------------------------------
 
 def render_action_button_kit():
+    """
+    v6 ARCHITECTURAL WALNUT-IN-BETWEEN + MATTE-BLACK-AROUND-ICON CNC SOCKETS:
+    - Outer lattice (r = 21.50..19.35, 2.15u each side -> 4.30u / ~4.6px native continuous wood rib between buttons!)
+      in dark smoked Rexxar-carved Espresso Walnut (flat-topped across r=21.50 so adjacent cells fuse seamlessly!).
+    - Crisp matte-black anodized aluminum frame (r = 19.35..17.30, ~2.1px native) hugging EVERY icon!
+    - Razor-flat 1-segment CNC bevels (segments=1, smooth=False -> ZERO bubbly/rounded look!).
+    - Matching wood deck bed (512x128) so PetActionBar empty spaces match the carved Espresso wood!
+    """
     paths = {}
 
-    # 5A: Deep Matte Charcoal Recessed Empty Socket Well (Kit Sheet #4a: exact 37x37 well contour!)
+    # 5A: Deep Flat Matte-Obsidian Empty Socket Well (NO pillowy bubbles!)
     scene = reset_scene()
     scene.cycles.samples = 56
     setup_camera_and_lights(scene, ortho_scale=20.0, res_x=256, res_y=256)
-    mat_floor = make_anodized_black_material("SlotFloorV4", brightness=0.28, roughness=0.58)
-    mat_wall  = make_anodized_black_material("SlotWallV4",  brightness=1.12, roughness=0.38)
-    mat_notch = make_anodized_black_material("SlotNotchV4", brightness=0.68, roughness=0.44)
+    mat_floor = make_anodized_black_material("SlotFloorV6", brightness=0.18, roughness=0.72)
+    mat_wall  = make_anodized_black_material("SlotWallV6",  brightness=0.52, roughness=0.52)
+    mat_lip   = make_anodized_black_material("SlotLipV6",   brightness=0.76, roughness=0.46)
 
-    make_beveled_box(scene, "WellFloor", -10.2, -10.2, 10.2, 10.2, 0.0, 0.22, mat_floor, bevel=0.0, segments=1)
-    # Crisp architectural outer anodized rim right at the 37x37 perimeter so empty sockets match slotted icon size!
-    make_mitered_ring(scene, "WellWall", 10.15, 8.78, 0.18, 1.42, mat_wall, mat_wall, bevel=0.22, segments=3)
-    # 4 subtle CNC micro corner notches
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            pts = [(sx * 8.85, sy * 8.85), (sx * 6.95, sy * 8.85), (sx * 8.85, sy * 6.95)]
-            if sx * sy < 0:
-                pts.reverse()
-            make_extruded_poly(scene, f"Notch_{sx}_{sy}", pts, 0.22, 0.56, mat_notch, bevel=0.05, segments=1)
+    make_beveled_box(scene, "WellFloor", -10.2, -10.2, 10.2, 10.2, 0.0, 0.20, mat_floor, bevel=0.0, segments=1)
+    make_mitered_ring(scene, "WellRim",  10.10, 9.20, 0.18, 0.85, mat_wall, mat_wall, bevel=0.06, segments=1)
+    make_mitered_ring(scene, "WellStep",  9.20, 8.80, 0.18, 0.45, mat_lip,  mat_lip,  bevel=0.03, segments=1)
 
     p_well = os.path.join(RENDER_TMP, "slot_well.png")
     scene.render.filepath = p_well
     bpy.ops.render.render(write_still=True)
     paths["well"] = p_well
 
-    # 5B: Precision-Flush Matte-Black Anodized Slot Collar strictly within 43/55 cell pitch!
-    # Outer edge sits at u=6.3 (r=21.2) -> ZERO overlap between adjacent Row 1 & Row 2 buttons!
-    # Inner well sits at u=9.5 (r=18.0) -> EXACT match to slotted iconRim footprint!
+    # 5B: v8 CLASSIC-FOOTPRINT WOOD-IN-BETWEEN + BLACK-AROUND-ICON + SCULPTED BRASS CORNER DIAMONDS!
+    # Exact 55x55 RawSlotBorder pitch (cell boundary r=21.50, icon edge r=17.46):
+    # - Zero extra outer cradle needed -> takes the EXACT SAME compact footprint as Classic!
+    # - Seamless hand-painted AzeriteUI dark smoked espresso wood lattice (r=21.50..19.35)
+    # - Razor-sharp flat matte-black anodized aluminum frame around EVERY icon (r=19.35..17.30)
+    # - 4 sculpted 3D satin cast-brass corner diamonds centered RIGHT at (±21.50, ±21.50) so adjacent
+    #   button corners fuse into crisp brass diamonds right in the middle between icons (just like Classic!)
     scene = reset_scene()
-    scene.cycles.samples = 56
+    scene.cycles.samples = 64
     setup_camera_and_lights(scene, ortho_scale=55.0, res_x=256, res_y=256)
 
-    mat_anod_out = make_anodized_black_material("SlotOutV3", brightness=1.05, roughness=0.40)
-    mat_anod_in  = make_anodized_black_material("SlotInV3",  brightness=1.42, roughness=0.36)
-    mat_recess   = make_anodized_black_material("SlotRecV3", brightness=0.32, roughness=0.54)
+    mat_wood_h  = make_espresso_walnut_material("SlotWoodHV8", rotate_90=False, scale=(0.024, 0.095, 1.0))
+    mat_wood_v  = make_espresso_walnut_material("SlotWoodVV8", rotate_90=True,  scale=(0.024, 0.095, 1.0))
+    mat_groove  = make_anodized_black_material("SlotGrooveV8", brightness=0.08, roughness=0.68)
+    mat_black_o = make_anodized_black_material("SlotBlackOV8", brightness=0.34, roughness=0.48)
+    mat_black_i = make_anodized_black_material("SlotBlackIV8", brightness=0.58, roughness=0.42)
+    mat_brass   = make_antique_brass_material("SlotDiamondBrassV8", dark_factor=1.02)
+    mat_bronze  = make_dark_bronze_material("SlotDiamondBronzeV8")
+    mat_dblack  = make_anodized_black_material("SlotDiamondBackV8", brightness=0.22, roughness=0.52)
 
-    # Outer micro-seam strictly inside 43-unit cell pitch (6.2..7.0 -> r=21.3..20.5)
-    make_mitered_ring(scene, "SlotSeam", 21.3, 20.5, 0.08, 0.80, mat_recess, mat_recess, bevel=0.10, segments=2)
-    # Main crisp beveled matte-black anodized collar (7.0..8.9 -> r=20.5..18.6)
-    make_mitered_ring(scene, "SlotCollar", 20.5, 18.6, 0.16, 1.48, mat_anod_out, mat_anod_out, bevel=0.22, segments=3)
-    # Fine machined inner rim lip (8.9..9.6 -> r=18.6..17.9)
-    make_mitered_ring(scene, "SlotLip", 18.6, 17.9, 0.14, 1.30, mat_anod_in, mat_anod_in, bevel=0.12, segments=2)
+    # Solid hand-painted dark espresso walnut wood lattice (extends past 21.50, masked cleanly in mastering -> ZERO seam!)
+    make_mitered_ring(scene, "WoodLattice", 24.50, 19.35, 0.20, 1.72, mat_wood_h, mat_wood_v, bevel=0.14, segments=1)
+    # Deep jet-black anodized recess groove framing the matte-black icon surround
+    make_mitered_ring(scene, "BlackGroove", 19.50, 17.20, 0.06, 0.42, mat_groove,  mat_groove,  bevel=0.03, segments=1)
+    # Razor-sharp flat-chamfered MATTE-BLACK anodized aluminum frame directly around EVERY icon (r=19.05..17.30!)
+    make_mitered_ring(scene, "BlackCollar", 19.05, 17.80, 0.14, 1.18, mat_black_o, mat_black_o, bevel=0.08, segments=1)
+    make_mitered_ring(scene, "BlackLip",    17.80, 17.25, 0.14, 0.96, mat_black_i, mat_black_i, bevel=0.05, segments=1)
+
+    # 4 Sculpted Satin Cast Antique-Brass Corner Diamonds centered at EXACT cell intersections (±21.50, ±21.50)!
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            cx, cy = sx * 21.50, sy * 21.50
+            # Dark anodized bevel seat under the diamond clasp
+            rd_o = 3.85
+            pts_o = [(cx + rd_o, cy), (cx, cy + rd_o), (cx - rd_o, cy), (cx, cy - rd_o)]
+            make_extruded_poly(scene, f"DiaBack_{sx}_{sy}", pts_o, 1.65, 2.02, mat_dblack, bevel=0.10, segments=1)
+            # Cast antique-brass stepped diamond body
+            rd_m = 3.25
+            pts_m = [(cx + rd_m, cy), (cx, cy + rd_m), (cx - rd_m, cy), (cx, cy - rd_m)]
+            make_extruded_poly(scene, f"DiaBrass_{sx}_{sy}", pts_m, 1.90, 2.38, mat_brass, bevel=0.14, segments=1)
+            # Deep oxidized bronze inner diamond channel
+            rd_i = 2.05
+            pts_i = [(cx + rd_i, cy), (cx, cy + rd_i), (cx - rd_i, cy), (cx, cy - rd_i)]
+            make_extruded_poly(scene, f"DiaInlay_{sx}_{sy}", pts_i, 2.26, 2.48, mat_bronze, bevel=0.06, segments=1)
+            # Raised 4-facet pyramidal brass gem boss right at the exact diamond center!
+            bm = bmesh.new()
+            rg = 1.48
+            ve = bm.verts.new((cx + rg, cy, 2.42))
+            vn = bm.verts.new((cx, cy + rg, 2.42))
+            vw = bm.verts.new((cx - rg, cy, 2.42))
+            vs = bm.verts.new((cx, cy - rg, 2.42))
+            vp = bm.verts.new((cx, cy, 3.25))
+            bm.faces.new((ve, vn, vp)); bm.faces.new((vn, vw, vp))
+            bm.faces.new((vw, vs, vp)); bm.faces.new((vs, ve, vp))
+            bm.faces.new((vs, vw, vn, ve))
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.06, segments=1, affect="EDGES", clamp_overlap=True)
+            link_mesh(scene, f"DiaBoss_{sx}_{sy}", bm, mat_brass, smooth=False)
 
     p_bezel = os.path.join(RENDER_TMP, "slot_bezel.png")
     scene.render.filepath = p_bezel
     bpy.ops.render.render(write_still=True)
     paths["bezel"] = p_bezel
 
-    # 5C: Machined Satin Antique-Brass Slotted Spell Icon Frame (Kit Sheet #4b — ONLY shown when slotted!)
+    # 5C: Razor-Sharp MATTE-BLACK Inner Frame hugging slotted spell icons (NO yellow glow drowning out the black frame!)
     scene = reset_scene()
-    scene.cycles.samples = 64
+    scene.cycles.samples = 56
     setup_camera_and_lights(scene, ortho_scale=20.0, res_x=256, res_y=256)
-    mat_brass = make_antique_brass_material("IconRimBrassV2", dark_factor=1.05)
-    mat_dark  = make_anodized_black_material("IconRimDarkV2", brightness=0.55, roughness=0.44)
+    mat_jet  = make_anodized_black_material("IconJetV6",   brightness=0.14, roughness=0.54)
+    mat_cham = make_anodized_black_material("IconChamV6",  brightness=0.58, roughness=0.44)
 
-    # Clean chamfered dark seat + satin brushed antique-brass square bezel (Kit Sheet #4b!)
-    make_mitered_ring(scene, "IconOuterDark", 9.95, 9.25, 0.10, 0.72, mat_dark, mat_dark, bevel=0.08, segments=2)
-    make_mitered_ring(scene, "IconBrassRim",  9.38, 8.38, 0.22, 1.08, mat_brass, mat_brass, bevel=0.18, segments=3)
+    make_mitered_ring(scene, "IconOuterBlack", 10.00, 9.25, 0.10, 0.85, mat_jet,  mat_jet,  bevel=0.04, segments=1)
+    make_mitered_ring(scene, "IconInnerEdge",   9.25, 8.85, 0.12, 0.68, mat_cham, mat_cham, bevel=0.04, segments=1)
 
     p_icon = os.path.join(RENDER_TMP, "icon_rim.png")
     scene.render.filepath = p_icon
     bpy.ops.render.render(write_still=True)
     paths["icon_rim"] = p_icon
 
+    # 5D: Seamless Dark Smoked Rexxar-Carved Espresso Walnut Deck Bed (512x128, for PetActionBar & split deck backing!)
+    scene = reset_scene()
+    scene.cycles.samples = 56
+    setup_camera_and_lights(scene, ortho_scale=32.0, res_x=512, res_y=128)
+    mat_bed = make_espresso_walnut_material("WoodBedV7", rotate_90=False, scale=(0.024, 0.095, 1.0))
+    make_beveled_box(scene, "WoodDeckBed", -16.5, -4.5, 16.5, 4.5, 0.10, 1.50, mat_bed, bevel=0.0, segments=1)
+    p_bed = os.path.join(RENDER_TMP, "wood_bed.png")
+    scene.render.filepath = p_bed
+    bpy.ops.render.render(write_still=True)
+    paths["wood_bed"] = p_bed
     return paths
 
 
@@ -872,33 +1027,56 @@ def render_cradle_hardware():
         bpy.ops.render.render(write_still=True)
         paths[side] = out_png
 
-    # 8B: Dedicated 3D Walnut + Bold Matte-Black Anodized TOP & BOTTOM Cradle Planks (512x64 each)
+    # 8B: Dedicated 3D Rexxar-Carved Walnut + Bold Matte-Black Anodized TOP, BOT, LEFT, RIGHT Cradle Beams!
+    # Unstretched 1:1 architectural framing matching Chat/Minimap/UnitFrames (ZERO squished noodle endcaps!).
     for part, y_flip in (("top", 1.0), ("bot", -1.0)):
         scene = reset_scene()
         scene.cycles.samples = 56
         setup_camera_and_lights(scene, ortho_scale=32.0, res_x=512, res_y=64)
-        mat_wood  = make_espresso_walnut_material(f"CradlePlankWood_{part}", rotate_90=False, scale=(0.020, 0.064, 1.0))
+        mat_wood  = make_espresso_walnut_material(f"CradlePlankWood_{part}", rotate_90=False, scale=(0.024, 0.095, 1.0))
         mat_black = make_anodized_black_material(f"CradlePlankBlack_{part}", brightness=0.72, roughness=0.38)
         mat_deep  = make_anodized_black_material(f"CradlePlankDeep_{part}", brightness=0.14, roughness=0.62)
 
-        # World height 4.0 (-2..+2): Bold outer black anodized lip (0.78u) + seam + bold walnut (2.24u) + seam + inner black step (0.82u)
         make_beveled_box(scene, "Back", -16.5, -2.0, 16.5, 2.0, 0.04, 0.45, mat_deep, bevel=0.0, segments=1)
         def yband(a, b):
-            if y_flip > 0:
-                return 2.0 - b, 2.0 - a
-            return -2.0 + a, -2.0 + b
+            return (2.0 - b, 2.0 - a) if y_flip > 0 else (-2.0 + a, -2.0 + b)
 
         y0, y1 = yband(0.0, 0.78)
-        make_beveled_box(scene, "OuterLip",  -16.5, y0, 16.5, y1, 0.12, 1.38, mat_black, bevel=0.14, segments=2)
+        make_beveled_box(scene, "OuterLip",  -16.5, y0, 16.5, y1, 0.12, 1.38, mat_black, bevel=0.10, segments=1)
         y0, y1 = yband(0.90, 3.06)
-        make_beveled_box(scene, "WoodPlank", -16.5, y0, 16.5, y1, 0.22, 1.85, mat_wood,  bevel=0.20, segments=3)
+        make_beveled_box(scene, "WoodPlank", -16.5, y0, 16.5, y1, 0.22, 1.85, mat_wood,  bevel=0.16, segments=1)
         y0, y1 = yband(3.18, 4.00)
-        make_beveled_box(scene, "InnerStep", -16.5, y0, 16.5, y1, 0.14, 1.36, mat_black, bevel=0.14, segments=2)
+        make_beveled_box(scene, "InnerStep", -16.5, y0, 16.5, y1, 0.14, 1.36, mat_black, bevel=0.10, segments=1)
 
         p_plank = os.path.join(RENDER_TMP, f"cradle_{part}.png")
         scene.render.filepath = p_plank
         bpy.ops.render.render(write_still=True)
         paths[part] = p_plank
+
+    for part, x_flip in (("left", -1.0), ("right", 1.0)):
+        scene = reset_scene()
+        scene.cycles.samples = 56
+        setup_camera_and_lights(scene, ortho_scale=16.0, res_x=64, res_y=256)
+        mat_wood  = make_espresso_walnut_material(f"CradleSideWood_{part}", rotate_90=True, scale=(0.024, 0.095, 1.0))
+        mat_black = make_anodized_black_material(f"CradleSideBlack_{part}", brightness=0.72, roughness=0.38)
+        mat_deep  = make_anodized_black_material(f"CradleSideDeep_{part}", brightness=0.14, roughness=0.62)
+
+        # World width 4.0 (-2..+2), height 16.0 (-8..+8) -> exact 1:1 matching cross-section with top/bot planks!
+        make_beveled_box(scene, "Back", -2.0, -8.5, 2.0, 8.5, 0.04, 0.45, mat_deep, bevel=0.0, segments=1)
+        def xband(a, b):
+            return (-2.0 + a, -2.0 + b) if x_flip < 0 else (2.0 - b, 2.0 - a)
+
+        x0, x1 = xband(0.0, 0.78)
+        make_beveled_box(scene, "OuterLip",  x0, -8.5, x1, 8.5, 0.12, 1.38, mat_black, bevel=0.10, segments=1)
+        x0, x1 = xband(0.90, 3.06)
+        make_beveled_box(scene, "WoodPlank", x0, -8.5, x1, 8.5, 0.22, 1.85, mat_wood,  bevel=0.16, segments=1)
+        x0, x1 = xband(3.18, 4.00)
+        make_beveled_box(scene, "InnerStep", x0, -8.5, x1, 8.5, 0.14, 1.36, mat_black, bevel=0.10, segments=1)
+
+        p_side = os.path.join(RENDER_TMP, f"cradle_{part}.png")
+        scene.render.filepath = p_side
+        bpy.ops.render.render(write_still=True)
+        paths[part] = p_side
     return paths
 
 

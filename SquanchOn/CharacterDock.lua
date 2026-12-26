@@ -2136,7 +2136,7 @@ function Dock:SyncChoicesRightBar(optFrame)
     local tabs = {
         {
             kind = "choices",
-            label = choicesN > 0 and string.format("Choices (%d)", choicesN) or "Choices",
+            label = (choicesN > 0 and #self:GetCharacterSubTabs() < 5) and string.format("Choices (%d)", choicesN) or "Choices",
             tooltip = "Squancher Choices",
             active = true,
         },
@@ -2171,7 +2171,18 @@ function Dock:SyncChoicesRightBar(optFrame)
     local textPad = (n >= 7) and 1 or 2
     local closeW = 16
     local btnH = math.max(14, barH - 4)
-    local hostW = math.max(220, (safeNum(optFrame:GetWidth()) or 360) - 6)
+    local actualW = safeNum(host:GetWidth())
+    if not actualW or actualW < 100 then
+        actualW = (safeNum(optFrame:GetWidth()) or 260) - 6
+    end
+    local hostW = math.max(180, actualW)
+
+    if not optFrame._sqChoicesBarSizeHook then
+        optFrame._sqChoicesBarSizeHook = true
+        optFrame:HookScript("OnSizeChanged", function(self)
+            if self:IsShown() then Dock:SyncChoicesRightBar(self) end
+        end)
+    end
 
     host:SetHeight(barH)
     host:Show()
@@ -2181,11 +2192,11 @@ function Dock:SyncChoicesRightBar(optFrame)
     host.closeBtn:SetPoint("RIGHT", host, "RIGHT", -padX, 0)
     host.closeBtn:Show()
 
-    local rightEdge = hostW - padX - closeW - gap
-    local availW = math.max(140, rightEdge - padX - (gap * math.max(0, n - 1)))
+    local rightEdge = hostW - padX - closeW - gap - 3
+    local availW = math.max(120, rightEdge - padX - (gap * math.max(0, n - 1)))
     local fontPath = bodyFontPath()
-    local fontSize = (n >= 8) and 7.8 or 8.2
-    local natPad = (n >= 7) and 6 or 8
+    local fontSize = (n >= 7) and 7.4 or 8.2
+    local natPad = (n >= 7) and 5 or 8
     local natW = {}
     local natSum = 0
 
@@ -2201,20 +2212,23 @@ function Dock:SyncChoicesRightBar(optFrame)
                 btn.text:SetPoint("RIGHT", btn, "RIGHT", -textPad, 0)
             end
             btn:SetLabel(spec.label)
-            local sw = (btn.text and btn.text.GetStringWidth and safeNum(btn.text:GetStringWidth())) or (#spec.label * 5.5)
-            local nw = math.max(18, math.ceil(sw + natPad))
+            local sw = (btn.text and btn.text.GetStringWidth and safeNum(btn.text:GetStringWidth())) or (#spec.label * 5.2)
+            local nw = math.max(16, math.ceil(sw + natPad))
             natW[i] = nw
             natSum = natSum + nw
         end
     end
 
     measureTabs(fontSize)
-    if natSum > availW and fontSize > 7.2 then
-        fontSize = 7.2
+    if natSum > availW and fontSize > 6.6 then
+        fontSize = 6.6
         measureTabs(fontSize)
     end
     if natSum <= 0 then natSum = 1 end
 
+    -- Strictly fit every tab inside [padX .. rightEdge] AND anchor final tab RIGHT to closeBtn LEFT
+    -- so Log can NEVER overlap or slice the close button at any pane width!
+    local scaleW = math.min(1, availW / natSum)
     local x = padX
     for i = 1, MAX_CHOICES_MODE_TABS do
         local btn = host.tabs[i]
@@ -2225,18 +2239,21 @@ function Dock:SyncChoicesRightBar(optFrame)
             btn.tooltipTitle = spec.tooltip
             btn.tooltipBody = nil
             btn:SetLabel(spec.label)
-            local bw
-            if i == n then
-                bw = math.max(18, math.floor(rightEdge - x))
-            else
-                bw = math.max(18, math.floor(availW * (natW[i] / natSum) + 0.5))
-            end
-            btn:SetSize(bw, btnH)
             btn:ClearAllPoints()
-            btn:SetPoint("LEFT", host, "LEFT", x, 0)
+            btn:SetHeight(btnH)
+            if i == n then
+                btn:SetPoint("LEFT", host, "LEFT", x, 0)
+                btn:SetPoint("RIGHT", host.closeBtn, "LEFT", -(gap + 3), 0)
+            else
+                local remTabs = n - i
+                local maxAllowed = math.max(14, math.floor(rightEdge - x - remTabs * (18 + gap)))
+                local bw = math.min(maxAllowed, math.max(14, math.floor(natW[i] * scaleW + 0.5)))
+                btn:SetWidth(bw)
+                btn:SetPoint("LEFT", host, "LEFT", x, 0)
+                x = x + bw + gap
+            end
             btn:SetActive(spec.active == true)
             btn:Show()
-            x = x + bw + gap
         else
             btn.modeKind = nil
             btn.subIndex = nil

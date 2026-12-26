@@ -24,14 +24,14 @@ local function paintIconRim(state)
     if not (state and state.iconRim and state.icon) then return end
     state.iconRim:ClearAllPoints()
     if Skin.material == "espresso" and Skin.ESPRESSO_ICON_RIM then
-        -- Kit Sheet #4: empty slots stay pure deep matte-black anodized sockets;
-        -- slotted spells wear the machined satin antique-brass square bezel.
+        -- v6: crisp matte-black inner frame directly around slotted icons
+        -- (keeps unmistakable black surround inside the dark Espresso wood grid!).
         state.iconRim:SetTexture(Skin.ESPRESSO_ICON_RIM)
         state.iconRim:SetTexCoord(0, 1, 0, 1)
-        state.iconRim:SetPoint("TOPLEFT", state.icon, "TOPLEFT", -1, 1)
-        state.iconRim:SetPoint("BOTTOMRIGHT", state.icon, "BOTTOMRIGHT", 1, -1)
+        state.iconRim:SetPoint("TOPLEFT", state.icon, "TOPLEFT", -0.5, 0.5)
+        state.iconRim:SetPoint("BOTTOMRIGHT", state.icon, "BOTTOMRIGHT", 0.5, -0.5)
         state.iconRim:SetDesaturated(false)
-        state.iconRim:SetVertexColor(1, 1, 1, 0.96)
+        state.iconRim:SetVertexColor(1, 1, 1, 0.98)
         state.iconRim:SetShown(hasSlottedIcon(state))
     else
         state.iconRim:SetTexture([[Interface\Buttons\UI-Quickslot2]])
@@ -51,7 +51,23 @@ local function geometry(button, state)
     if state.icon then
         state.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         state.icon:ClearAllPoints()
-        if state.kind == "action" then
+        if Skin.material == "espresso" and (state.kind == "action" or state.kind == "pet") then
+            -- v6 Espresso: seat every action & pet icon tightly inside the 55x55
+            -- matte-black inner collar (r=17.46) with dark Espresso wood between buttons!
+            local pixel = PixelUtil.GetPixelToUIUnitFactor() / button:GetEffectiveScale()
+            local inset = math.max(0, button:GetWidth() * (4.04 / 43) - pixel / 2)
+            state.icon:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
+            state.icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+            if button.HotKey and not InCombatLockdown() then
+                button.HotKey:ClearAllPoints()
+                button.HotKey:SetPoint("TOPRIGHT", state.icon, "TOPRIGHT", -1.5, -1.5)
+                button.HotKey:SetPoint("TOPLEFT", state.icon, "TOPLEFT", 1.5, -1.5)
+                button.HotKey:SetJustifyH("RIGHT")
+                if state.kind == "pet" then
+                    button.HotKey:SetTextColor(0.95, 0.93, 0.88, 0.96)
+                end
+            end
+        elseif state.kind == "action" then
             -- Fit the art to the rim's visible inner edge, with half a screen
             -- pixel underlap so antialiasing cannot expose a bright hairline.
             local edge = Skin.styles.icon.edge
@@ -69,7 +85,11 @@ local function geometry(button, state)
         Skin:BagSlotFill(state.border,button)
     else
         state.border=Skin:RawSlotBorder(button,state.alphaOwner,0.5)
-        -- Native neutral equipment rim on Classic; 3D machined antique-brass rim on Espresso.
+        if state.border then
+            state.border.espressoEdgeRole = button.squancherEdgeRole
+            if Skin.RefreshRawSlot then Skin:RefreshRawSlot(state.border) end
+        end
+        -- Native neutral equipment rim on Classic; 3D machined black frame on Espresso.
         if not state.iconRim then state.iconRim=button:CreateTexture(nil,"ARTWORK",nil,0) end
         paintIconRim(state)
     end
@@ -218,10 +238,14 @@ function Skin:BarControls()
     end
 end
 
--- Swap / retint inner rims on theme change; safe in combat for non-protected regions.
+-- Swap / retint inner rims & icon insets on theme change; safe in combat for non-protected regions.
 Skin:OnTheme(function()
-    for _, state in pairs(profiles) do
-        if state.iconRim then paintIconRim(state) end
+    for button, state in pairs(profiles) do
+        if not InCombatLockdown() then
+            geometry(button, state)
+        elseif state.iconRim then
+            paintIconRim(state)
+        end
     end
 end)
 

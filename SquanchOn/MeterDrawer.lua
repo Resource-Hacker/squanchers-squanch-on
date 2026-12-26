@@ -56,7 +56,7 @@ local ORDER = { 'rank', 'name', 'value', 'rate', 'percent' }
 local WIDTH = { rank = 14, value = 34, rate = 28, percent = 28 }
 local ALIGN = { rank = 'CENTER', name = 'CENTER', value = 'CENTER', rate = 'CENTER', percent = 'CENTER' }
 local VALUE_TITLE = {
-    DamageDone = 'Damage', Dps = 'DPS', HealingDone = 'Healing', Hps = 'HPS', Absorbs = 'Absorbs',
+    DamageDone = 'Dmg', Dps = 'DPS', HealingDone = 'Healing', Hps = 'HPS', Absorbs = 'Absorbs',
     DamageTaken = 'Taken', AvoidableDamageTaken = 'Avoided', EnemyDamageTaken = 'Taken',
     Interrupts = 'Count', Dispels = 'Count', Deaths = 'Time',
 }
@@ -155,11 +155,23 @@ local function chatPixels()
     return (chat:GetWidth() + outside * 2) * chat:GetEffectiveScale()
 end
 -- Painted widths in screen pixels: chat panel, minimap panel + open drawer.
+local function meterGapX()
+    local skin = ns.DarkSkin
+    local rim = rimWidth()
+    if skin and skin.material and skin.material ~= 'gear' then
+        -- Standalone 4-sided Damage window with all 4 clean corners meeting Minimap
+        -- flush corner-to-corner (0px gap, matching Map <-> Quests and Bags <-> Minimap!).
+        return rim * 2
+    end
+    return rim
+end
 function Meter:Widths()
     local panel, frame = self.panel, self.frame
     if not panel or not frame then return end
+    local skin = ns.DarkSkin
     local scale, rim = panel:GetEffectiveScale(), rimWidth()
-    return chatPixels(), (panel:GetWidth() + frame:GetWidth() + rim * 3) * scale
+    local extra = (skin and skin.material and skin.material ~= 'gear') and (rim * 4) or (rim * 3)
+    return chatPixels(), (panel:GetWidth() + frame:GetWidth() + extra) * scale
 end
 
 -- Fill and rim of the drawer (and of the proxy that plays its opening).
@@ -168,11 +180,11 @@ local function shell(frame)
     local fill = frame:CreateTexture(nil, 'BACKGROUND', nil, -8)
     local border = skin:Panel(frame, 'minimap', 0)
     skin:StylePanelBackground(fill, border)
-    -- Omit the duplicate left vertical edge & left corner miters and bridge
-    -- TopEdge/BottomEdge seamlessly across MinimapPanel's right rim.
-    border.omitLeft = true
+    -- Classic (gear) shares Minimap's right rim; custom themes (Espresso/Wood/Iron/Ranger)
+    -- give Damage its own full 4-sided border and all 4 clean corners!
+    border.omitLeft = not (skin and skin.material and skin.material ~= 'gear')
     if skin.RefreshBorderEdges then skin:RefreshBorderEdges(border)
-    elseif border.LeftEdge then border.LeftEdge:Hide() end
+    elseif border.LeftEdge then border.LeftEdge:SetShown(not border.omitLeft) end
     return fill, border
 end
 
@@ -184,13 +196,20 @@ function Meter:Layout()
         self.chatHooked = true
         skin.chatPanel:HookScript('OnSizeChanged', function() self:QueueLayout() end)
     end
+    local isCustom = skin and skin.material and skin.material ~= 'gear'
+    if self.border then
+        self.border.omitLeft = not isCustom
+        if skin.RefreshBorderEdges then skin:RefreshBorderEdges(self.border) end
+    end
     local scale, rim = panel:GetEffectiveScale(), rimWidth()
+    local gapX = meterGapX()
     local pixels = chatPixels()
-    local width = pixels and pixels / scale - panel:GetWidth() - rim * 3 or panel:GetWidth()
+    local extra = isCustom and (rim * 4) or (rim * 3)
+    local width = pixels and pixels / scale - panel:GetWidth() - extra or panel:GetWidth()
     width = math.max(MIN_WIDTH, width)
     frame:ClearAllPoints()
-    frame:SetPoint('TOPLEFT', panel, 'TOPRIGHT', rim, 0)
-    frame:SetPoint('BOTTOMLEFT', panel, 'BOTTOMRIGHT', rim, 0)
+    frame:SetPoint('TOPLEFT', panel, 'TOPRIGHT', gapX, 0)
+    frame:SetPoint('BOTTOMLEFT', panel, 'BOTTOMRIGHT', gapX, 0)
     frame:SetWidth(width)
     skin:FitPanelBackground(self.fill, self.border)
     -- Contents are laid out in interface units whatever the panel's scale is.
@@ -581,16 +600,25 @@ local function playMotion(self)
     if not state then state = buildMotion(frame, panel); self.motion = state end
     if state.running then return end
     local skin = ns.DarkSkin
-    local proxy, rim = state.proxy, rimWidth()
+    local proxy, gapX = state.proxy, meterGapX()
+    if state.border then
+        state.border.omitLeft = not (skin and skin.material and skin.material ~= 'gear')
+        if skin and skin.RefreshBorderEdges then skin:RefreshBorderEdges(state.border) end
+    end
     proxy:ClearAllPoints()
-    proxy:SetPoint('TOPLEFT', panel, 'TOPRIGHT', rim, 0)
-    proxy:SetPoint('BOTTOMLEFT', panel, 'BOTTOMRIGHT', rim, 0)
+    proxy:SetPoint('TOPLEFT', panel, 'TOPRIGHT', gapX, 0)
+    proxy:SetPoint('BOTTOMLEFT', panel, 'BOTTOMRIGHT', gapX, 0)
     local minExt = (skin and skin.MinProxyExtent and skin:MinProxyExtent('minimap')) or 16
     local full0 = frame:GetWidth() or minExt
     local least = math.min(minExt, math.max(1, full0))
-    proxy:SetWidth(least); proxy:SetAlpha(0)
-    if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, least) end
+    proxy:SetWidth(least)
     skin:FitPanelBackground(state.fill, state.border)
+    if skin and skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, state.fill, state.border, 'right', 0) then
+        proxy:SetAlpha(1)
+    else
+        proxy:SetAlpha(0)
+        if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, least) end
+    end
     state.running = true
     local elapsed, total = 0, grow + fade
     proxy:SetScript('OnUpdate', function(_, delta)
@@ -598,14 +626,21 @@ local function playMotion(self)
         local full = frame:GetWidth()
         if elapsed >= total or not full or full <= 0 or not frame:IsVisible() then finishMotion(state); return end
         if elapsed < grow then
-            local eased = 1 - (1 - elapsed / grow) ^ 3
+            local u = elapsed / grow
+            local eased = 1 - (1 - u) ^ 3
             local curW = math.max(math.min(minExt, full), full * eased)
             proxy:SetWidth(curW)
-            if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, curW) end
-            proxy:SetAlpha(math.min(1, elapsed / math.max(0.03, grow * 0.16)))
+            if skin and skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, state.fill, state.border, 'right', u) then
+                proxy:SetAlpha(1)
+            else
+                if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, curW) end
+                proxy:SetAlpha(math.min(1, elapsed / math.max(0.03, grow * 0.16)))
+            end
         else
             proxy:SetWidth(full)
-            if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, full) end
+            if not (skin and skin.SyncKeystoneMotion and skin:SyncKeystoneMotion(proxy, state.fill, state.border, 'right', 1)) then
+                if skin and skin.SyncProxyCorners then skin:SyncProxyCorners(state.border, full) end
+            end
             proxy:SetAlpha(1 - (elapsed - grow) / fade)
         end
     end)
@@ -622,7 +657,9 @@ local function syncMinimapSeamCorners(meterOpen)
     local panel = Meter.panel
     local mb = skin and panel and skin.byFrame and skin.byFrame[panel] and skin.byFrame[panel].minimap
     if mb then
-        mb.omitRightCorners = meterOpen and true or false
+        -- Custom themes keep all 4 clean corners on MinimapPanel since Damage wears its own full 4-sided border!
+        local custom = skin and skin.material and skin.material ~= 'gear'
+        mb.omitRightCorners = (not custom) and (meterOpen and true or false) or false
         if skin.RefreshBorderEdges then skin:RefreshBorderEdges(mb) end
     end
 end

@@ -39,6 +39,12 @@ function Panel:Ensure()
     -- The bag cells own the map/bag seam; do not stack a second rim there.
     self.xpDivider = ns.DarkSkin:Divider(rules, self.width)
     ns.DarkSkin:Panel(frame, "minimap", 0)
+    if ns.DarkSkin and ns.DarkSkin.OnTheme and not self.espressoThemeHooked then
+        self.espressoThemeHooked = true
+        ns.DarkSkin:OnTheme(function()
+            if not InCombatLockdown() then self:LayoutStack() end
+        end)
+    end
     return frame
 end
 
@@ -111,7 +117,28 @@ function Panel:LayoutStack()
         y = y + self.bagHeight
     end
     frame:SetSize(width, y)
-    if ns.LayoutTargets then ns.LayoutTargets:ApplyScale("minimap_panel", frame) end
+    if ns.LayoutTargets then
+        local skin, editor = ns.DarkSkin, ns.LayoutEditor
+        local rect = editor and editor:Read("minimap_panel")
+        if rect and skin and skin.material == "espresso" and skin.RimOuterWidth and editor.Metrics then
+            -- Compensate inward for Espresso's thicker outer wood+black border (8.04u vs Classic's 4.50u)
+            -- so MinimapPanel (and Quests/Damage/Bags docked flush to it!) stays in Classic's EXACT footprint!
+            local extra = math.max(0, skin:RimOuterWidth("minimap") - 4.5)
+            local _, _, ux, uy = editor:Metrics()
+            local dx, dy = extra * (ux or 1), extra * (uy or 1)
+            local fitRect = {
+                x = rect.x + dx,
+                y = rect.y + dy,
+                w = math.max(100, rect.w - 2 * dx),
+                h = math.max(100, rect.h - 2 * dy),
+            }
+            ns.LayoutTargets:Capture("minimap_panel", frame)
+            editor:ScaleToWidth(frame, fitRect.w)
+            editor:Place(frame, fitRect)
+        else
+            ns.LayoutTargets:ApplyScale("minimap_panel", frame)
+        end
+    end
     if ns.MinimapThinkingGraph and type(ns.MinimapThinkingGraph.SyncToMinimapPanel) == "function" then
         pcall(ns.MinimapThinkingGraph.SyncToMinimapPanel, ns.MinimapThinkingGraph)
     end
