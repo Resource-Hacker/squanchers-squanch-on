@@ -1560,8 +1560,12 @@ local function createDockButton(parent, label, isSecure)
         self.isActive = active == true
         local r, g, b = rimRGB()
         local br, bg2, bb = bodyRGB()
+        local warm = ns.DarkSkin and (ns.DarkSkin.material == "espresso" or ns.DarkSkin.panelGrain == true)
         if self.isActive then
-            if subtle then
+            if warm then
+                if subtle then self.bg:SetColorTexture(0.115, 0.086, 0.048, 0.96)
+                else self.bg:SetColorTexture(0.155, 0.112, 0.058, 0.98) end
+            elseif subtle then
                 self.bg:SetColorTexture(0.14, 0.115, 0.070, 0.96)
             else
                 self.bg:SetColorTexture(0.17, 0.135, 0.075, 0.98)
@@ -1570,7 +1574,11 @@ local function createDockButton(parent, label, isSecure)
             self.accent:SetColorTexture(r, g, b, 0.98)
             self.accent:Show()
         else
-            self.bg:SetColorTexture(0.068, 0.072, 0.088, 0.92)
+            if warm then
+                self.bg:SetColorTexture(0.052, 0.042, 0.034, 0.94)
+            else
+                self.bg:SetColorTexture(0.068, 0.072, 0.088, 0.92)
+            end
             self.text:SetTextColor(br * 0.82, bg2 * 0.82, bb * 0.80, 1)
             self.accent:Hide()
         end

@@ -1073,6 +1073,29 @@ local function ensureFrame()
     thumb:SetColorTexture(rR, rG, rB, 0.78)
     thumb:SetWidth(3)
     thumb:Hide()
+    f.scrollTrack = track
+    f.scrollThumb = thumb
+
+    local function applyLootTheme()
+        local _, lr, lg, lb = getFontsAndRim()
+        local warm = skin and (skin.material == "espresso" or skin.panelGrain == true)
+        if warm then
+            opaqueBg:SetColorTexture(0.034, 0.028, 0.024, 0.96)
+            mBg:SetColorTexture(0.044, 0.035, 0.028, 0.95)
+            closeBtn.bg:SetColorTexture(0.072, 0.058, 0.046, 0.92)
+            track:SetColorTexture(0.14, 0.11, 0.09, 0.40)
+        else
+            opaqueBg:SetColorTexture(0.025, 0.028, 0.036, 0.96)
+            mBg:SetColorTexture(0.025, 0.028, 0.038, 0.94)
+            closeBtn.bg:SetColorTexture(0.068, 0.072, 0.088, 0.92)
+            track:SetColorTexture(0.16, 0.16, 0.20, 0.35)
+        end
+        thumb:SetColorTexture(lr, lg, lb, 0.80)
+    end
+    applyLootTheme()
+    if skin and skin.OnTheme then
+        skin:OnTheme(applyLootTheme)
+    end
 
     local function refreshScroll()
         local range = scroll:GetVerticalScrollRange() or 0

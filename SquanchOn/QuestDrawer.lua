@@ -220,7 +220,7 @@ function Drawer:Layout()
     -- instead of overlapping the XP bar, and lift the toggle handle above the beam.
     local seamY = (skin.material and skin.material ~= 'gear' and skin.RimOuterWidth)
         and (skin:RimOuterWidth('compact') * mapScale / scale) or 0
-    local handleY = (skin.material and skin.material ~= 'gear') and 1.5 or 0
+    local handleY = (skin.material and skin.material ~= 'gear') and 3.0 or 0
     frame:ClearAllPoints()
     frame:SetPoint('BOTTOMLEFT',anchor,'TOPLEFT',left,seamY)
     frame:SetWidth(width)

@@ -742,7 +742,16 @@ function Meter:Initialize()
     -- nothing is inset from the drawer's sides).
     local headFace = head:CreateTexture(nil, 'BACKGROUND', nil, -7)
     headFace:SetTexture(WHITE); headFace:SetAllPoints(head)
-    headFace:SetGradient('VERTICAL', CreateColor(.055, .055, .055, 1), CreateColor(.17, .17, .17, 1))
+    local function paintHeadFace()
+        if skin.material == 'espresso' then
+            headFace:SetGradient('VERTICAL', CreateColor(.042, .034, .028, 1), CreateColor(.112, .086, .066, 1))
+        elseif skin.panelGrain then
+            headFace:SetGradient('VERTICAL', CreateColor(.052, .042, .034, 1), CreateColor(.135, .105, .080, 1))
+        else
+            headFace:SetGradient('VERTICAL', CreateColor(.055, .055, .055, 1), CreateColor(.17, .17, .17, 1))
+        end
+    end
+    paintHeadFace()
     -- The small border around the header strip.
     local headRim = skin:SmallBorder(head)
     local headText = CreateFrame('Frame', nil, head)
@@ -776,6 +785,7 @@ function Meter:Initialize()
         local color = skin.headerTextColor
         for _, title in pairs(self.titles) do title:SetTextColor(color[1], color[2], color[3], color[4]) end
         modeBox.text:SetTextColor(color[1], color[2], color[3], color[4])
+        paintHeadFace()
         if not InCombatLockdown() then
             placeModeBox()
             if self.open then self:Layout(); self:Refresh() else self:PlaceHandle() end

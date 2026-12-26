@@ -1920,6 +1920,7 @@ local function ensureMinimapOverlay()
     local topBg = topBar:CreateTexture(nil, "BACKGROUND")
     topBg:SetAllPoints(topBar)
     topBg:SetColorTexture(0.024, 0.055, 0.095, 0.88)
+    topBar.bg = topBg
 
     local topRule = topBar:CreateTexture(nil, "BORDER")
     topRule:SetPoint("BOTTOMLEFT", topBar, "BOTTOMLEFT", 0, 0)
@@ -1964,6 +1965,7 @@ local function ensureMinimapOverlay()
     local botBg = botBar:CreateTexture(nil, "BACKGROUND")
     botBg:SetAllPoints(botBar)
     botBg:SetColorTexture(0.024, 0.055, 0.095, 0.86)
+    botBar.bg = botBg
 
     local botRule = botBar:CreateTexture(nil, "BORDER")
     botRule:SetPoint("TOPLEFT", botBar, "TOPLEFT", 0, 0)
@@ -3203,7 +3205,10 @@ local function ensureTraceTooltip()
         end
     end)
 
-    -- Exact compact forged-gold DarkSkin frame matching QuestDrawer + opaque midnight-slate fill
+    -- Theme-adaptive DarkSkin frame matching QuestDrawer: midnight-slate on Classic,
+    -- smoked espresso-obsidian + antique brass rules on Espresso & Brass / wood themes.
+    local bgBase = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
+    bgBase:SetColorTexture(0.020, 0.048, 0.082, 0.98)
     local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
     bg:SetColorTexture(0.020, 0.048, 0.082, 0.98)
 
@@ -3215,15 +3220,20 @@ local function ensureTraceTooltip()
             border:SetFrameLevel(frame:GetFrameLevel() + 10)
             if type(ns.DarkSkin.FitPanelBackground) == "function" then
                 ns.DarkSkin:FitPanelBackground(bg, border)
+                bgBase:SetAllPoints(bg)
             else
                 bg:SetAllPoints(frame)
+                bgBase:SetAllPoints(frame)
             end
         else
             bg:SetAllPoints(frame)
+            bgBase:SetAllPoints(frame)
         end
     else
         bg:SetAllPoints(frame)
+        bgBase:SetAllPoints(frame)
     end
+    Tip.bgBase = bgBase
     Tip.bg = bg
 
     -- Raised top-rim title plate covering QuestDrawer's "Quests" plate cleanly
@@ -3512,9 +3522,107 @@ local function ensureTraceTooltip()
     Tip.metaStrip = metaStrip
 
     Tip.frame = frame
+    local function applyTraceTheme()
+        local skin = ns.DarkSkin
+        local warm = skin and (skin.material == "espresso" or skin.panelGrain == true)
+        local rc = (skin and skin.rimColor) or { 0.82, 0.64, 0.30 }
+        if warm then
+            local isEsp = skin.material == "espresso"
+            if Tip.bgBase then
+                Tip.bgBase:SetColorTexture(isEsp and 0.036 or 0.045, isEsp and 0.028 or 0.035, isEsp and 0.024 or 0.028, 0.98)
+            end
+            if Tip.bg and skin.PaintPooledFill then
+                skin:PaintPooledFill(Tip.bg, 0.96)
+            end
+            if Tip.header then
+                Tip.header.bg:SetColorTexture(isEsp and 0.068 or 0.075, isEsp and 0.052 or 0.058, isEsp and 0.040 or 0.044, 0.92)
+                Tip.header.rule:SetColorTexture(rc[1], rc[2], rc[3], 0.42)
+            end
+            if Tip.promptBox then
+                Tip.promptBox.bg:SetColorTexture(0.042, 0.034, 0.028, 0.78)
+                Tip.promptBox.botRule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
+            end
+            if Tip.heardBox then
+                Tip.heardBox.bg:SetColorTexture(0.055, 0.042, 0.034, 0.88)
+                Tip.heardBox.rightRule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
+                Tip.heardBox.botRule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
+                Tip.heardBox.kickerRule:SetColorTexture(rc[1], rc[2], rc[3], 0.30)
+            end
+            if Tip.footer then
+                Tip.footer.bg:SetColorTexture(0.058, 0.045, 0.036, 0.94)
+                Tip.footer.topRule:SetColorTexture(rc[1], rc[2], rc[3], 0.40)
+            end
+            if Tip.metaStrip then
+                Tip.metaStrip.bg:SetColorTexture(0.048, 0.038, 0.030, 0.92)
+                Tip.metaStrip.topRule:SetColorTexture(rc[1], rc[2], rc[3], 0.36)
+            end
+            for _, row in ipairs(Tip.rows or {}) do
+                if row.botRule then row.botRule:SetColorTexture(rc[1], rc[2], rc[3], 0.24) end
+            end
+            if Graph.overlay then
+                if Graph.overlay.bg then Graph.overlay.bg:SetColorTexture(0.036, 0.028, 0.024, 0.95) end
+                if Graph.overlay.topBar and Graph.overlay.topBar.bg then
+                    Graph.overlay.topBar.bg:SetColorTexture(0.058, 0.045, 0.036, 0.90)
+                    Graph.overlay.topBar.rule:SetColorTexture(rc[1], rc[2], rc[3], 0.36)
+                end
+                if Graph.overlay.botBar and Graph.overlay.botBar.bg then
+                    Graph.overlay.botBar.bg:SetColorTexture(0.058, 0.045, 0.036, 0.88)
+                    Graph.overlay.botBar.rule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
+                end
+            end
+            if Graph.pip and Graph.pip.bg then
+                Graph.pip.bg:SetColorTexture(0.055, 0.042, 0.034, 0.92)
+            end
+        else
+            if Tip.bgBase then Tip.bgBase:SetColorTexture(0.020, 0.048, 0.082, 0.98) end
+            if Tip.bg then Tip.bg:SetColorTexture(0.020, 0.048, 0.082, 0.98) end
+            if Tip.header then
+                Tip.header.bg:SetColorTexture(0.036, 0.092, 0.148, 0.90)
+                Tip.header.rule:SetColorTexture(0.24, 0.46, 0.66, 0.45)
+            end
+            if Tip.promptBox then
+                Tip.promptBox.bg:SetColorTexture(0.016, 0.040, 0.068, 0.72)
+                Tip.promptBox.botRule:SetColorTexture(0.22, 0.42, 0.60, 0.36)
+            end
+            if Tip.heardBox then
+                Tip.heardBox.bg:SetColorTexture(0.024, 0.068, 0.112, 0.86)
+                Tip.heardBox.rightRule:SetColorTexture(0.20, 0.48, 0.68, 0.36)
+                Tip.heardBox.botRule:SetColorTexture(0.20, 0.48, 0.68, 0.36)
+                Tip.heardBox.kickerRule:SetColorTexture(0.22, 0.54, 0.76, 0.30)
+            end
+            if Tip.footer then
+                Tip.footer.bg:SetColorTexture(0.032, 0.082, 0.134, 0.94)
+                Tip.footer.topRule:SetColorTexture(0.24, 0.46, 0.66, 0.44)
+            end
+            if Tip.metaStrip then
+                Tip.metaStrip.bg:SetColorTexture(0.022, 0.056, 0.094, 0.92)
+                Tip.metaStrip.topRule:SetColorTexture(0.22, 0.42, 0.60, 0.40)
+            end
+            for _, row in ipairs(Tip.rows or {}) do
+                if row.botRule then row.botRule:SetColorTexture(0.16, 0.30, 0.44, 0.28) end
+            end
+            if Graph.overlay then
+                if Graph.overlay.bg then Graph.overlay.bg:SetColorTexture(0.020, 0.039, 0.071, 0.94) end
+                if Graph.overlay.topBar and Graph.overlay.topBar.bg then
+                    Graph.overlay.topBar.bg:SetColorTexture(0.024, 0.055, 0.095, 0.88)
+                    Graph.overlay.topBar.rule:SetColorTexture(0.26, 0.52, 0.74, 0.36)
+                end
+                if Graph.overlay.botBar and Graph.overlay.botBar.bg then
+                    Graph.overlay.botBar.bg:SetColorTexture(0.024, 0.055, 0.095, 0.86)
+                    Graph.overlay.botBar.rule:SetColorTexture(0.26, 0.52, 0.74, 0.28)
+                end
+            end
+            if Graph.pip and Graph.pip.bg then
+                Graph.pip.bg:SetColorTexture(0.027, 0.062, 0.102, 0.90)
+            end
+        end
+    end
+    Tip.applyTheme = applyTraceTheme
+    applyTraceTheme()
     if ns.DarkSkin and ns.DarkSkin.OnTheme and not Tip.themeHooked then
         Tip.themeHooked = true
         ns.DarkSkin:OnTheme(function()
+            applyTraceTheme()
             if Tip.frame and Tip.frame:IsShown() then
                 TraceTip:Anchor()
             end

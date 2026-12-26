@@ -2391,7 +2391,9 @@ local function styleCompanionTheme()
             card.meta:SetFont(bodyFont, 9, "")
             card.meta:SetTextColor(0.46, 0.84, 1.0, 0.92)
         end
-        card.tagBg:SetColorTexture(0.035, 0.035, 0.042, 0.94)
+        local warm = ns.DarkSkin and (ns.DarkSkin.material == "espresso" or ns.DarkSkin.panelGrain == true)
+        if warm then card.tagBg:SetColorTexture(0.046, 0.036, 0.028, 0.95)
+        else card.tagBg:SetColorTexture(0.035, 0.035, 0.042, 0.94) end
         card.tagText:SetFont(bodyFont, 8, "")
         card.tagText:SetTextColor(clamp(rimR * 1.08, 0, 1), clamp(rimG * 1.12, 0, 1), clamp(rimB * 1.18, 0, 1), 0.98)
     end
@@ -2964,7 +2966,11 @@ local function ensureCompanionFrame()
     lootSwitchBtn:EnableMouse(true)
     lootSwitchBtn:RegisterForClicks("LeftButtonUp")
     local lsBg = lootSwitchBtn:CreateTexture(nil, "BACKGROUND")
-    lsBg:SetColorTexture(0.06, 0.06, 0.075, 0.94)
+    if skin and (skin.material == "espresso" or skin.panelGrain == true) then
+        lsBg:SetColorTexture(0.058, 0.046, 0.036, 0.94)
+    else
+        lsBg:SetColorTexture(0.06, 0.06, 0.075, 0.94)
+    end
     if skin and skin.SmallBox then
         local lsRim = skin:SmallBox(lootSwitchBtn)
         lsBg:ClearAllPoints()

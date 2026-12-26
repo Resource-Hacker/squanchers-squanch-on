@@ -258,8 +258,13 @@ local function paintHolderTheme(entry)
         entry.time:SetTextColor(0.94, 0.92, 0.86, 0.95)
         entry.spark:SetVertexColor(1, 0.94, 0.78, 0.95)
     end
-    entry.trackBg:SetColorTexture(0.03, 0.03, 0.03, 0.88)
-    entry.iconBg:SetColorTexture(0.03, 0.03, 0.03, 0.92)
+    if skin and (skin.material == 'espresso' or skin.panelGrain == true) then
+        entry.trackBg:SetColorTexture(0.038, 0.030, 0.025, 0.90)
+        entry.iconBg:SetColorTexture(0.038, 0.030, 0.025, 0.94)
+    else
+        entry.trackBg:SetColorTexture(0.03, 0.03, 0.03, 0.88)
+        entry.iconBg:SetColorTexture(0.03, 0.03, 0.03, 0.92)
+    end
     local nr, ng, nb = rgbOf(CastBars:Setting('noInterruptColor'), 0.78, 0.25, 0.25)
     entry.shieldFill:SetVertexColor(nr, ng, nb)
     if holder.edgeShades then

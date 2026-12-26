@@ -1720,9 +1720,26 @@ end
 -- Reusable DarkSkin UI Primitives
 -- ---------------------------------------------------------------------------
 
+local insetChromes = setmetatable({}, { __mode = "k" })
+local function paintInsetBg(bg, defR, defG, defB, defA)
+    local skin = ns.DarkSkin
+    if skin and (skin.material == "espresso" or skin.panelGrain == true) then
+        local shift = (defR or 0.028) - 0.028
+        bg:SetColorTexture(
+            math.max(0.022, math.min(0.14, 0.042 + shift)),
+            math.max(0.018, math.min(0.11, 0.034 + shift * 0.85)),
+            math.max(0.015, math.min(0.09, 0.028 + shift * 0.72)),
+            defA or 0.88
+        )
+    else
+        bg:SetColorTexture(defR or 0.028, defG or 0.032, defB or 0.042, defA or 0.84)
+    end
+end
+
 local function applyInsetChrome(frame, bgR, bgG, bgB, bgA)
     local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
-    bg:SetColorTexture(bgR or 0.028, bgG or 0.032, bgB or 0.042, bgA or 0.84)
+    insetChromes[bg] = { bgR or 0.028, bgG or 0.032, bgB or 0.042, bgA or 0.84 }
+    paintInsetBg(bg, bgR, bgG, bgB, bgA)
     local skin = ns.DarkSkin
     if skin and skin.SmallBox then
         local rim = skin:SmallBox(frame)
@@ -7432,13 +7449,29 @@ ensureWindow = function()
     title:SetPoint("TOPLEFT", headerHost, "TOPLEFT", 40, -6)
     title:SetText("Knowledge")
     frame.headerTitle = title
+    local function paintReaderSurfaces()
+        local hr, hg, hb = rimRGB()
+        if skin and skin.headerTextColor then
+            hr, hg, hb = skin.headerTextColor[1] or hr, skin.headerTextColor[2] or hg, skin.headerTextColor[3] or hb
+        end
+        title:SetTextColor(hr, hg, hb, 1)
+        local warm = skin and (skin.material == "espresso" or skin.panelGrain == true)
+        if frame.obsidian then
+            if warm then frame.obsidian:SetColorTexture(0.034, 0.028, 0.024, 0.94)
+            else frame.obsidian:SetColorTexture(0.025, 0.030, 0.042, 0.94) end
+        end
+        if frame.headerBgBase then
+            if warm then frame.headerBgBase:SetColorTexture(0.032, 0.026, 0.022, 0.98)
+            else frame.headerBgBase:SetColorTexture(0.025, 0.030, 0.042, 0.98) end
+        end
+        for bgTex, spec in pairs(insetChromes) do
+            paintInsetBg(bgTex, spec[1], spec[2], spec[3], spec[4])
+        end
+    end
+    paintReaderSurfaces()
     if skin and skin.OnTheme then
         skin:OnTheme(function()
-            local hr, hg, hb = rimRGB()
-            if skin.headerTextColor then
-                hr, hg, hb = skin.headerTextColor[1] or hr, skin.headerTextColor[2] or hg, skin.headerTextColor[3] or hb
-            end
-            title:SetTextColor(hr, hg, hb, 1)
+            paintReaderSurfaces()
             if frame:IsShown() then Reader:QueueMapSlotFit() end
         end)
     end

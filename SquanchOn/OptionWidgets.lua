@@ -17,6 +17,17 @@ local function near(r, g, b, color)
 end
 -- Solid textures painted from a theme table: repainted on every theme change.
 local flats = setmetatable({}, { __mode = 'k' })
+local controlFaces = setmetatable({}, { __mode = 'k' })
+local function paintControlFace(texture, alpha)
+    controlFaces[texture] = alpha or .88
+    if Skin.material == 'espresso' then
+        texture:SetColorTexture(.038, .030, .025, alpha or .88)
+    elseif Skin.panelGrain then
+        texture:SetColorTexture(.042, .034, .028, alpha or .88)
+    else
+        texture:SetColorTexture(.03, .03, .03, alpha or .85)
+    end
+end
 local function flat(texture, color, alpha, scale)
     scale = scale or 1
     flats[texture] = { color, alpha, scale }
@@ -34,6 +45,7 @@ local MUTED_CHEVRON = { 'GetColor', 'SetColor', MUTED }
 local shown = { [GOLD] = { unpack(GOLD) }, [HEADING] = { unpack(HEADING) }, [TEXT] = { unpack(TEXT) }, [MUTED] = { unpack(MUTED) } }
 Skin:OnTheme(function()
     for texture, spec in pairs(flats) do flat(texture, spec[1], spec[2], spec[3]) end
+    for texture, alpha in pairs(controlFaces) do paintControlFace(texture, alpha) end
     for object, kind in pairs(followers) do
         local r, g, b, a = object[kind[1]](object)
         for index = 3, #kind do
@@ -106,7 +118,7 @@ function W:Edit(parent, width)
     control:SetSize(width, 22); control:SetAutoFocus(false)
     control:SetFont(fontPath(), 10, ''); control:SetTextColor(TEXT[1], TEXT[2], TEXT[3]); control:SetTextInsets(6, 6, 0, 0)
     followers[control] = BODY_LABEL
-    local face = control:CreateTexture(nil, 'BACKGROUND'); face:SetColorTexture(.03, .03, .03, .85)
+    local face = control:CreateTexture(nil, 'BACKGROUND'); paintControlFace(face, .88)
     box(control, face)
     control:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
     control:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
@@ -115,7 +127,7 @@ end
 function W:Check(parent)
     local control = CreateFrame('CheckButton', nil, parent)
     control:SetSize(20, 20)
-    local face = control:CreateTexture(nil, 'BACKGROUND'); face:SetColorTexture(.03, .03, .03, .85)
+    local face = control:CreateTexture(nil, 'BACKGROUND'); paintControlFace(face, .88)
     local mark = control:CreateTexture(nil, 'ARTWORK')
     mark:SetPoint('TOPLEFT', 4, -4); mark:SetPoint('BOTTOMRIGHT', -4, 4)
     flat(mark, GOLD, 1)
@@ -340,7 +352,7 @@ function W:Slider(parent, width)
     slider:SetOrientation('HORIZONTAL'); slider:SetPoint('LEFT', 0, 0); slider:SetSize(width - 50, 12)
     slider:EnableMouseWheel(false)
     local track = slider:CreateTexture(nil, 'BACKGROUND')
-    track:SetColorTexture(.03, .03, .03, .85); track:SetHeight(4)
+    paintControlFace(track, .90); track:SetHeight(4)
     track:SetPoint('LEFT', 0, 0); track:SetPoint('RIGHT', 0, 0)
     -- The small border one unit outside the track, under the slider's own
     -- regions so the thumb crosses over it.
@@ -360,7 +372,7 @@ function W:Slider(parent, width)
     holder.slider, holder.edit, holder.spec = slider, edit, {}
 
     local function paint()
-        if holder.dragging then thumb:SetVertexColor(1, 1, 1)
+        if holder.dragging then thumb:SetVertexColor(1, .92, .72)
         elseif holder.hovered then thumb:SetVertexColor(HOVER[1], HOVER[2], HOVER[3])
         else thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3]) end
     end

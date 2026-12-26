@@ -4,6 +4,10 @@ local addonName, ns = ...
 local Skin = { panels = {}, byFrame = {}, buttons = {} }
 ns.DarkSkin = Skin
 -- Reuse the actual Character equipment-slot material for every shared rim.
+-- ATLAS_* multiplies custom border TGA slices (near-white preserves native
+-- wood/brass hues), while BORDER_* / Skin.rimColor drives chrome accents
+-- (arrows, sliders, scrollbars, checkboxes, dividers, active highlights).
+local ATLAS_R, ATLAS_G, ATLAS_B = 0.90, 0.684, 0.378
 local BORDER_R, BORDER_G, BORDER_B = 0.90, 0.684, 0.378
 local BORDER_ALPHA = 0.95
 Skin.borderAlpha = BORDER_ALPHA
@@ -26,6 +30,7 @@ Skin.themeDefaults = {
     material = "gear",
     panelGrain = false,
     rim = { r = 0.90, g = 0.684, b = 0.378 }, rimAlpha = 0.95,
+    chrome = nil,
     inner = { r = 0.85, g = 0.66, b = 0.38 },
     fill = { r = 0.054901964962482, g = 0.054901964962482, b = 0.054901964962482 }, fillAlpha = 0.66216158866882,
     buttonBrightness = 1,
@@ -79,7 +84,13 @@ local function loadTheme()
     Skin.material = MATERIAL
     PANEL_GRAIN = Skin:Theme("panelGrain") == true
     Skin.panelGrain = PANEL_GRAIN
-    BORDER_R, BORDER_G, BORDER_B = themeColor("rim")
+    ATLAS_R, ATLAS_G, ATLAS_B = themeColor("rim")
+    local chrome = Skin:Theme("chrome")
+    if type(chrome) == "table" and tonumber(chrome.r) and tonumber(chrome.g) and tonumber(chrome.b) then
+        BORDER_R, BORDER_G, BORDER_B = tonumber(chrome.r), tonumber(chrome.g), tonumber(chrome.b)
+    else
+        BORDER_R, BORDER_G, BORDER_B = ATLAS_R, ATLAS_G, ATLAS_B
+    end
     BORDER_ALPHA = tonumber(Skin:Theme("rimAlpha")) or Skin.themeDefaults.rimAlpha
     Skin.borderAlpha = BORDER_ALPHA
     local rim, line = Skin.rimColor, Skin.lineColor
@@ -118,9 +129,10 @@ local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-border-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
+local ESPRESSO_PANEL_FILE = BORDER_MASKS .. "espresso-panel-grain.tga"
 local function applySurfaceFill(texture, alpha)
     if PANEL_GRAIN then
-        texture:SetTexture(WOOD_PANEL_FILE)
+        texture:SetTexture(MATERIAL == "espresso" and ESPRESSO_PANEL_FILE or WOOD_PANEL_FILE)
         texture:SetTexCoord(0, 1, 0, 1)
         texture:SetVertexColor(math.min(1, PANEL_R * 1.65), math.min(1, PANEL_G * 1.65), math.min(1, PANEL_B * 1.65), alpha)
     else
@@ -163,9 +175,13 @@ function Skin:TintChrome(texture, enabled)
     local _, _, _, alpha = texture:GetVertexColor()
     local shade = enabled == false and 0.50 or 1
     tinted[texture] = enabled ~= false
-    local preserveHue = rimSlices[texture] ~= nil and MATERIAL ~= "gear"
-    if texture.SetDesaturated then texture:SetDesaturated(not preserveHue) end
-    texture:SetVertexColor(BORDER_R * shade, BORDER_G * shade, BORDER_B * shade, alpha)
+    local isCustomAtlas = rimSlices[texture] ~= nil and MATERIAL ~= "gear"
+    if texture.SetDesaturated then texture:SetDesaturated(not isCustomAtlas) end
+    if isCustomAtlas then
+        texture:SetVertexColor(ATLAS_R * shade, ATLAS_G * shade, ATLAS_B * shade, alpha)
+    else
+        texture:SetVertexColor(BORDER_R * shade, BORDER_G * shade, BORDER_B * shade, alpha)
+    end
 end
 
 local function mouseTransparent(frame)
@@ -1014,7 +1030,19 @@ function Skin:RaisedPlate(frame, style)
         elseif pressed then top, bottom = 0.045, 0.12
         elseif hovered then top, bottom = 0.23, 0.085 end
         top, bottom = math.min(1, top * FACE_BRIGHTNESS), math.min(1, bottom * FACE_BRIGHTNESS)
-        if USE_ACCENT and enabled and (hovered or pressed) then
+        if MATERIAL == "espresso" then
+            -- Luxury ProArt smoked espresso-obsidian anodized button / tab faces
+            -- with deep inlaid bronze press state and burnished antique-brass hover.
+            if not enabled then
+                face:SetGradient("VERTICAL", CreateColor(0.035, 0.030, 0.026, 1), CreateColor(0.068, 0.056, 0.048, 1))
+            elseif pressed then
+                face:SetGradient("VERTICAL", CreateColor(0.145, 0.104, 0.058, 1), CreateColor(0.058, 0.044, 0.032, 1))
+            elseif hovered then
+                face:SetGradient("VERTICAL", CreateColor(0.082, 0.060, 0.038, 1), CreateColor(0.195, 0.142, 0.078, 1))
+            else
+                face:SetGradient("VERTICAL", CreateColor(0.042, 0.034, 0.028, 1), CreateColor(0.102, 0.082, 0.066, 1))
+            end
+        elseif USE_ACCENT and enabled and (hovered or pressed) then
             local k = pressed and 0.62 or 0.78
             face:SetGradient("VERTICAL",
                 CreateColor(math.min(1, bottom * 0.5 + ACCENT_R * k * 0.45), math.min(1, bottom * 0.5 + ACCENT_G * k * 0.45), math.min(1, bottom * 0.5 + ACCENT_B * k * 0.45), 1),
@@ -1494,7 +1522,9 @@ local function nativeTabStyle(tab, selected, joinedLeft)
     -- The raised face carries selection; native docking, alerts and input stay intact.
     tab.Text:SetText(title)
     -- An unselected tab is this heading gold under the client's own 0.6 tab alpha.
-    if selected then tab.Text:SetTextColor(1,1,1) else
+    if selected then
+        if MATERIAL == "espresso" then tab.Text:SetTextColor(1, 0.95, 0.84) else tab.Text:SetTextColor(1, 1, 1) end
+    else
         local h=Skin.headerTextColor
         tab.Text:SetTextColor(h[1],h[2],h[3])
     end
@@ -1823,7 +1853,7 @@ function Skin:Chat()
                     editbox:SetFont(font,size,"");editbox:SetShadowColor(0,0,0,1);editbox:SetShadowOffset(1,-1)
                     if editbox.header then editbox.header:SetFont(font,size,"") end
                     local bg=editbox:CreateTexture(nil,"BACKGROUND",nil,-8)
-                    bg:SetColorTexture(.025,.025,.025,1)
+                    paintFill(bg)
                     local entryRim=self:Panel(editbox,"dialog",0)
                     self:FitPanelBackground(bg,entryRim)
                     local function entryFocus()
@@ -2076,6 +2106,7 @@ end
 -- inner outlines, shared fills, raised faces and bevels, dividers and chat tabs.
 function Skin:ApplyTheme()
     local oldR, oldG, oldB = BORDER_R, BORDER_G, BORDER_B
+    local oldAtlasR, oldAtlasG, oldAtlasB = ATLAS_R, ATLAS_G, ATLAS_B
     local oldMat = MATERIAL
     loadTheme()
     if oldMat ~= MATERIAL then
@@ -2093,8 +2124,12 @@ function Skin:ApplyTheme()
     for texture, enabled in pairs(tinted) do
         local shade = enabled and 1 or 0.50
         local r, g, b = texture:GetVertexColor()
+        local wasCustomAtlas = rimSlices[texture] ~= nil and oldMat ~= "gear"
+        local cmpR = wasCustomAtlas and oldAtlasR or oldR
+        local cmpG = wasCustomAtlas and oldAtlasG or oldG
+        local cmpB = wasCustomAtlas and oldAtlasB or oldB
         -- A pooled texture another owner has recoloured since is left alone.
-        if oldMat ~= MATERIAL or (near(r, oldR * shade) and near(g, oldG * shade) and near(b, oldB * shade)) then
+        if oldMat ~= MATERIAL or (near(r, cmpR * shade) and near(g, cmpG * shade) and near(b, cmpB * shade)) then
             self:TintChrome(texture, enabled)
         end
     end
@@ -2181,7 +2216,7 @@ events:SetScript("OnEvent", function(_, event, name)
         -- Untouched settings: the locals above already hold the theme.
         if type(db.theme) == "table" and next(db.theme) then
             if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
-                and (db.theme.paletteVersion or 0) < 3 and ns.Themes and ns.Themes.Apply then
+                and (db.theme.paletteVersion or 0) < 4 and ns.Themes and ns.Themes.Apply then
                 ns.Themes:Apply(db.theme.preset)
             else
                 Skin:ApplyTheme()

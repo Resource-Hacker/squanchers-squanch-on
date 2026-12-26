@@ -573,21 +573,27 @@ function Hub:Refresh()
     if self.miniMap and curLayout then
         paintMiniMap(self.miniMap, curLayout.diagram, true)
     end
+    local s = skin()
+    local rc = (s and s.rimColor) or { 0.90, 0.72, 0.36 }
+    for _, btn in pairs(self.navButtons or {}) do
+        if btn.activeBar then btn.activeBar:SetColorTexture(rc[1], rc[2], rc[3], 1) end
+    end
     local themeId = ns.Themes and ns.Themes:CurrentId() or 'classic'
     for _, card in ipairs(self.skinCards) do
         local on = card.presetId == themeId
         card.activeGlow:SetShown(on)
         local p = ns.Themes and ns.Themes:Get(card.presetId)
         card.badge:SetText(on and 'In use' or (p and p.tag or ''))
-        if on then card.badge:SetTextColor(0.98, 0.84, 0.42, 1)
+        if on then card.badge:SetTextColor(rc[1], rc[2], rc[3], 1)
         else card.badge:SetTextColor(0.72, 0.70, 0.64, 0.9) end
     end
     local layoutId = ns.LayoutThemes and ns.LayoutThemes:CurrentId() or 'squanchon_default'
     for _, card in ipairs(self.layoutCards) do
         local on = card.presetId == layoutId
+        card.activeGlow:SetColorTexture(rc[1], rc[2], rc[3], 0.16)
         card.activeGlow:SetShown(on)
         card.badge:SetText(on and 'In use' or '')
-        if on then card.badge:SetTextColor(0.98, 0.84, 0.42, 1) end
+        if on then card.badge:SetTextColor(rc[1], rc[2], rc[3], 1) end
     end
 end
 
