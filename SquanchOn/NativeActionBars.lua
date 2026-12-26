@@ -198,10 +198,75 @@ function Bars:LayoutActionBar(frame, config)
     self.layingOut = false
 end
 
+local function attachEspressoCradle(holder, padX, padY, capScale)
+    local skin = ns.DarkSkin
+    if not (holder and skin) then return nil end
+    local cradle = CreateFrame("Frame", nil, holder)
+    cradle:EnableMouse(false); cradle.ignoreInLayout = true
+    cradle:SetFrameLevel(math.max(0, holder:GetFrameLevel()))
+    cradle:SetPoint("TOPLEFT", holder, "TOPLEFT", -(padX or 5), padY or 4)
+    cradle:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", padX or 5, -(padY or 4))
+
+    local bg = cradle:CreateTexture(nil, "BACKGROUND", nil, -6)
+    bg:SetAllPoints(cradle)
+    bg:SetColorTexture(0.045, 0.035, 0.028, 0.92)
+
+    -- Subtle dark smoked walnut top/bottom rails + anodized inner hairline
+    local topRail = cradle:CreateTexture(nil, "BACKGROUND", nil, -5)
+    topRail:SetPoint("TOPLEFT", cradle, "TOPLEFT", 1, -1)
+    topRail:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", -1, -1)
+    topRail:SetHeight(3)
+    topRail:SetColorTexture(0.24, 0.15, 0.095, 0.95)
+
+    local botRail = cradle:CreateTexture(nil, "BACKGROUND", nil, -5)
+    botRail:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 1, 1)
+    botRail:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", -1, 1)
+    botRail:SetHeight(3)
+    botRail:SetColorTexture(0.18, 0.11, 0.072, 0.95)
+
+    local topPin = cradle:CreateTexture(nil, "BACKGROUND", nil, -4)
+    topPin:SetPoint("TOPLEFT", cradle, "TOPLEFT", 2, -4)
+    topPin:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", -2, -4)
+    topPin:SetHeight(1)
+    topPin:SetColorTexture(0.68, 0.52, 0.24, 0.58)
+
+    local botPin = cradle:CreateTexture(nil, "BACKGROUND", nil, -4)
+    botPin:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 2, 4)
+    botPin:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", -2, 4)
+    botPin:SetHeight(1)
+    botPin:SetColorTexture(0.56, 0.42, 0.19, 0.48)
+
+    -- 3D cast antique-brass vertical endcap brackets clamping left & right ends
+    local capL = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
+    capL:SetTexture(skin.ESPRESSO_CRADLE_L)
+    capL:SetSnapToPixelGrid(false); capL:SetTexelSnappingBias(0)
+    local capR = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
+    capR:SetTexture(skin.ESPRESSO_CRADLE_R)
+    capR:SetSnapToPixelGrid(false); capR:SetTexelSnappingBias(0)
+
+    local function syncCapSize()
+        local h = cradle:GetHeight() or 40
+        local cw = math.max(9, math.min(24, h * (capScale or 0.46)))
+        local ch = h + 8
+        local over = math.floor(cw * 0.48)
+        capL:ClearAllPoints()
+        capL:SetSize(cw, ch)
+        capL:SetPoint("LEFT", cradle, "LEFT", -over, 0)
+        capR:ClearAllPoints()
+        capR:SetSize(cw, ch)
+        capR:SetPoint("RIGHT", cradle, "RIGHT", over, 0)
+    end
+    cradle:HookScript("OnSizeChanged", syncCapSize)
+    syncCapSize()
+    cradle:SetShown(skin.material == "espresso")
+    return cradle
+end
+
 function Bars:GroupBorders()
     if self.groupsReady or InCombatLockdown() then return end
     self.groupsReady = true
     self.borderGroups = {}
+    self.espressoCradles = {}
     for _, pair in ipairs({{MainActionBar, MultiBarBottomRight}, {MultiBarRight, MultiBarLeft}}) do
         local top, bottom = pair[1], pair[2]
         local holder = CreateFrame("Frame", nil, UIParent)
@@ -211,7 +276,7 @@ function Bars:GroupBorders()
         holder:SetPoint("BOTTOMRIGHT", bottom, "BOTTOMRIGHT")
         holder:SetAlpha(top:GetAlpha())
         -- Each cell carries the exact equipment-slot rim. Keep this transparent
-        -- group holder for the layout editor, without a second outside bevel.
+        -- group holder for the layout editor on Classic; Espresso mounts a 3D cradle.
         hooksecurefunc(top, "SetAlpha", function(_, alpha) holder:SetAlpha(alpha) end)
         local function visibility() holder:SetShown(top:IsVisible() and bottom:IsVisible()) end
         top:HookScript("OnShow", visibility); top:HookScript("OnHide", visibility)
@@ -219,6 +284,29 @@ function Bars:GroupBorders()
         visibility()
         holder.layoutBoundsBars = { top, bottom }
         self.borderGroups[#self.borderGroups + 1] = holder
+        local cradle = attachEspressoCradle(holder, 5, 4, 0.44)
+        if cradle then self.espressoCradles[#self.espressoCradles + 1] = cradle end
+    end
+    -- Neat miniature Espresso cradle for PetActionBar so it sits grounded instead of floating
+    if PetActionBar then
+        local petHolder = CreateFrame("Frame", nil, UIParent)
+        petHolder:EnableMouse(false); petHolder.ignoreInLayout = true
+        petHolder:SetFrameStrata("MEDIUM"); petHolder:SetFrameLevel(1)
+        petHolder:SetPoint("TOPLEFT", PetActionBar, "TOPLEFT")
+        petHolder:SetPoint("BOTTOMRIGHT", PetActionBar, "BOTTOMRIGHT")
+        petHolder:SetAlpha(PetActionBar:GetAlpha())
+        hooksecurefunc(PetActionBar, "SetAlpha", function(_, alpha) petHolder:SetAlpha(alpha) end)
+        local function petVis() petHolder:SetShown(PetActionBar:IsVisible()) end
+        PetActionBar:HookScript("OnShow", petVis); PetActionBar:HookScript("OnHide", petVis)
+        petVis()
+        local petCradle = attachEspressoCradle(petHolder, 4, 3, 0.50)
+        if petCradle then self.espressoCradles[#self.espressoCradles + 1] = petCradle end
+    end
+    if ns.DarkSkin and ns.DarkSkin.OnTheme then
+        ns.DarkSkin:OnTheme(function()
+            local show = ns.DarkSkin.material == "espresso"
+            for _, c in ipairs(Bars.espressoCradles or {}) do c:SetShown(show) end
+        end)
     end
 end
 

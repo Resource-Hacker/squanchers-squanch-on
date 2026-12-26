@@ -122,14 +122,43 @@ local rimAlphaRegions = setmetatable({}, weak) -- dividers and seams at rim opac
 local rimSlices = setmetatable({}, weak)      -- texture -> { x1, y1, x2, y2, inner, divider }
 local gearMasks = setmetatable({}, weak)      -- mask -> native mask texture path
 local rawSlotBorders = setmetatable({}, weak) -- RawSlotBorder frames for live material layout updates
+local slotWellTextures = setmetatable({}, weak) -- Empty slot well textures swapped to 3D anodized socket on espresso
+local styledTitlePlates = setmetatable({}, weak) -- Floating title plates upgraded to 3D diamond brass plaques on espresso
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
-local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-border-atlas.tga"
+local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v1-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
-local ESPRESSO_PANEL_FILE = BORDER_MASKS .. "espresso-panel-grain.tga"
+local ESPRESSO_PANEL_FILE = BORDER_MASKS .. "espresso-studio-v1-panel.tga"
+local ESPRESSO_CORNER_FILES = {
+    TL = BORDER_MASKS .. "espresso-studio-v1-corner-tl.tga",
+    TR = BORDER_MASKS .. "espresso-studio-v1-corner-tr.tga",
+    BL = BORDER_MASKS .. "espresso-studio-v1-corner-bl.tga",
+    BR = BORDER_MASKS .. "espresso-studio-v1-corner-br.tga",
+}
+local ESPRESSO_PLAQUE_L = BORDER_MASKS .. "espresso-studio-v1-plaque-left.tga"
+local ESPRESSO_PLAQUE_M = BORDER_MASKS .. "espresso-studio-v1-plaque-mid.tga"
+local ESPRESSO_PLAQUE_R = BORDER_MASKS .. "espresso-studio-v1-plaque-right.tga"
+local ESPRESSO_SLOT_WELL = BORDER_MASKS .. "espresso-studio-v1-slot-well.tga"
+local ESPRESSO_SLOT_BEZEL = BORDER_MASKS .. "espresso-studio-v1-slot-bezel.tga"
+Skin.ESPRESSO_ICON_RIM = BORDER_MASKS .. "espresso-studio-v1-icon-rim.tga"
+Skin.ESPRESSO_CRADLE_L = BORDER_MASKS .. "espresso-studio-v1-cradle-end-l.tga"
+Skin.ESPRESSO_CRADLE_R = BORDER_MASKS .. "espresso-studio-v1-cradle-end-r.tga"
+Skin.ESPRESSO_BAR_FILE = "Interface\\AddOns\\" .. addonName .. "\\media\\textures\\bar-espresso.tga"
+Skin.ESPRESSO_MEDIA = {
+    ring = BORDER_MASKS .. "espresso-studio-v1-map-ring.tga",
+    crumb = BORDER_MASKS .. "espresso-studio-v1-crumb.tga",
+    compass = BORDER_MASKS .. "espresso-studio-v1-icon-compass.tga",
+    map = BORDER_MASKS .. "espresso-studio-v1-icon-map.tga",
+    lock = BORDER_MASKS .. "espresso-studio-v1-icon-lock.tga",
+    unlock = BORDER_MASKS .. "espresso-studio-v1-icon-unlock.tga",
+    gear = BORDER_MASKS .. "espresso-studio-v1-icon-gear.tga",
+    chevronR = BORDER_MASKS .. "espresso-studio-v1-icon-chevron-r.tga",
+    chevronL = BORDER_MASKS .. "espresso-studio-v1-icon-chevron-l.tga",
+    crumbSep = BORDER_MASKS .. "espresso-studio-v1-icon-crumb-sep.tga",
+}
 local function applySurfaceFill(texture, alpha)
     if PANEL_GRAIN then
         texture:SetTexture(MATERIAL == "espresso" and ESPRESSO_PANEL_FILE or WOOD_PANEL_FILE)
@@ -138,6 +167,16 @@ local function applySurfaceFill(texture, alpha)
     else
         texture:SetColorTexture(PANEL_R, PANEL_G, PANEL_B, alpha)
         texture:SetVertexColor(1, 1, 1, 1)
+    end
+end
+local function applySlotWell(texture)
+    slotWellTextures[texture] = true
+    if MATERIAL == "espresso" then
+        texture:SetTexture(ESPRESSO_SLOT_WELL)
+        texture:SetTexCoord(0, 1, 0, 1)
+        texture:SetVertexColor(1, 1, 1, 0.96)
+    else
+        applySurfaceFill(texture, PANEL_ALPHA)
     end
 end
 local function paintFill(texture, chat)
@@ -282,13 +321,14 @@ local function applyAtlasSlice(texture, x1, y1, x2, y2, isInner, isDivider)
     if customFile then
         texture:SetTexture(customFile)
         local inv = 1 / 55
-        -- For custom atlases, sample the sculpted bright wood/iron inner bevel
-        -- crest (47.0..48.2) for thin inner outlines, and full timber cross-section
-        -- (3.15..9.0) for dividers so carved depth stays crisp at every size.
+        -- For custom atlases, sample the sculpted inner brass/wood bevel crest
+        -- for thin inner outlines (46.0..46.68 machined antique brass on espresso,
+        -- 47.0..48.2 on timber/iron) and full timber cross-section (3.15..9.0) for dividers.
         local sx1, sy1, sx2, sy2 = x1, y1, x2, y2
         if isInner then
-            if sy1 == 49 and sy2 == 50 then sy1, sy2 = 47.0, 48.2
-            elseif sx1 == 49 and sx2 == 50 then sx1, sx2 = 47.0, 48.2 end
+            local a, b = MATERIAL == "espresso" and 46.0 or 47.0, MATERIAL == "espresso" and 46.68 or 48.2
+            if sy1 == 49 and sy2 == 50 then sy1, sy2 = a, b
+            elseif sx1 == 49 and sx2 == 50 then sx1, sx2 = a, b end
         elseif isDivider then
             if sy1 == 4.5 and sy2 == 9 then sy1, sy2 = 3.15, 9.0
             elseif sx1 == 4.5 and sx2 == 9 then sx1, sx2 = 3.15, 9.0 end
@@ -331,6 +371,56 @@ local function applyMaskTexture(mask, nativePath)
     else
         -- Custom wood/iron atlases carry their own clean alpha corners.
         mask:SetTexture(WHITE, "CLAMPTOWHITE", "CLAMPTOWHITE")
+    end
+end
+
+local CORNER_HARDWARE_SIZE = {
+    dialog = 21,
+    minimap = 21,
+    compact = 18,
+    unit = 16,
+    tooltip = 17,
+}
+local CORNER_HARDWARE_ANCHORS = {
+    { key = "TL", point = "TOPLEFT",     sx =  1, sy = -1 },
+    { key = "TR", point = "TOPRIGHT",    sx = -1, sy = -1 },
+    { key = "BL", point = "BOTTOMLEFT",  sx =  1, sy =  1 },
+    { key = "BR", point = "BOTTOMRIGHT", sx = -1, sy =  1 },
+}
+local function updateCornerHardware(border)
+    if not border then return end
+    local sz = CORNER_HARDWARE_SIZE[border.styleName]
+    local show = MATERIAL == "espresso" and sz ~= nil
+        and not border.isChatTab and not border.isTitlePlate and not border.noCornerHardware
+    if not show then
+        if border.espressoCorners then
+            for _, tex in pairs(border.espressoCorners) do tex:Hide() end
+        end
+        return
+    end
+    local corners = border.espressoCorners
+    if not corners then
+        corners = {}
+        for _, spec in ipairs(CORNER_HARDWARE_ANCHORS) do
+            local tex = border:CreateTexture(nil, "OVERLAY", nil, 6)
+            tex:SetTexture(ESPRESSO_CORNER_FILES[spec.key])
+            tex:SetSnapToPixelGrid(false); tex:SetTexelSnappingBias(0)
+            tex:SetVertexColor(1, 1, 1, 1)
+            corners[spec.key] = tex
+        end
+        border.espressoCorners = corners
+    end
+    local inset = math.max(0, 3.15 - sz * 0.125)
+    for _, spec in ipairs(CORNER_HARDWARE_ANCHORS) do
+        local tex = corners[spec.key]
+        if border.omitLeft and (spec.key == "TL" or spec.key == "BL") then
+            tex:Hide()
+        else
+            tex:ClearAllPoints()
+            tex:SetSize(sz, sz)
+            tex:SetPoint(spec.point, border, spec.point, spec.sx * inset, spec.sy * inset)
+            tex:Show()
+        end
     end
 end
 
@@ -392,6 +482,7 @@ local function layoutBorderEdges(border)
             border.BottomEdge:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, outer)
         end
     end
+    updateCornerHardware(border)
 end
 function Skin:RefreshBorderEdges(border) layoutBorderEdges(border) end
 
@@ -660,7 +751,7 @@ function Skin:BagSlotFill(border, frame)
         fill:SetIgnoreParentAlpha(true)
         fill.texture=fill:CreateTexture(nil,"BACKGROUND")
         fill.texture:SetAllPoints(fill)
-        paintFill(fill.texture)
+        applySlotWell(fill.texture)
         border.slotFill=fill
     end
     self:FitPanelBackground(fill, border)
@@ -688,17 +779,33 @@ local function layoutRawSlotViews(border, force)
     if not width or width <= 0 or not height or height <= 0 then return end
     if not force and border.viewWidth == width and border.viewHeight == height and border.viewMat == MATERIAL then return end
     border.viewWidth, border.viewHeight, border.viewMat = width, height, MATERIAL
-    for idx, view in ipairs(border.rawViews) do
-        local r = rects[idx] or view.rect
-        view.rect = r
-        atlasSlice(view.texture, unpack(r))
-        view.texture:ClearAllPoints()
-        view.texture:SetPoint("TOPLEFT", border, "TOPLEFT", width * r[1] / 55, -height * r[2] / 55)
-        view.texture:SetSize(width * (r[3] - r[1]) / 55, height * (r[4] - r[2]) / 55)
+    if MATERIAL == "espresso" then
+        if not border.espressoBezel then
+            local b = border:CreateTexture(nil, "BACKGROUND", nil, 1)
+            b:SetTexture(ESPRESSO_SLOT_BEZEL)
+            b:SetSnapToPixelGrid(false); b:SetTexelSnappingBias(0)
+            b:SetAllPoints(border)
+            b:SetVertexColor(1, 1, 1, 1)
+            border.espressoBezel = b
+        end
+        border.espressoBezel:Show()
+        for _, view in ipairs(border.rawViews) do view.texture:Hide() end
+    else
+        if border.espressoBezel then border.espressoBezel:Hide() end
+        for idx, view in ipairs(border.rawViews) do
+            local r = rects[idx] or view.rect
+            view.rect = r
+            atlasSlice(view.texture, unpack(r))
+            view.texture:ClearAllPoints()
+            view.texture:SetPoint("TOPLEFT", border, "TOPLEFT", width * r[1] / 55, -height * r[2] / 55)
+            view.texture:SetSize(width * (r[3] - r[1]) / 55, height * (r[4] - r[2]) / 55)
+            view.texture:Show()
+        end
     end
     if border.slotFill then
         border.slotFill:SetPoint("CENTER", border, "CENTER")
         border.slotFill:SetSize(width * 37 / 55, height * 37 / 55)
+        if border.slotFill.texture then applySlotWell(border.slotFill.texture) end
     end
 end
 function Skin:RawSlotBorder(frame, alphaOwner, restingAlpha)
@@ -730,7 +837,7 @@ function Skin:RawSlotBorder(frame, alphaOwner, restingAlpha)
         fill:SetIgnoreParentAlpha(true)
         fill.texture=fill:CreateTexture(nil,"BACKGROUND")
         fill.texture:SetAllPoints(fill)
-        paintFill(fill.texture)
+        applySlotWell(fill.texture)
         border.slotFill=fill
         border.baseAlpha=BORDER_ALPHA
         border.control=frame
@@ -792,8 +899,10 @@ function Skin:Panel(frame, style, fillAlpha)
     border:SetFrameLevel(parent:GetFrameLevel() + 1)
     border:SetRoundLayoutToNearestPixel(true)
     border.clip = parent ~= frame and parent or nil
+    border.styleName = style
     self:FitPanelBorder(border, frame, spec)
     gearBorder(border, spec.edge)
+    updateCornerHardware(border)
     border.baseAlpha = BORDER_ALPHA
     -- Source M33 black textures use ADD: black contributes no filled pixels.
     border.fillAlpha = fillAlpha == nil and 0 or fillAlpha
@@ -1121,6 +1230,74 @@ end
 -- plate.paint its raised paint.
 local TITLE_W, TITLE_H, TITLE_PAD = 76, 18, 12
 Skin.titlePlates = setmetatable({}, weak)
+local function updateTitlePlateArt(plate)
+    if not plate then return end
+    local by = Skin.byFrame[plate]
+    local border = by and (by.compact or by.inner or by.dialog)
+    if border then
+        border.isTitlePlate = true
+        updateCornerHardware(border)
+    end
+    if MATERIAL == "espresso" then
+        if border then
+            border:Hide()
+            if border.raisedFace then border.raisedFace:Hide() end
+            if border.raisedEdges then
+                for _, e in pairs(border.raisedEdges) do e:Hide() end
+            end
+        end
+        local pl = plate.espressoPlaque
+        if not pl then
+            local function mk(path)
+                local t = plate:CreateTexture(nil, "ARTWORK", nil, -2)
+                t:SetTexture(path)
+                t:SetSnapToPixelGrid(false); t:SetTexelSnappingBias(0)
+                t:SetVertexColor(1, 1, 1, 1)
+                return t
+            end
+            pl = { L = mk(ESPRESSO_PLAQUE_L), M = mk(ESPRESSO_PLAQUE_M), R = mk(ESPRESSO_PLAQUE_R) }
+            plate.espressoPlaque = pl
+        end
+        local h = math.max(16, plate:GetHeight() or TITLE_H)
+        local ph = h + 10
+        local capW = math.floor(ph * 0.92 + 0.5)
+        local ext = math.floor(capW * 0.52)
+        pl.L:ClearAllPoints()
+        pl.L:SetSize(capW, ph)
+        pl.L:SetPoint("LEFT", plate, "LEFT", -ext, 0)
+        pl.R:ClearAllPoints()
+        pl.R:SetSize(capW, ph)
+        pl.R:SetPoint("RIGHT", plate, "RIGHT", ext, 0)
+        pl.M:ClearAllPoints()
+        pl.M:SetHeight(ph)
+        pl.M:SetPoint("LEFT", pl.L, "RIGHT", -0.5, 0)
+        pl.M:SetPoint("RIGHT", pl.R, "LEFT", 0.5, 0)
+        pl.L:Show(); pl.M:Show(); pl.R:Show()
+    else
+        if plate.espressoPlaque then
+            plate.espressoPlaque.L:Hide()
+            plate.espressoPlaque.M:Hide()
+            plate.espressoPlaque.R:Hide()
+        end
+        if border then
+            border:Show()
+            if border.raisedFace then border.raisedFace:Show() end
+            if border.raisedEdges then
+                for _, e in pairs(border.raisedEdges) do e:Show() end
+            end
+        end
+    end
+end
+function Skin:StyleTitlePlate(plate)
+    if not plate then return end
+    if not styledTitlePlates[plate] then
+        styledTitlePlates[plate] = true
+        if plate.HookScript then
+            plate:HookScript("OnSizeChanged", function(self) updateTitlePlateArt(self) end)
+        end
+    end
+    updateTitlePlateArt(plate)
+end
 local function paintTitlePlate(plate)
     plate.label:SetFont(Skin:HeadingFont(8))
     local color = Skin.headerTextColor
@@ -1135,13 +1312,17 @@ local function fitTitlePlate(plate)
     plate:SetScale(ui / scale)
     local width = plate.label:GetUnboundedStringWidth()
     if issecretvalue and issecretvalue(width) then width = 0 end
-    plate:SetSize(math.max(TITLE_W, math.ceil(width) + TITLE_PAD * 2), TITLE_H)
+    local minW = MATERIAL == "espresso" and 84 or TITLE_W
+    local h = MATERIAL == "espresso" and 20 or TITLE_H
+    plate:SetSize(math.max(minW, math.ceil(width) + TITLE_PAD * 2), h)
     -- The dialog rim's gold ends this far inside the window (FitPanelBorder).
     local inner = styles.dialog.edge * 9 / 13 - styles.dialog.offset
+    local yLift = MATERIAL == "espresso" and 1.5 or 0
     plate:ClearAllPoints()
-    plate:SetPoint("BOTTOM", owner, "TOP", 0, -inner * scale / ui)
+    plate:SetPoint("BOTTOM", owner, "TOP", 0, -inner * scale / ui + yLift)
     local rim = Skin.byFrame[owner] and Skin.byFrame[owner].dialog
     plate:SetFrameLevel((rim or owner):GetFrameLevel() + 2)
+    updateTitlePlateArt(plate)
 end
 local function followTitle(plate)
     local text = plate.text
@@ -1159,6 +1340,7 @@ function Skin:TitlePlate(frame, title, text)
         plate:EnableMouse(false)
         plate.owner, plate.title, plate.text = frame, title, text
         plate.paint = self:RaisedPlate(plate, "compact")
+        self:StyleTitlePlate(plate)
         local label = plate:CreateFontString(nil, "OVERLAY")
         label:SetAllPoints(plate); label:SetJustifyH("CENTER"); label:SetWordWrap(false)
         label:SetShadowColor(0, 0, 0, 1); label:SetShadowOffset(1, -1)
@@ -2100,6 +2282,8 @@ end
 local function refreshBorderGeometry()
     for _, border in ipairs(Skin.panels) do layoutBorderEdges(border) end
     for border in pairs(rawSlotBorders) do layoutRawSlotViews(border, true) end
+    for tex in pairs(slotWellTextures) do applySlotWell(tex) end
+    for plate in pairs(styledTitlePlates) do updateTitlePlateArt(plate) end
 end
 -- Reloads the theme from ns.db.theme and retints what is on screen: every rim
 -- piece and tinted native glyph still showing the previous rim colour, unit
@@ -2116,10 +2300,8 @@ function Skin:ApplyTheme()
         for texture, slice in pairs(rimSlices) do
             applyAtlasSlice(texture, slice[1], slice[2], slice[3], slice[4], slice[5], slice[6])
         end
-        if (oldMat == "gear") ~= (MATERIAL == "gear") then
-            if InCombatLockdown() then self.themeGeometryPending = true
-            else self.themeGeometryPending = nil; refreshBorderGeometry(); self:QueueChatLayout() end
-        end
+        if InCombatLockdown() then self.themeGeometryPending = true
+        else self.themeGeometryPending = nil; refreshBorderGeometry(); self:QueueChatLayout() end
     end
     for texture, enabled in pairs(tinted) do
         local shade = enabled and 1 or 0.50
@@ -2216,7 +2398,7 @@ events:SetScript("OnEvent", function(_, event, name)
         -- Untouched settings: the locals above already hold the theme.
         if type(db.theme) == "table" and next(db.theme) then
             if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
-                and (db.theme.paletteVersion or 0) < 4 and ns.Themes and ns.Themes.Apply then
+                and (db.theme.paletteVersion or 0) < 5 and ns.Themes and ns.Themes.Apply then
                 ns.Themes:Apply(db.theme.preset)
             else
                 Skin:ApplyTheme()

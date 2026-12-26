@@ -254,6 +254,9 @@ local function rowLeave(row)
 end
 
 local function texturePath()
+    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE then
+        return ns.DarkSkin.ESPRESSO_BAR_FILE
+    end
     return ns.Media:Resolve('statusbar', Meter:Settings().texture)
 end
 local function createRow(list)
@@ -696,6 +699,7 @@ function Meter:Initialize()
     modeBox:SetFrameLevel(self.border:GetFrameLevel() + 2)
     modeBox.text:ClearAllPoints(); modeBox.text:SetAllPoints(modeBox); modeBox.text:SetJustifyH('CENTER')
     skin:RaisedButton(modeBox, 'compact')
+    if skin.StyleTitlePlate then skin:StyleTitlePlate(modeBox) end
     function modeBox:getItems()
         local items = {}
         for _, value in ipairs(Meter.modeValues) do items[#items + 1] = { value = value, label = Meter.modeLabels[value] } end

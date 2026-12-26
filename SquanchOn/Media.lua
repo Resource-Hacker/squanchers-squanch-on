@@ -124,7 +124,7 @@ for _, font in ipairs({
 }) do Media:Register('font', font[1], fonts .. font[2], font[3]) end
 Media:Register('statusbar', 'Squanch Flat', defaults.texture)
 for _, name in ipairs({ 'Smooth', 'Soft', 'Deep', 'Gloss', 'Glass', 'Bevel', 'Round', 'Groove', 'Lines', 'Stripes',
-    'Fade', 'Brushed', 'Underline' }) do
+    'Fade', 'Brushed', 'Underline', 'Espresso' }) do
     Media:Register('statusbar', 'Squanch ' .. name, textures .. 'bar-' .. name:lower() .. '.tga')
 end
 for _, name in ipairs({ 'Pixel', 'Thin Bevel', 'Double', 'Rounded', 'Shadow' }) do

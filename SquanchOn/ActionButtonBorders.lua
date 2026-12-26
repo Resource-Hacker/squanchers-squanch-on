@@ -12,6 +12,26 @@ local STATE_TEXTURES = { "GetPushedTexture", "GetCheckedTexture", "GetHighlightT
 local ART_METHODS = { "SetNormalAtlas", "SetNormalTexture", "SetPushedAtlas", "SetPushedTexture", "SetCheckedAtlas",
     "SetCheckedTexture", "SetHighlightAtlas", "SetHighlightTexture", "UpdateButtonArt", "UpdateTextures" }
 
+local function paintIconRim(state)
+    if not (state and state.iconRim and state.icon) then return end
+    state.iconRim:ClearAllPoints()
+    if Skin.material == "espresso" and Skin.ESPRESSO_ICON_RIM then
+        state.iconRim:SetTexture(Skin.ESPRESSO_ICON_RIM)
+        state.iconRim:SetTexCoord(0, 1, 0, 1)
+        state.iconRim:SetPoint("TOPLEFT", state.icon, "TOPLEFT", -1, 1)
+        state.iconRim:SetPoint("BOTTOMRIGHT", state.icon, "BOTTOMRIGHT", 1, -1)
+        state.iconRim:SetDesaturated(false)
+        state.iconRim:SetVertexColor(1, 1, 1, 0.96)
+    else
+        state.iconRim:SetTexture([[Interface\Buttons\UI-Quickslot2]])
+        state.iconRim:SetTexCoord(0, 1, 0, 1)
+        state.iconRim:SetSize(state.icon:GetWidth() * 64 / 37, state.icon:GetHeight() * 64 / 37)
+        state.iconRim:SetPoint("CENTER", state.icon, "CENTER", 0, -state.icon:GetHeight() / 37)
+        state.iconRim:SetDesaturated(true)
+        state.iconRim:SetVertexColor(unpack(Skin.innerBorderColor))
+    end
+end
+
 -- Rim, fill and icon placement. They depend only on the button's size, scale,
 -- level and the screen pixel, so refresh() runs this when one of those changed.
 local function geometry(button, state)
@@ -37,13 +57,9 @@ local function geometry(button, state)
         Skin:BagSlotFill(state.border,button)
     else
         state.border=Skin:RawSlotBorder(button,state.alphaOwner,0.5)
-        -- The same neutral inner rim used by native equipment slots.
+        -- Native neutral equipment rim on Classic; 3D machined antique-brass rim on Espresso.
         if not state.iconRim then state.iconRim=button:CreateTexture(nil,"ARTWORK",nil,0) end
-        state.iconRim:SetTexture([[Interface\Buttons\UI-Quickslot2]])
-        state.iconRim:SetSize(state.icon:GetWidth()*64/37,state.icon:GetHeight()*64/37)
-        state.iconRim:SetPoint("CENTER",state.icon,"CENTER",0,-state.icon:GetHeight()/37)
-        state.iconRim:SetDesaturated(true)
-        state.iconRim:SetVertexColor(unpack(Skin.innerBorderColor))
+        paintIconRim(state)
     end
 end
 
@@ -187,10 +203,10 @@ function Skin:BarControls()
     end
 end
 
--- A colour-only retint of existing inner rims; safe in combat.
+-- Swap / retint inner rims on theme change; safe in combat for non-protected regions.
 Skin:OnTheme(function()
     for _, state in pairs(profiles) do
-        if state.iconRim then state.iconRim:SetVertexColor(unpack(Skin.innerBorderColor)) end
+        if state.iconRim then paintIconRim(state) end
     end
 end)
 

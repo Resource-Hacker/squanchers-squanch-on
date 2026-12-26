@@ -1721,6 +1721,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local insetChromes = setmetatable({}, { __mode = "k" })
+local trackedButtons = setmetatable({}, { __mode = "k" })
 local function paintInsetBg(bg, defR, defG, defB, defA)
     local skin = ns.DarkSkin
     if skin and (skin.material == "espresso" or skin.panelGrain == true) then
@@ -1805,14 +1806,23 @@ createFlatButton = function(parent, label, width, height, onClick, fontSize, tem
         self.isActive = active == true
         local r, g, b = rimRGB()
         local br, bg2, bb = bodyRGB()
+        local isEspresso = ns.DarkSkin and ns.DarkSkin.material == "espresso"
         if self.isActive then
-            self.bg:SetColorTexture(0.14, 0.125, 0.095, 0.98)
-            self.text:SetTextColor(1.0, 0.92, 0.72, 1)
+            if isEspresso then
+                self.bg:SetColorTexture(0.22, 0.155, 0.085, 0.98)
+            else
+                self.bg:SetColorTexture(0.14, 0.125, 0.095, 0.98)
+            end
+            self.text:SetTextColor(1.0, 0.93, 0.74, 1)
             self.accent:SetColorTexture(r, g, b, 0.98)
             self.accent:Show()
         else
-            self.bg:SetColorTexture(0.075, 0.080, 0.095, 0.92)
-            self.text:SetTextColor(br * 0.82, bg2 * 0.82, bb * 0.80, 1)
+            if isEspresso then
+                self.bg:SetColorTexture(0.055, 0.046, 0.038, 0.94)
+            else
+                self.bg:SetColorTexture(0.075, 0.080, 0.095, 0.92)
+            end
+            self.text:SetTextColor(br * 0.84, bg2 * 0.84, bb * 0.80, 1)
             self.accent:Hide()
         end
     end
@@ -1851,6 +1861,7 @@ createFlatButton = function(parent, label, width, height, onClick, fontSize, tem
         end
     end
     btn:SetActive(false)
+    trackedButtons[btn] = true
     return btn
 end
 
@@ -7466,6 +7477,9 @@ ensureWindow = function()
         end
         for bgTex, spec in pairs(insetChromes) do
             paintInsetBg(bgTex, spec[1], spec[2], spec[3], spec[4])
+        end
+        for b in pairs(trackedButtons) do
+            if b.SetActive then b:SetActive(b.isActive) end
         end
     end
     paintReaderSurfaces()

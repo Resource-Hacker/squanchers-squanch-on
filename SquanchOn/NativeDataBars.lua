@@ -110,7 +110,10 @@ function DataBars:Initialize()
         GameTooltip:Show()
     end)
     holder:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    if ns.DarkSkin then ns.DarkSkin:Panel(holder, "compact", 0) end
+    if ns.DarkSkin then
+        local p = ns.DarkSkin:Panel(holder, "compact", 0)
+        if p then p.noCornerHardware = true end
+    end
 
     local reputation, repLayer = makeBar("SquancherReputationBar", 8, 150)
     self.reputation = reputation
@@ -118,7 +121,23 @@ function DataBars:Initialize()
     reputation.fill = repLayer(1, 0, 0.6, 0.1, 0.75)
     reputation.fill:SetOrientation("VERTICAL")
     reputation:Hide() -- ElvUI reputation.enable defaults false and profile did not override.
-    if ns.DarkSkin then ns.DarkSkin:Panel(reputation, "compact", 0) end
+    if ns.DarkSkin then
+        local rp = ns.DarkSkin:Panel(reputation, "compact", 0)
+        if rp then rp.noCornerHardware = true end
+    end
+    local function applyBarStyle()
+        local isEsp = ns.DarkSkin and ns.DarkSkin.material == "espresso" and ns.DarkSkin.ESPRESSO_BAR_FILE
+        local tex = isEsp and ns.DarkSkin.ESPRESSO_BAR_FILE or "Interface\\TargetingFrame\\UI-StatusBar"
+        for _, bar in ipairs({ holder.rested, holder.quest, holder.fill, reputation.fill }) do
+            if bar and bar.SetStatusBarTexture then bar:SetStatusBarTexture(tex) end
+        end
+        for _, tick in ipairs(holder.ticks or {}) do
+            if isEsp then tick:SetColorTexture(0.08, 0.06, 0.04, 0.68)
+            else tick:SetColorTexture(0, 0, 0, 0.55) end
+        end
+    end
+    applyBarStyle()
+    if ns.DarkSkin and ns.DarkSkin.OnTheme then ns.DarkSkin:OnTheme(applyBarStyle) end
     holder:Show()
     self:UpdateXP(true)
     self:UpdateReputation()

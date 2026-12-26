@@ -628,6 +628,7 @@ function Bags:Build()
         plate:SetPoint('BOTTOM', frame, 'TOP', 0, -4)
         plate:SetFrameLevel(rim:GetFrameLevel() + 2)
         skin:RaisedPlate(plate, 'compact')
+        if skin.StyleTitlePlate then skin:StyleTitlePlate(plate) end
         local heading = skin.headerTextColor
         local title = label(plate, 8, heading[1], heading[2], heading[3])
         title:SetAllPoints(plate); title:SetJustifyH('CENTER')

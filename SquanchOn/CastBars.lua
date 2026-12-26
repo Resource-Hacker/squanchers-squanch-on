@@ -137,6 +137,9 @@ function CastBars:GetFrame(unit)
 end
 
 local function resolveTexture()
+    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE then
+        return ns.DarkSkin.ESPRESSO_BAR_FILE
+    end
     local name = CastBars:Setting('texture')
     if ns.Media and ns.Media.Resolve then
         return ns.Media:Resolve('statusbar', name)
@@ -264,6 +267,29 @@ local function paintHolderTheme(entry)
     else
         entry.trackBg:SetColorTexture(0.03, 0.03, 0.03, 0.88)
         entry.iconBg:SetColorTexture(0.03, 0.03, 0.03, 0.92)
+    end
+    local isEspresso = skin and skin.material == 'espresso'
+    if entry.espressoIconRim then entry.espressoIconRim:SetShown(isEspresso) end
+    if entry.iconBorder then entry.iconBorder:SetShown(not isEspresso) end
+    if entry.espressoCapL and entry.espressoCapR then
+        entry.espressoCapL:SetShown(isEspresso)
+        entry.espressoCapR:SetShown(isEspresso)
+        if isEspresso then
+            local h = math.max(16, holder:GetHeight() or 22)
+            local ch = h + 10
+            local cw = math.max(9, math.min(18, ch * 0.44))
+            local over = math.floor(cw * 0.56)
+            entry.espressoCapL:ClearAllPoints()
+            entry.espressoCapL:SetSize(cw, ch)
+            entry.espressoCapL:SetPoint('LEFT', holder, 'LEFT', -over, 0)
+            entry.espressoCapR:ClearAllPoints()
+            entry.espressoCapR:SetSize(cw, ch)
+            entry.espressoCapR:SetPoint('RIGHT', holder, 'RIGHT', over, 0)
+        end
+    end
+    if entry.bar then
+        local tex = resolveTexture()
+        entry.bar:SetStatusBarTexture(tex)
     end
     local nr, ng, nb = rgbOf(CastBars:Setting('noInterruptColor'), 0.78, 0.25, 0.25)
     entry.shieldFill:SetVertexColor(nr, ng, nb)
@@ -770,6 +796,7 @@ local function createCastBar(spec)
     holder:SetClampedToScreen(true)
 
     local panel = ns.DarkSkin and ns.DarkSkin:Panel(holder, 'compact', 0) or nil
+    if panel then panel.noCornerHardware = true end
 
     local bg = holder:CreateTexture(nil, 'BACKGROUND', nil, -7)
     bg:SetAllPoints(holder)
@@ -801,6 +828,26 @@ local function createCastBar(spec)
     icon:SetAllPoints(iconHost)
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     local iconBorder = ns.DarkSkin and ns.DarkSkin.SmallBorder and ns.DarkSkin:SmallBorder(iconHost) or nil
+    local espressoIconRim = nil
+    if ns.DarkSkin and ns.DarkSkin.ESPRESSO_ICON_RIM then
+        espressoIconRim = iconHost:CreateTexture(nil, 'OVERLAY', nil, 2)
+        espressoIconRim:SetTexture(ns.DarkSkin.ESPRESSO_ICON_RIM)
+        espressoIconRim:SetSnapToPixelGrid(false); espressoIconRim:SetTexelSnappingBias(0)
+        espressoIconRim:SetPoint('TOPLEFT', iconHost, 'TOPLEFT', -1, 1)
+        espressoIconRim:SetPoint('BOTTOMRIGHT', iconHost, 'BOTTOMRIGHT', 1, -1)
+        espressoIconRim:Hide()
+    end
+    local espressoCapL, espressoCapR = nil, nil
+    if ns.DarkSkin and ns.DarkSkin.ESPRESSO_CRADLE_L then
+        espressoCapL = holder:CreateTexture(nil, 'OVERLAY', nil, 5)
+        espressoCapL:SetTexture(ns.DarkSkin.ESPRESSO_CRADLE_L)
+        espressoCapL:SetSnapToPixelGrid(false); espressoCapL:SetTexelSnappingBias(0)
+        espressoCapL:Hide()
+        espressoCapR = holder:CreateTexture(nil, 'OVERLAY', nil, 5)
+        espressoCapR:SetTexture(ns.DarkSkin.ESPRESSO_CRADLE_R)
+        espressoCapR:SetSnapToPixelGrid(false); espressoCapR:SetTexelSnappingBias(0)
+        espressoCapR:Hide()
+    end
     local iconShield = iconHost:CreateTexture(nil, 'OVERLAY', nil, 4)
     iconShield:SetTexture(SHIELD_TEX)
     iconShield:SetAlpha(0)
@@ -872,6 +919,10 @@ local function createCastBar(spec)
         glowFill = glowFill,
         iconHost = iconHost,
         iconBg = iconBg,
+        iconBorder = iconBorder,
+        espressoIconRim = espressoIconRim,
+        espressoCapL = espressoCapL,
+        espressoCapR = espressoCapR,
         icon = icon,
         iconBorder = iconBorder,
         iconShield = iconShield,

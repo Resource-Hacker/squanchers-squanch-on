@@ -459,6 +459,7 @@ function Drawer:Initialize()
     plate:SetPoint('BOTTOM',frame,'TOP',0,-4)
     plate:SetFrameLevel(tracker:GetFrameLevel()+3)
     skin:RaisedPlate(plate,'compact')
+    if skin.StyleTitlePlate then skin:StyleTitlePlate(plate) end
     local label=plate:CreateFontString(nil,'OVERLAY','GameFontNormal')
     label:SetAllPoints(plate)
     label:SetText(QUESTS_LABEL or 'Quests')

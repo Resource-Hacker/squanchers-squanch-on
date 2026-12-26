@@ -156,6 +156,213 @@ local function syncWorldMapNativeHeader(map)
     end
 end
 
+local function skinWayboundBar()
+    local x = wayboundX()
+    local skin = ns.DarkSkin
+    if not (x and x.bar and skin) then return end
+    local media = skin.ESPRESSO_MEDIA
+    local isEsp = skin.material == 'espresso' and type(media) == 'table'
+    if not isEsp then
+        if x.bar._sqEspBg then x.bar._sqEspBg:Hide() end
+        if x.bar._sqEspRule then x.bar._sqEspRule:Hide() end
+        if x.LOOK and x.LOOK.barOverlay then x.LOOK.barOverlay:SetAlpha(1) end
+        if x.LEISTE and x.LEISTE.holder and x.LEISTE.holder._sqEspTray then
+            x.LEISTE.holder._sqEspTray:Hide()
+        end
+        return
+    end
+
+    -- 1. Matte smoked-espresso bar backdrop + brushed antique-brass hairline bottom rule
+    for _, r in ipairs({ x.bar:GetRegions() }) do
+        if r and r.GetObjectType and r:GetObjectType() == 'Texture' and not r._sqOwned then
+            r:SetAlpha(0)
+        end
+    end
+    if not x.bar._sqEspBg then
+        local bg = x.bar:CreateTexture(nil, 'BACKGROUND', nil, -6)
+        bg._sqOwned = true
+        bg:SetAllPoints(x.bar)
+        bg:SetColorTexture(0.062, 0.050, 0.040, 0.96)
+        x.bar._sqEspBg = bg
+        local rule = x.bar:CreateTexture(nil, 'OVERLAY', nil, 4)
+        rule._sqOwned = true
+        rule:SetPoint('BOTTOMLEFT', x.bar, 'BOTTOMLEFT', 0, 0)
+        rule:SetPoint('BOTTOMRIGHT', x.bar, 'BOTTOMRIGHT', 0, 0)
+        rule:SetHeight(1)
+        rule:SetColorTexture(0.72, 0.56, 0.26, 0.62)
+        x.bar._sqEspRule = rule
+    end
+    x.bar._sqEspBg:Show()
+    x.bar._sqEspRule:Show()
+    if x.LOOK then
+        if x.LOOK.barOverlay then x.LOOK.barOverlay:SetAlpha(0) end
+        if x.LOOK.inl then
+            x.LOOK.inl:SetColorTexture(0.04, 0.032, 0.026, 0.95)
+        end
+    end
+
+    -- 2. Breadcrumb bar (World > Kalimdor > Orgrimmar) -> 3D matte-obsidian & brass capsules
+    local nav = x.NAV
+    if nav then
+        local function skinCrumbButton(b, isHome)
+            if not b then return end
+            local nt = b.GetNormalTexture and b:GetNormalTexture()
+            local pt = b.GetPushedTexture and b:GetPushedTexture()
+            local ht = b.GetHighlightTexture and b:GetHighlightTexture()
+            if nt then
+                nt:SetTexture(media.crumb)
+                nt:SetTexCoord(0, 1, 0, 1)
+                nt:SetVertexColor(isHome and 1.0 or 0.94, isHome and 0.95 or 0.92, isHome and 0.88 or 0.88, 0.96)
+            end
+            if pt then
+                pt:SetTexture(media.crumb)
+                pt:SetTexCoord(0, 1, 0, 1)
+                pt:SetVertexColor(0.75, 0.68, 0.56, 0.98)
+            end
+            if ht then
+                ht:SetTexture(media.crumb)
+                ht:SetTexCoord(0, 1, 0, 1)
+                ht:SetVertexColor(1.0, 0.86, 0.54, 0.22)
+            end
+            if b.shadow then b.shadow:SetAlpha(0) end
+            if b.sel then
+                b.sel:SetColorTexture(0.72, 0.54, 0.24, 0.14)
+            end
+            if b.arrowUp then
+                b.arrowUp:SetTexture(media.crumbSep)
+                b.arrowUp:SetTexCoord(0, 1, 0, 1)
+                b.arrowUp:SetSize(12, 12)
+                b.arrowUp:ClearAllPoints()
+                b.arrowUp:SetPoint('LEFT', b, 'RIGHT', -4, 0)
+            end
+            if b.arrowDown then
+                b.arrowDown:SetTexture(media.crumbSep)
+                b.arrowDown:SetTexCoord(0, 1, 0, 1)
+                b.arrowDown:SetSize(12, 12)
+                b.arrowDown:ClearAllPoints()
+                b.arrowDown:SetPoint('LEFT', b, 'RIGHT', -4, -1)
+            end
+            if b.menuArrow and b.menuArrow.art then
+                if b.menuArrow.art.SetDesaturated then b.menuArrow.art:SetDesaturated(true) end
+                b.menuArrow.art:SetVertexColor(0.84, 0.68, 0.36, 0.95)
+            end
+            if b.text then
+                b.text:SetTextColor(isHome and 0.92 or 0.94, isHome and 0.78 or 0.88, isHome and 0.48 or 0.74, 1)
+            end
+        end
+
+        if nav.home then
+            skinCrumbButton(nav.home, true)
+            if not nav.home._sqEspSep then
+                local sep = nav.home:CreateTexture(nil, 'OVERLAY', nil, 3)
+                sep:SetTexture(media.crumbSep)
+                sep:SetSize(12, 12)
+                sep:SetPoint('RIGHT', nav.home, 'RIGHT', -6, 0)
+                nav.home._sqEspSep = sep
+            end
+            nav.home._sqEspSep:Show()
+            if not nav.home._sqFitHooked and type(nav.home.Fit) == 'function' then
+                nav.home._sqFitHooked = true
+                local origFit = nav.home.Fit
+                nav.home.Fit = function(self, name)
+                    origFit(self, name)
+                    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' then
+                        skinCrumbButton(self, true)
+                    end
+                end
+            end
+        end
+        if type(nav.btn) == 'table' then
+            for i = 1, (nav.maxi or #nav.btn) do
+                skinCrumbButton(nav.btn[i], false)
+            end
+        end
+        if nav.overflow then skinCrumbButton(nav.overflow, false) end
+    end
+
+    -- 3. Monochrome Inkscape antique-brass toolbar icons (compass, map, lock/unlock, gear)
+    local kn = x.KNOEPFE
+    if kn then
+        local function swapBtn(btn, texPath, sz)
+            if not (btn and texPath) then return end
+            sz = sz or 20
+            if btn.wbBild then
+                btn.wbBild:SetTexture(texPath)
+                btn.wbBild:SetTexCoord(0, 1, 0, 1)
+                btn.wbBild:SetSize(sz, sz)
+                btn.wbBild:SetVertexColor(1, 1, 1, 0.95)
+            end
+            if btn.wbLicht then
+                btn.wbLicht:SetTexture(texPath)
+                btn.wbLicht:SetTexCoord(0, 1, 0, 1)
+                btn.wbLicht:SetSize(sz, sz)
+                btn.wbLicht:SetVertexColor(1, 0.92, 0.72, 0.42)
+            end
+        end
+        swapBtn(kn.ich, media.compass, 20)
+        swapBtn(kn.wechsel, media.map, 20)
+        swapBtn(kn.rad, media.gear, 20)
+        local locked = type(_G.WBMT_DB) == 'table' and _G.WBMT_DB.locked == true
+        swapBtn(kn.schloss, locked and media.lock or media.unlock, 20)
+    end
+
+    -- 4. Expand/collapse chevron + subtle antique-brass vertical divider
+    local aus = x.AUSFAHREN
+    if aus then
+        if aus.linie then aus.linie:SetColorTexture(0.72, 0.56, 0.26, 0.45) end
+        if aus.knopf then
+            local closed = type(aus.zu) == 'function' and aus.zu() or false
+            local texPath = closed and media.chevronR or media.chevronL
+            for _, r in ipairs({ aus.knopf:GetRegions() }) do
+                if r and r.GetObjectType and r:GetObjectType() == 'Texture' then
+                    local layer = r.GetDrawLayer and r:GetDrawLayer()
+                    if layer == 'OVERLAY' then
+                        r:SetTexture(texPath)
+                        r:SetTexCoord(0, 1, 0, 1)
+                        r:SetSize(16, 16)
+                        r:SetVertexColor(1, 1, 1, 0.95)
+                    end
+                end
+            end
+        end
+    end
+
+    -- 5. Round layer toggle buttons -> 3D Blender cast-brass circular ring + dark obsidian tray
+    local lei = x.LEISTE
+    if lei then
+        if lei.holder then
+            if not lei.holder._sqEspTray then
+                local tray = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -4)
+                tray:SetPoint('TOPLEFT', lei.holder, 'TOPLEFT', -5, 4)
+                tray:SetPoint('BOTTOMRIGHT', lei.holder, 'BOTTOMRIGHT', 5, -4)
+                tray:SetColorTexture(0.055, 0.044, 0.034, 0.88)
+                lei.holder._sqEspTray = tray
+                local edge = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -3)
+                edge:SetPoint('TOPLEFT', tray, 'TOPLEFT', 0, 0)
+                edge:SetPoint('TOPRIGHT', tray, 'TOPRIGHT', 0, 0)
+                edge:SetHeight(1)
+                edge:SetColorTexture(0.72, 0.56, 0.26, 0.48)
+                lei.holder._sqEspTrayEdge = edge
+            end
+            lei.holder._sqEspTray:Show()
+            if lei.holder._sqEspTrayEdge then lei.holder._sqEspTrayEdge:Show() end
+        end
+        for _, b in ipairs(lei.btns or {}) do
+            if b.ring then
+                if b.mRing and b.ring.RemoveMaskTexture then
+                    pcall(b.ring.RemoveMaskTexture, b.ring, b.mRing)
+                end
+                b.ring:SetTexture(media.ring)
+                b.ring:SetTexCoord(0, 1, 0, 1)
+                b.ring:SetVertexColor(1, 1, 1, 1)
+            end
+            if b.disc then
+                b.disc:SetColorTexture(0.055, 0.044, 0.034, 0.94)
+            end
+        end
+    end
+end
+
 local function syncWayboundDocked(map)
     map = map or _G.WorldMapFrame
     local x = wayboundX()
@@ -197,6 +404,7 @@ local function syncWayboundDocked(map)
     syncWayboundChrome(true)
     syncWorldMapNativeHeader(map)
     if x.LEISTE and type(x.LEISTE.layout) == 'function' then pcall(x.LEISTE.layout) end
+    pcall(skinWayboundBar)
     if type(x.MapDirty) == 'function' then pcall(x.MapDirty) end
     if ns.CompanionReader and type(ns.CompanionReader.SyncStrata) == 'function' then
         pcall(ns.CompanionReader.SyncStrata, ns.CompanionReader)
@@ -315,6 +523,37 @@ local function installWayboundBridge()
         end
     end
 
+    if type(x.ShowCrumbs) == 'function' then
+        local origCrumbs = x.ShowCrumbs
+        x.ShowCrumbs = function(...)
+            local ret = origCrumbs(...)
+            pcall(skinWayboundBar)
+            return ret
+        end
+    end
+    if type(x.LockArt) == 'function' then
+        local origLock = x.LockArt
+        x.LockArt = function(...)
+            local ret = origLock(...)
+            pcall(skinWayboundBar)
+            return ret
+        end
+    end
+    if x.AUSFAHREN and x.AUSFAHREN.knopf and x.AUSFAHREN.knopf.HookScript then
+        x.AUSFAHREN.knopf:HookScript('OnClick', function() pcall(skinWayboundBar) end)
+    end
+    if x.LEISTE and type(x.LEISTE.layout) == 'function' then
+        local origLayout = x.LEISTE.layout
+        x.LEISTE.layout = function(...)
+            local ret = origLayout(...)
+            pcall(skinWayboundBar)
+            return ret
+        end
+    end
+    if ns.DarkSkin and ns.DarkSkin.OnTheme and not Drawer._sqWbThemeHooked then
+        Drawer._sqWbThemeHooked = true
+        ns.DarkSkin:OnTheme(function() pcall(skinWayboundBar) end)
+    end
     if x.frame and x.frame.HookScript then
         x.frame:HookScript('OnShow', function()
             if wayboundMapOwned(_G.WorldMapFrame) then

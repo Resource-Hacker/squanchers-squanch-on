@@ -3244,6 +3244,9 @@ local function ensureTraceTooltip()
     plate:EnableMouse(false)
     if ns.DarkSkin and type(ns.DarkSkin.RaisedPlate) == "function" then
         ns.DarkSkin:RaisedPlate(plate, "compact")
+        if type(ns.DarkSkin.StyleTitlePlate) == "function" then
+            ns.DarkSkin:StyleTitlePlate(plate)
+        end
     end
     local plateText = U.createFontString(plate, 9, 0.92, 0.86, 0.68, true, "CENTER")
     plateText:SetAllPoints(plate)

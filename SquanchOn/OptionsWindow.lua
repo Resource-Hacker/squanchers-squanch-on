@@ -791,7 +791,10 @@ function Window:Build()
     local plate = CreateFrame('Frame', nil, frame)
     plate:SetSize(76, 18); plate:SetPoint('BOTTOMLEFT', frame, 'TOPLEFT', 10, -4)
     if border then plate:SetFrameLevel(border:GetFrameLevel() + 2) end
-    if skin then skin:RaisedPlate(plate, 'compact') end
+    if skin then
+        skin:RaisedPlate(plate, 'compact')
+        if skin.StyleTitlePlate then skin:StyleTitlePlate(plate) end
+    end
     local name = W:Label(plate, 'Squanch-On', 8, heading[1], heading[2], heading[3])
     name:SetAllPoints(plate); name:SetJustifyH('CENTER')
     frame:SetClampRectInsets(0, 0, 14, 0) -- the plate stays on screen too

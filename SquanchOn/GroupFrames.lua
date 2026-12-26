@@ -63,6 +63,9 @@ local function fontPath()
 end
 
 local function barTexture()
+    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE then
+        return ns.DarkSkin.ESPRESSO_BAR_FILE
+    end
     if ns.Media and ns.Media.Resolve then
         local name = ns.UnitFrames and ns.UnitFrames.db and ns.UnitFrames.db.statusbar or 'Squanch Smooth'
         return ns.Media:Resolve('statusbar', name)

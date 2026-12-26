@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+
+  <defs>
+    <linearGradient id="brassGrad" gradientUnits="userSpaceOnUse" x1="0" y1="18" x2="0" y2="112">
+      <stop offset="0%"   stop-color="#F0D48E"/>
+      <stop offset="38%"  stop-color="#CFA759"/>
+      <stop offset="78%"  stop-color="#9B7532"/>
+      <stop offset="100%" stop-color="#74541F"/>
+    </linearGradient>
+    <filter id="softDrop" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.5" result="blur"/>
+      <feOffset in="blur" dx="0" dy="3" result="off"/>
+      <feFlood flood-color="#000000" flood-opacity="0.78" result="col"/>
+      <feComposite in="col" in2="off" operator="in" result="sh"/>
+      <feMerge>
+        <feMergeNode in="sh"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g filter="url(#softDrop)" fill="url(#brassGrad)">
+    <path d="M56,18 H72 L75,31 A35,35 0 0 1 86,36 L98,29 L109,40 L102,52 A35,35 0 0 1 107,63 L120,66 V82 L107,85 A35,35 0 0 1 102,96 L109,108 L98,119 L86,112 A35,35 0 0 1 75,117 L72,130 H56 L53,117 A35,35 0 0 1 42,112 L30,119 L19,108 L26,96 A35,35 0 0 1 21,85 L8,82 V66 L21,63 A35,35 0 0 1 26,52 L19,40 L30,29 L42,36 A35,35 0 0 1 53,31 Z" transform="translate(0,-10) scale(0.92) translate(5.5,6)"/>
+    <circle cx="64" cy="64" r="18" fill="#16120E"/>
+  </g>
+</svg>

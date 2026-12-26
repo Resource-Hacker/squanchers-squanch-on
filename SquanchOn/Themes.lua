@@ -228,7 +228,7 @@ function Themes:Apply(id)
         else
             db.theme = {
                 preset = preset.id,
-                paletteVersion = 4,
+                paletteVersion = 5,
                 material = preset.material,
                 panelGrain = preset.panelGrain,
                 rim = copyColor(preset.rim),

@@ -119,7 +119,8 @@ function UF:PaintBar(bar,kind,config)
     if kind=='Power' and textures.enablePower then name=textures.power or name end
     if kind=='Health' and (bar.__ownerKey=='party' or (bar.__ownerKey or ''):match('^raid'))
         and textures.enableHealth and (not bar.isTransparent or textures.ignoreTransparency) then name=textures.health or name end
-    local path=bar.isTransparent and white or self:Texture(name)
+    local path=bar.isTransparent and white
+        or ((ns.DarkSkin and ns.DarkSkin.material=='espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE) or self:Texture(name))
     bar:SetStatusBarTexture(path);bar.bg:SetTexture(path)
     local br,bg,bb,ba=color(self.db.general.backdropfadecolor,.054,.054,.054,.75)
     if bar.isTransparent then bar.backdrop:SetBackdropColor(br,bg,bb,ba)
@@ -1647,7 +1648,14 @@ local function initialize()
         if frame.squancherKey then UF:ConfigureFrame(frame) end
     end)
     UF:Update_AllFrames()
-
+    if ns.DarkSkin and ns.DarkSkin.OnTheme and not UF.espressoThemeHooked then
+        UF.espressoThemeHooked=true
+        ns.DarkSkin:OnTheme(function()
+            if not InCombatLockdown() and UF.Initialized and UF.Update_AllFrames then
+                UF:Update_AllFrames()
+            end
+        end)
+    end
 end
 UF.optionCapabilities={['customTexts.*']=true}
 for _,path in ipairs({'enable','width','height','orientation','portrait.enable','portrait.style','portrait.width',
