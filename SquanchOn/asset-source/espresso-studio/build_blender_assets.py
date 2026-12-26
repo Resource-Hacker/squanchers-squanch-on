@@ -553,22 +553,25 @@ def render_master_atlas():
 
     mat_wood_h = make_espresso_walnut_material("Wood_H", rotate_90=False, scale=(0.020, 0.064, 1.0))
     mat_wood_v = make_espresso_walnut_material("Wood_V", rotate_90=True,  scale=(0.020, 0.064, 1.0))
-    mat_black  = make_anodized_black_material("AnodBlack", brightness=1.18, roughness=0.40)
-    mat_black_step = make_anodized_black_material("AnodStep2", brightness=0.82, roughness=0.45)
-    mat_black_deep = make_anodized_black_material("AnodGroove", brightness=0.45, roughness=0.52)
+    mat_black_out  = make_anodized_black_material("AnodOuterV4", brightness=0.72, roughness=0.38)
+    mat_black_step = make_anodized_black_material("AnodStep1V4", brightness=0.82, roughness=0.36)
+    mat_black_step2 = make_anodized_black_material("AnodStep2V4", brightness=0.52, roughness=0.44)
+    mat_black_deep = make_anodized_black_material("AnodGrooveV4", brightness=0.14, roughness=0.62)
     mat_brass  = make_antique_brass_material("BrassPin", dark_factor=0.92)
 
-    # Chassis floor uniting the frame (2.85..9.0 -> r = 24.65..18.50)
-    make_mitered_ring(scene, "ChassisBase", 24.65, 18.50, 0.04, 0.58, mat_black_deep, mat_black_deep, bevel=0.06, segments=1)
-    # Crisp outer matte-black anodized aluminum lip (2.85..3.32 -> r = 24.65..24.18)
-    make_mitered_ring(scene, "OuterAnodLip", 24.65, 24.18, 0.10, 1.24, mat_black, mat_black, bevel=0.16, segments=2)
-    # BOLD WIDE quarter-sawn dark smoked espresso walnut beam (3.38..7.62 -> r = 24.12..19.88, ~70% of beam!)
-    make_mitered_ring(scene, "WalnutBeam", 24.12, 19.88, 0.25, 1.96, mat_wood_h, mat_wood_v, bevel=0.34, segments=3)
-    # Two-step matte-black anodized inner bezel (Kit Sheet #1 architectural step!)
-    make_mitered_ring(scene, "InnerAnodStep1", 19.76, 19.22, 0.18, 1.48, mat_black, mat_black, bevel=0.14, segments=2)
-    make_mitered_ring(scene, "InnerAnodStep2", 19.22, 18.84, 0.15, 1.20, mat_black_step, mat_black_step, bevel=0.12, segments=2)
-    # Subtle satin antique-brass hairline inner accent (8.66..9.00 -> r = 18.84..18.50)
-    make_mitered_ring(scene, "InnerBrassPin", 18.84, 18.50, 0.15, 1.30, mat_brass, mat_brass, bevel=0.09, segments=2)
+    # Deep jet-black chassis floor forming razor-sharp black accent grooves on BOTH sides of walnut!
+    make_mitered_ring(scene, "ChassisBase", 24.85, 18.50, 0.04, 0.52, mat_black_deep, mat_black_deep, bevel=0.05, segments=1)
+    # BOLD unmistakable outer matte-black anodized aluminum frame rail (2.65..3.62 -> r = 24.85..23.88)
+    make_mitered_ring(scene, "OuterAnodLip", 24.85, 23.88, 0.12, 1.48, mat_black_out, mat_black_out, bevel=0.22, segments=3)
+    # Dark black seam recess between outer anodized lip & walnut (3.62..3.82) -> exposed ChassisBase
+    # Rich bold-grain quarter-sawn dark smoked espresso walnut beam (3.82..7.08 -> r = 23.68..20.42)
+    make_mitered_ring(scene, "WalnutBeam", 23.68, 20.42, 0.25, 1.96, mat_wood_h, mat_wood_v, bevel=0.30, segments=3)
+    # Dark black seam recess between walnut & inner anodized step (7.08..7.28) -> exposed ChassisBase
+    # BOLD TWO-STEP architectural matte-black anodized inner bezel (7.28..8.58 -> r = 20.22..18.92, Kit Sheet #1!)
+    make_mitered_ring(scene, "InnerAnodStep1", 20.22, 19.48, 0.18, 1.56, mat_black_step, mat_black_step, bevel=0.18, segments=2)
+    make_mitered_ring(scene, "InnerAnodStep2", 19.48, 18.92, 0.14, 1.18, mat_black_step2, mat_black_step2, bevel=0.14, segments=2)
+    # Subtle satin antique-brass hairline inner accent (8.58..9.00 -> r = 18.92..18.50)
+    make_mitered_ring(scene, "InnerBrassPin", 18.92, 18.50, 0.15, 1.28, mat_brass, mat_brass, bevel=0.09, segments=2)
 
     out_png = os.path.join(RENDER_TMP, "atlas.png")
     scene.render.filepath = out_png
@@ -754,24 +757,24 @@ def render_title_plaque():
 def render_action_button_kit():
     paths = {}
 
-    # 5A: Deep Matte Charcoal Recessed Empty Socket Well (Kit Sheet #4a: p50=[27,28,29]!)
+    # 5A: Deep Matte Charcoal Recessed Empty Socket Well (Kit Sheet #4a: exact 37x37 well contour!)
     scene = reset_scene()
     scene.cycles.samples = 56
     setup_camera_and_lights(scene, ortho_scale=20.0, res_x=256, res_y=256)
-    mat_floor = make_anodized_black_material("SlotFloorV2", brightness=0.34, roughness=0.56)
-    mat_wall  = make_anodized_black_material("SlotWallV2",  brightness=0.82, roughness=0.44)
-    mat_notch = make_anodized_black_material("SlotNotchV2", brightness=0.62, roughness=0.48)
+    mat_floor = make_anodized_black_material("SlotFloorV4", brightness=0.28, roughness=0.58)
+    mat_wall  = make_anodized_black_material("SlotWallV4",  brightness=1.12, roughness=0.38)
+    mat_notch = make_anodized_black_material("SlotNotchV4", brightness=0.68, roughness=0.44)
 
-    make_beveled_box(scene, "WellFloor", -10.2, -10.2, 10.2, 10.2, 0.0, 0.25, mat_floor, bevel=0.0, segments=1)
-    # Recessed matte anodized socket surround with subtle inner bevel catching soft rim light
-    make_mitered_ring(scene, "WellWall", 10.4, 8.65, 0.20, 1.55, mat_wall, mat_wall, bevel=0.22, segments=2)
-    # 4 subtle CNC micro corner notches (all uniform dark anodized!)
+    make_beveled_box(scene, "WellFloor", -10.2, -10.2, 10.2, 10.2, 0.0, 0.22, mat_floor, bevel=0.0, segments=1)
+    # Crisp architectural outer anodized rim right at the 37x37 perimeter so empty sockets match slotted icon size!
+    make_mitered_ring(scene, "WellWall", 10.15, 8.78, 0.18, 1.42, mat_wall, mat_wall, bevel=0.22, segments=3)
+    # 4 subtle CNC micro corner notches
     for sx in (-1, 1):
         for sy in (-1, 1):
-            pts = [(sx * 8.72, sy * 8.72), (sx * 6.95, sy * 8.72), (sx * 8.72, sy * 6.95)]
+            pts = [(sx * 8.85, sy * 8.85), (sx * 6.95, sy * 8.85), (sx * 8.85, sy * 6.95)]
             if sx * sy < 0:
                 pts.reverse()
-            make_extruded_poly(scene, f"Notch_{sx}_{sy}", pts, 0.22, 0.58, mat_notch, bevel=0.05, segments=1)
+            make_extruded_poly(scene, f"Notch_{sx}_{sy}", pts, 0.22, 0.56, mat_notch, bevel=0.05, segments=1)
 
     p_well = os.path.join(RENDER_TMP, "slot_well.png")
     scene.render.filepath = p_well
@@ -869,32 +872,28 @@ def render_cradle_hardware():
         bpy.ops.render.render(write_still=True)
         paths[side] = out_png
 
-    # 8B: Dedicated 3D Walnut + Matte-Black TOP & BOTTOM Cradle Planks (512x64 each)
-    # Mounted independently at fixed 8px height above Row 1 and below Row 2 so
-    # rich dark espresso walnut grain stays 100% visible & unstretched on 1-row & 2-row bars!
+    # 8B: Dedicated 3D Walnut + Bold Matte-Black Anodized TOP & BOTTOM Cradle Planks (512x64 each)
     for part, y_flip in (("top", 1.0), ("bot", -1.0)):
         scene = reset_scene()
         scene.cycles.samples = 56
         setup_camera_and_lights(scene, ortho_scale=32.0, res_x=512, res_y=64)
-        mat_wood  = make_espresso_walnut_material(f"CradlePlankWood_{part}", rotate_90=False, scale=(0.022, 0.068, 1.0))
-        mat_black = make_anodized_black_material(f"CradlePlankBlack_{part}", brightness=1.08, roughness=0.42)
-        mat_brass = make_antique_brass_material(f"CradlePlankBrass_{part}", dark_factor=0.90)
+        mat_wood  = make_espresso_walnut_material(f"CradlePlankWood_{part}", rotate_90=False, scale=(0.020, 0.064, 1.0))
+        mat_black = make_anodized_black_material(f"CradlePlankBlack_{part}", brightness=0.72, roughness=0.38)
+        mat_deep  = make_anodized_black_material(f"CradlePlankDeep_{part}", brightness=0.14, roughness=0.62)
 
-        # World height is 4.0 units (-2.0 .. +2.0)
-        # Outer anodized lip (0.55u) -> BOLD walnut plank (2.65u) -> inner anodized step (0.55u) -> subtle brass edge (0.25u)
+        # World height 4.0 (-2..+2): Bold outer black anodized lip (0.78u) + seam + bold walnut (2.24u) + seam + inner black step (0.82u)
+        make_beveled_box(scene, "Back", -16.5, -2.0, 16.5, 2.0, 0.04, 0.45, mat_deep, bevel=0.0, segments=1)
         def yband(a, b):
             if y_flip > 0:
                 return 2.0 - b, 2.0 - a
             return -2.0 + a, -2.0 + b
 
-        y0, y1 = yband(0.0, 0.52)
-        make_beveled_box(scene, "OuterLip",  -16.5, y0, 16.5, y1, 0.10, 1.15, mat_black, bevel=0.12, segments=2)
-        y0, y1 = yband(0.55, 3.22)
-        make_beveled_box(scene, "WoodPlank", -16.5, y0, 16.5, y1, 0.22, 1.80, mat_wood,  bevel=0.22, segments=3)
-        y0, y1 = yband(3.26, 3.76)
-        make_beveled_box(scene, "InnerStep", -16.5, y0, 16.5, y1, 0.12, 1.22, mat_black, bevel=0.10, segments=2)
-        y0, y1 = yband(3.76, 4.00)
-        make_beveled_box(scene, "BrassEdge", -16.5, y0, 16.5, y1, 0.12, 1.26, mat_brass, bevel=0.06, segments=2)
+        y0, y1 = yband(0.0, 0.78)
+        make_beveled_box(scene, "OuterLip",  -16.5, y0, 16.5, y1, 0.12, 1.38, mat_black, bevel=0.14, segments=2)
+        y0, y1 = yband(0.90, 3.06)
+        make_beveled_box(scene, "WoodPlank", -16.5, y0, 16.5, y1, 0.22, 1.85, mat_wood,  bevel=0.20, segments=3)
+        y0, y1 = yband(3.18, 4.00)
+        make_beveled_box(scene, "InnerStep", -16.5, y0, 16.5, y1, 0.14, 1.36, mat_black, bevel=0.14, segments=2)
 
         p_plank = os.path.join(RENDER_TMP, f"cradle_{part}.png")
         scene.render.filepath = p_plank

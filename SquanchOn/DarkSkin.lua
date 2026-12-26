@@ -128,7 +128,7 @@ local fittedFills = setmetatable({}, weak) -- Panel background textures fitted v
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
-local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v3-atlas.tga"
+local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v4-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
@@ -142,13 +142,13 @@ local ESPRESSO_CORNER_FILES = {
 local ESPRESSO_PLAQUE_L = BORDER_MASKS .. "espresso-studio-v2-plaque-left.tga"
 local ESPRESSO_PLAQUE_M = BORDER_MASKS .. "espresso-studio-v2-plaque-mid.tga"
 local ESPRESSO_PLAQUE_R = BORDER_MASKS .. "espresso-studio-v2-plaque-right.tga"
-local ESPRESSO_SLOT_WELL = BORDER_MASKS .. "espresso-studio-v2-slot-well.tga"
+local ESPRESSO_SLOT_WELL = BORDER_MASKS .. "espresso-studio-v4-slot-well.tga"
 local ESPRESSO_SLOT_BEZEL = BORDER_MASKS .. "espresso-studio-v3-slot-bezel.tga"
 Skin.ESPRESSO_ICON_RIM = BORDER_MASKS .. "espresso-studio-v2-icon-rim.tga"
 Skin.ESPRESSO_CRADLE_L = BORDER_MASKS .. "espresso-studio-v2-cradle-end-l.tga"
 Skin.ESPRESSO_CRADLE_R = BORDER_MASKS .. "espresso-studio-v2-cradle-end-r.tga"
-Skin.ESPRESSO_CRADLE_TOP = BORDER_MASKS .. "espresso-studio-v3-cradle-top.tga"
-Skin.ESPRESSO_CRADLE_BOT = BORDER_MASKS .. "espresso-studio-v3-cradle-bot.tga"
+Skin.ESPRESSO_CRADLE_TOP = BORDER_MASKS .. "espresso-studio-v4-cradle-top.tga"
+Skin.ESPRESSO_CRADLE_BOT = BORDER_MASKS .. "espresso-studio-v4-cradle-bot.tga"
 Skin.ESPRESSO_BAR_FILE = "Interface\\AddOns\\" .. addonName .. "\\media\\textures\\bar-espresso.tga"
 Skin.ESPRESSO_MEDIA = {
     ring = BORDER_MASKS .. "espresso-studio-v2-map-ring.tga",
@@ -2502,7 +2502,7 @@ events:SetScript("OnEvent", function(_, event, name)
         -- Untouched settings: the locals above already hold the theme.
         if type(db.theme) == "table" and next(db.theme) then
             if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
-                and (db.theme.paletteVersion or 0) < 7 and ns.Themes and ns.Themes.Apply then
+                and (db.theme.paletteVersion or 0) < 8 and ns.Themes and ns.Themes.Apply then
                 ns.Themes:Apply(db.theme.preset)
             else
                 Skin:ApplyTheme()
