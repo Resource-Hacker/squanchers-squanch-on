@@ -3512,6 +3512,14 @@ local function ensureTraceTooltip()
     Tip.metaStrip = metaStrip
 
     Tip.frame = frame
+    if ns.DarkSkin and ns.DarkSkin.OnTheme and not Tip.themeHooked then
+        Tip.themeHooked = true
+        ns.DarkSkin:OnTheme(function()
+            if Tip.frame and Tip.frame:IsShown() then
+                TraceTip:Anchor()
+            end
+        end)
+    end
     return frame
 end
 
@@ -3573,9 +3581,17 @@ function TraceTip:Anchor(_, _)
             tip:SetFrameStrata("HIGH")
             tip:SetFrameLevel(50)
         end
-        -- Exact QuestDrawer takeover: flush on MinimapPanel's top & left/right edges!
-        tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", 0, 0)
-        tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", 0, 0)
+        -- Match QuestDrawer's exact outer carved-rim alignment against MinimapPanel:
+        -- MinimapPanel's contentFit rim extends 4 units wider per side than compact's
+        -- offset=5 rim, so expand TraceTip outward by `outside` on left/right and
+        -- lift by `seamY` so its bottom beam seats cleanly on MinimapPanel's top beam!
+        local skin = ns.DarkSkin
+        local spec = skin and skin.styles and skin.styles.minimap
+        local outside = spec and (spec.edge * 9 / 13 - spec.edge * 5 / 13) or 4
+        local seamY = (skin and skin.material and skin.material ~= "gear" and skin.RimOuterWidth)
+            and skin:RimOuterWidth("compact") or 0
+        tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", -outside, seamY)
+        tip:SetPoint("BOTTOMRIGHT", mapPanel, "TOPRIGHT", outside, seamY)
         return
     end
     tip:SetWidth(CONST.DEFAULT_MAP_SIZE)
@@ -3613,7 +3629,10 @@ function TraceTip:RefreshContent(now)
     local compName = U.trim(snap.companionName)
     if compName == "" then compName = State.lastCompanionName or "Squancher" end
 
-    local panelW = (ns.MinimapPanel and U.safeNum(ns.MinimapPanel.width)) or CONST.DEFAULT_MAP_SIZE
+    local skin = ns.DarkSkin
+    local spec = skin and skin.styles and skin.styles.minimap
+    local outside = spec and (spec.edge * 9 / 13 - spec.edge * 5 / 13) or 4
+    local panelW = ((ns.MinimapPanel and U.safeNum(ns.MinimapPanel.width)) or CONST.DEFAULT_MAP_SIZE) + outside * 2
     local innerW = math.max(120, panelW - 8)
 
     local promptRaw = U.cleanLine(act.prompt)

@@ -11,7 +11,7 @@ Skin.borderAlpha = BORDER_ALPHA
 Skin.innerBorderColor = {0.85, 0.66, 0.38, 1}
 local PANEL_R, PANEL_G, PANEL_B, PANEL_ALPHA = 0.054901964962482, 0.054901964962482, 0.054901964962482, 0.66216158866882
 local FACE_BRIGHTNESS = 1
-local MATERIAL = "gear" -- "gear" (Squanch-On Classic default), "wood" (Carved Wood), "burgundy" (Dark Burgundy Wood), "iron" (Forged Iron), "ranger" (Green Leather & Bronze)
+local MATERIAL = "gear" -- "gear" (Squanch-On Classic default), "wood" (Carved Wood), "espresso" (Espresso Walnut & Brass), "iron" (Forged Iron), "ranger" (Green Leather & Bronze)
 local PANEL_GRAIN = false
 local ACCENT_R, ACCENT_G, ACCENT_B = 0.90, 0.684, 0.378
 local USE_ACCENT = false
@@ -73,7 +73,8 @@ local function themeColor(key)
 end
 local function loadTheme()
     local mat = Skin:Theme("material")
-    if mat ~= "wood" and mat ~= "burgundy" and mat ~= "iron" and mat ~= "ranger" then mat = "gear" end
+    if mat == "burgundy" then mat = "espresso" end
+    if mat ~= "wood" and mat ~= "espresso" and mat ~= "iron" and mat ~= "ranger" then mat = "gear" end
     MATERIAL = mat
     Skin.material = MATERIAL
     PANEL_GRAIN = Skin:Theme("panelGrain") == true
@@ -113,7 +114,7 @@ local rawSlotBorders = setmetatable({}, weak) -- RawSlotBorder frames for live m
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
-local BURGUNDY_ATLAS_FILE = BORDER_MASKS .. "burgundy-border-atlas.tga"
+local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-border-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
@@ -255,7 +256,8 @@ end
 local atlasFile, atlasLeft, atlasTop, atlasDX, atlasDY
 local CUSTOM_ATLASES = {
     wood = WOOD_ATLAS_FILE,
-    burgundy = BURGUNDY_ATLAS_FILE,
+    espresso = ESPRESSO_ATLAS_FILE,
+    burgundy = ESPRESSO_ATLAS_FILE,
     iron = IRON_ATLAS_FILE,
     ranger = RANGER_ATLAS_FILE,
 }
@@ -360,7 +362,7 @@ local function layoutBorderEdges(border)
         tl:Hide()
         bl:Hide()
         local rimW = size * (custom and 5.85 or 4.5) / 13
-        local bridgeX = size * 9 / 13 - rimW - 0.6
+        local bridgeX = size * 5 / 13 - rimW - 0.6
         if border.TopEdge then
             border.TopEdge:ClearAllPoints()
             border.TopEdge:SetHeight(thick)
@@ -2179,7 +2181,7 @@ events:SetScript("OnEvent", function(_, event, name)
         -- Untouched settings: the locals above already hold the theme.
         if type(db.theme) == "table" and next(db.theme) then
             if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
-                and (db.theme.paletteVersion or 0) < 2 and ns.Themes and ns.Themes.Apply then
+                and (db.theme.paletteVersion or 0) < 3 and ns.Themes and ns.Themes.Apply then
                 ns.Themes:Apply(db.theme.preset)
             else
                 Skin:ApplyTheme()
