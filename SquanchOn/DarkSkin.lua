@@ -124,32 +124,34 @@ local gearMasks = setmetatable({}, weak)      -- mask -> native mask texture pat
 local rawSlotBorders = setmetatable({}, weak) -- RawSlotBorder frames for live material layout updates
 local slotWellTextures = setmetatable({}, weak) -- Empty slot well textures swapped to 3D anodized socket on espresso
 local styledTitlePlates = setmetatable({}, weak) -- Floating title plates upgraded to 3D diamond brass plaques on espresso
+local fittedFills = setmetatable({}, weak) -- Panel background textures fitted via FitPanelBackground
 local appliedRimAlpha = BORDER_ALPHA          -- rim opacity last written to frames
 local BORDER_MASKS = "Interface\\AddOns\\" .. addonName .. "\\media\\borders\\"
 local WOOD_ATLAS_FILE = BORDER_MASKS .. "wood-border-atlas.tga"
-local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v1-atlas.tga"
+local ESPRESSO_ATLAS_FILE = BORDER_MASKS .. "espresso-studio-v2-atlas.tga"
 local IRON_ATLAS_FILE = BORDER_MASKS .. "iron-border-atlas.tga"
 local RANGER_ATLAS_FILE = BORDER_MASKS .. "ranger-border-atlas.tga"
 local WOOD_PANEL_FILE = BORDER_MASKS .. "wood-panel-grain.tga"
-local ESPRESSO_PANEL_FILE = BORDER_MASKS .. "espresso-studio-v1-panel.tga"
+local ESPRESSO_PANEL_FILE = BORDER_MASKS .. "espresso-studio-v2-panel.tga"
 local ESPRESSO_CORNER_FILES = {
-    TL = BORDER_MASKS .. "espresso-studio-v1-corner-tl.tga",
-    TR = BORDER_MASKS .. "espresso-studio-v1-corner-tr.tga",
-    BL = BORDER_MASKS .. "espresso-studio-v1-corner-bl.tga",
-    BR = BORDER_MASKS .. "espresso-studio-v1-corner-br.tga",
+    TL = BORDER_MASKS .. "espresso-studio-v2-corner-tl.tga",
+    TR = BORDER_MASKS .. "espresso-studio-v2-corner-tr.tga",
+    BL = BORDER_MASKS .. "espresso-studio-v2-corner-bl.tga",
+    BR = BORDER_MASKS .. "espresso-studio-v2-corner-br.tga",
 }
-local ESPRESSO_PLAQUE_L = BORDER_MASKS .. "espresso-studio-v1-plaque-left.tga"
-local ESPRESSO_PLAQUE_M = BORDER_MASKS .. "espresso-studio-v1-plaque-mid.tga"
-local ESPRESSO_PLAQUE_R = BORDER_MASKS .. "espresso-studio-v1-plaque-right.tga"
-local ESPRESSO_SLOT_WELL = BORDER_MASKS .. "espresso-studio-v1-slot-well.tga"
-local ESPRESSO_SLOT_BEZEL = BORDER_MASKS .. "espresso-studio-v1-slot-bezel.tga"
-Skin.ESPRESSO_ICON_RIM = BORDER_MASKS .. "espresso-studio-v1-icon-rim.tga"
-Skin.ESPRESSO_CRADLE_L = BORDER_MASKS .. "espresso-studio-v1-cradle-end-l.tga"
-Skin.ESPRESSO_CRADLE_R = BORDER_MASKS .. "espresso-studio-v1-cradle-end-r.tga"
+local ESPRESSO_PLAQUE_L = BORDER_MASKS .. "espresso-studio-v2-plaque-left.tga"
+local ESPRESSO_PLAQUE_M = BORDER_MASKS .. "espresso-studio-v2-plaque-mid.tga"
+local ESPRESSO_PLAQUE_R = BORDER_MASKS .. "espresso-studio-v2-plaque-right.tga"
+local ESPRESSO_SLOT_WELL = BORDER_MASKS .. "espresso-studio-v2-slot-well.tga"
+local ESPRESSO_SLOT_BEZEL = BORDER_MASKS .. "espresso-studio-v2-slot-bezel.tga"
+Skin.ESPRESSO_ICON_RIM = BORDER_MASKS .. "espresso-studio-v2-icon-rim.tga"
+Skin.ESPRESSO_CRADLE_L = BORDER_MASKS .. "espresso-studio-v2-cradle-end-l.tga"
+Skin.ESPRESSO_CRADLE_R = BORDER_MASKS .. "espresso-studio-v2-cradle-end-r.tga"
+Skin.ESPRESSO_CRADLE_RAIL = BORDER_MASKS .. "espresso-studio-v2-cradle-rail.tga"
 Skin.ESPRESSO_BAR_FILE = "Interface\\AddOns\\" .. addonName .. "\\media\\textures\\bar-espresso.tga"
 Skin.ESPRESSO_MEDIA = {
-    ring = BORDER_MASKS .. "espresso-studio-v1-map-ring.tga",
-    crumb = BORDER_MASKS .. "espresso-studio-v1-crumb.tga",
+    ring = BORDER_MASKS .. "espresso-studio-v2-map-ring.tga",
+    crumb = BORDER_MASKS .. "espresso-studio-v2-crumb.tga",
     compass = BORDER_MASKS .. "espresso-studio-v1-icon-compass.tga",
     map = BORDER_MASKS .. "espresso-studio-v1-icon-map.tga",
     lock = BORDER_MASKS .. "espresso-studio-v1-icon-lock.tga",
@@ -229,23 +231,49 @@ local function mouseTransparent(frame)
     frame.ignoreInLayout = true
 end
 
+local ESPRESSO_STYLE_EDGE = {
+    dialog = 21,
+    minimap = 21,
+    compact = 19,
+    tooltip = 19,
+    unit = 16,
+}
+local function effectiveSpec(styleName, spec)
+    spec = spec or styles[styleName or "compact"] or styles.compact
+    if MATERIAL ~= "espresso" then return spec end
+    local e = ESPRESSO_STYLE_EDGE[styleName]
+    if not e or spec.paintFit then return spec end
+    -- Scale architectural walnut/black rim outward while locking the exact 9/13 inner fill boundary.
+    local offset
+    if spec.contentFit then
+        offset = e * 9 / 13
+    else
+        local baseInner = spec.offset - spec.edge * 9 / 13
+        offset = e * 9 / 13 + baseInner
+    end
+    return { edge = e, offset = offset, contentFit = spec.contentFit, paintFit = spec.paintFit }
+end
+
 -- Fit the visible native gold rather than the atlas's shadow margins.
 function Skin:FitPanelBorder(border, frame, spec)
-    local offset = spec.offset
-    if spec.paintFit then offset = spec.edge * 6 / 13
-    elseif spec.contentFit then offset = spec.edge * 9 / 13 end
+    local eff = effectiveSpec(border and border.styleName, spec)
+    local offset = eff.offset
+    if eff.paintFit then offset = eff.edge * 6 / 13
+    elseif eff.contentFit then offset = eff.edge * 9 / 13 end
     border:ClearAllPoints()
     border:SetPoint("TOPLEFT", frame, "TOPLEFT", -offset, offset)
     border:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", offset, -offset)
+    return eff.edge
 end
 
 -- Solid painted rim width extending outside a host frame for the active material.
 -- Native gear stays 4.5 (contentFit) / 0.5 (compact/dialog); carved custom
--- materials (solid 3.15..9.0) extend 5.85 / 1.85 so adjacent docked drawers can
--- meet flush without smashing their borders or corners together.
+-- materials expand outward (espresso to substantial Kit-Sheet beam width) so
+-- adjacent docked drawers meet flush without smashing their borders or corners.
 function Skin:RimOuterWidth(style)
-    local spec = styles[style or "compact"] or styles.compact
-    local edgeOuter = MATERIAL == "gear" and 4.5 or 3.15
+    local name = style or "compact"
+    local spec = effectiveSpec(name, styles[name] or styles.compact)
+    local edgeOuter = MATERIAL == "gear" and 4.5 or (MATERIAL == "espresso" and 2.85 or 3.15)
     if spec.paintFit then return spec.edge * (6 - edgeOuter) / 13
     elseif spec.contentFit then return spec.edge * (9 - edgeOuter) / 13 end
     return math.max(0, spec.offset - spec.edge * edgeOuter / 13)
@@ -292,6 +320,7 @@ function Skin:VisitLayoutBorders(frame, visit)
 end
 
 function Skin:FitPanelBackground(texture, border)
+    fittedFills[texture] = border
     local parentScale = texture:GetParent():GetEffectiveScale()
     -- The fill and every corner/edge share the exact nine-unit inner boundary.
     -- Independent ceil rounding opens a subpixel seam against the corner pieces.
@@ -375,11 +404,11 @@ local function applyMaskTexture(mask, nativePath)
 end
 
 local CORNER_HARDWARE_SIZE = {
-    dialog = 21,
-    minimap = 21,
-    compact = 18,
-    unit = 16,
-    tooltip = 17,
+    dialog = 35,
+    minimap = 35,
+    compact = 30,
+    unit = 20,
+    tooltip = 28,
 }
 local CORNER_HARDWARE_ANCHORS = {
     { key = "TL", point = "TOPLEFT",     sx =  1, sy = -1 },
@@ -410,10 +439,14 @@ local function updateCornerHardware(border)
         end
         border.espressoCorners = corners
     end
-    local inset = math.max(0, 3.15 - sz * 0.125)
+    local cSize = border.cornerSize or 13
+    local beamOuter = cSize * 2.85 / 13
+    local inset = beamOuter - sz * 0.09 - 1.5
     for _, spec in ipairs(CORNER_HARDWARE_ANCHORS) do
         local tex = corners[spec.key]
-        if border.omitLeft and (spec.key == "TL" or spec.key == "BL") then
+        local hideLeft = border.omitLeft and (spec.key == "TL" or spec.key == "BL")
+        local hideRight = border.omitRightCorners and (spec.key == "TR" or spec.key == "BR")
+        if hideLeft or hideRight then
             tex:Hide()
         else
             tex:ClearAllPoints()
@@ -467,7 +500,7 @@ local function layoutBorderEdges(border)
         if border.LeftEdge then border.LeftEdge:Hide() end
         tl:Hide()
         bl:Hide()
-        local rimW = size * (custom and 5.85 or 4.5) / 13
+        local rimW = size * (MATERIAL == "espresso" and 6.15 or (custom and 5.85 or 4.5)) / 13
         local bridgeX = size * 5 / 13 - rimW - 0.6
         if border.TopEdge then
             border.TopEdge:ClearAllPoints()
@@ -486,6 +519,24 @@ local function layoutBorderEdges(border)
 end
 function Skin:RefreshBorderEdges(border) layoutBorderEdges(border) end
 
+local function resizeBorderCorners(border, size)
+    if not (border and size) or border.isChatTab then return end
+    border.cornerSize = size
+    for _, name in ipairs({"TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner"}) do
+        local cap = border[name]
+        if cap then
+            cap:SetSize(size, size)
+            local strip = cap.bandStrip
+            if strip then
+                strip:ClearAllPoints()
+                strip:SetPoint(cap.anchor, cap, cap.anchor, (cap.left and 1 or -1) * size * 2 / 13,
+                    (cap.top and -1 or 1) * size * 2 / 13)
+                strip:SetSize(size * 11 / 13, size * 11 / 13)
+            end
+        end
+    end
+end
+
 local CORNER_KEYS = { TopLeftCorner = "TL", TopRightCorner = "TR", BottomLeftCorner = "BL", BottomRightCorner = "BR" }
 local function gearBorder(border, size)
     border.cornerSize = size
@@ -497,6 +548,7 @@ local function gearBorder(border, size)
         cap:SetPoint(anchor, border, anchor)
         local top = anchor:find("TOP") ~= nil
         local left = anchor:find("LEFT") ~= nil
+        cap.anchor, cap.left, cap.top = anchor, left, top
         local function drawBand(span)
             local yStart,yEnd,xStart,xEnd=span[1]/2,span[2]/2,span[3]/2,span[4]/2
             local strip=cap:CreateTexture(nil,"BORDER")
@@ -506,6 +558,7 @@ local function gearBorder(border, size)
             strip:SetPoint(anchor,cap,anchor,(left and 1 or -1)*size*xStart/13,
                 (top and -1 or 1)*size*yStart/13)
             strip:SetSize(size*(xEnd-xStart)/13,size*(yEnd-yStart)/13)
+            cap.bandStrip = strip
         end
         -- One texture per corner (owner, 2026-11-12): every texture costs the
         -- game time at each combat start and end, and the measured row bands
@@ -900,8 +953,9 @@ function Skin:Panel(frame, style, fillAlpha)
     border:SetRoundLayoutToNearestPixel(true)
     border.clip = parent ~= frame and parent or nil
     border.styleName = style
-    self:FitPanelBorder(border, frame, spec)
-    gearBorder(border, spec.edge)
+    border.hostFrame = frame
+    local effEdge = self:FitPanelBorder(border, frame, spec)
+    gearBorder(border, effEdge or spec.edge)
     updateCornerHardware(border)
     border.baseAlpha = BORDER_ALPHA
     -- Source M33 black textures use ADD: black contributes no filled pixels.
@@ -1317,7 +1371,8 @@ local function fitTitlePlate(plate)
     plate:SetSize(math.max(minW, math.ceil(width) + TITLE_PAD * 2), h)
     -- The dialog rim's gold ends this far inside the window (FitPanelBorder).
     local inner = styles.dialog.edge * 9 / 13 - styles.dialog.offset
-    local yLift = MATERIAL == "espresso" and 1.5 or 0
+    -- On Espresso, seat the 3D diamond plaque directly centered on the thick top walnut beam.
+    local yLift = MATERIAL == "espresso" and -3.0 or 0
     plate:ClearAllPoints()
     plate:SetPoint("BOTTOM", owner, "TOP", 0, -inner * scale / ui + yLift)
     local rim = Skin.byFrame[owner] and Skin.byFrame[owner].dialog
@@ -2280,7 +2335,18 @@ local function applyRimAlpha()
     for border in pairs(controlBorders) do update(border) end
 end
 local function refreshBorderGeometry()
-    for _, border in ipairs(Skin.panels) do layoutBorderEdges(border) end
+    for _, border in ipairs(Skin.panels) do
+        if border.hostFrame and border.styleName and not border.isChatTab then
+            local effEdge = Skin:FitPanelBorder(border, border.hostFrame, styles[border.styleName])
+            if effEdge and border.cornerSize ~= effEdge then
+                resizeBorderCorners(border, effEdge)
+            end
+        end
+        layoutBorderEdges(border)
+    end
+    for tex, border in pairs(fittedFills) do
+        if border and border.cornerSize then Skin:FitPanelBackground(tex, border) end
+    end
     for border in pairs(rawSlotBorders) do layoutRawSlotViews(border, true) end
     for tex in pairs(slotWellTextures) do applySlotWell(tex) end
     for plate in pairs(styledTitlePlates) do updateTitlePlateArt(plate) end
@@ -2398,7 +2464,7 @@ events:SetScript("OnEvent", function(_, event, name)
         -- Untouched settings: the locals above already hold the theme.
         if type(db.theme) == "table" and next(db.theme) then
             if type(db.theme.preset) == "string" and db.theme.preset ~= "classic"
-                and (db.theme.paletteVersion or 0) < 5 and ns.Themes and ns.Themes.Apply then
+                and (db.theme.paletteVersion or 0) < 6 and ns.Themes and ns.Themes.Apply then
                 ns.Themes:Apply(db.theme.preset)
             else
                 Skin:ApplyTheme()

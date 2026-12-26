@@ -12,16 +12,27 @@ local STATE_TEXTURES = { "GetPushedTexture", "GetCheckedTexture", "GetHighlightT
 local ART_METHODS = { "SetNormalAtlas", "SetNormalTexture", "SetPushedAtlas", "SetPushedTexture", "SetCheckedAtlas",
     "SetCheckedTexture", "SetHighlightAtlas", "SetHighlightTexture", "UpdateButtonArt", "UpdateTextures" }
 
+local function hasSlottedIcon(state)
+    local icon = state and state.icon
+    if not icon then return false end
+    if icon.IsShown and not icon:IsShown() then return false end
+    local tex = icon.GetTexture and icon:GetTexture()
+    return tex ~= nil and tex ~= ""
+end
+
 local function paintIconRim(state)
     if not (state and state.iconRim and state.icon) then return end
     state.iconRim:ClearAllPoints()
     if Skin.material == "espresso" and Skin.ESPRESSO_ICON_RIM then
+        -- Kit Sheet #4: empty slots stay pure deep matte-black anodized sockets;
+        -- slotted spells wear the machined satin antique-brass square bezel.
         state.iconRim:SetTexture(Skin.ESPRESSO_ICON_RIM)
         state.iconRim:SetTexCoord(0, 1, 0, 1)
         state.iconRim:SetPoint("TOPLEFT", state.icon, "TOPLEFT", -1, 1)
         state.iconRim:SetPoint("BOTTOMRIGHT", state.icon, "BOTTOMRIGHT", 1, -1)
         state.iconRim:SetDesaturated(false)
         state.iconRim:SetVertexColor(1, 1, 1, 0.96)
+        state.iconRim:SetShown(hasSlottedIcon(state))
     else
         state.iconRim:SetTexture([[Interface\Buttons\UI-Quickslot2]])
         state.iconRim:SetTexCoord(0, 1, 0, 1)
@@ -29,6 +40,7 @@ local function paintIconRim(state)
         state.iconRim:SetPoint("CENTER", state.icon, "CENTER", 0, -state.icon:GetHeight() / 37)
         state.iconRim:SetDesaturated(true)
         state.iconRim:SetVertexColor(unpack(Skin.innerBorderColor))
+        state.iconRim:Show()
     end
 end
 
@@ -120,6 +132,9 @@ local function refresh(button, mode)
     -- Each rim owns one chat-matched fill with independent baseline fading.
     state.backdrop:Hide()
     if artDue then stateArt(button, state, width, height) end
+    if state.iconRim and Skin.material == "espresso" then
+        state.iconRim:SetShown(hasSlottedIcon(state))
+    end
     -- The native empty placeholder is opaque artwork, not a bag icon.
     -- Keep real bags/backpack visible as native texture updates arrive.
     if state.kind == "bag" and state.icon and button.IsBackpack and button.HasBagEquipped then

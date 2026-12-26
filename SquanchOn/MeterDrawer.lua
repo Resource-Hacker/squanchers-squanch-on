@@ -604,6 +604,16 @@ local function playMotion(self)
     C_Timer.After(total + .1, function() finishMotion(state) end)
 end
 
+local function syncMinimapSeamCorners(meterOpen)
+    local skin = ns.DarkSkin
+    local panel = Meter.panel
+    local mb = skin and panel and skin.byFrame and skin.byFrame[panel] and skin.byFrame[panel].minimap
+    if mb then
+        mb.omitRightCorners = meterOpen and true or false
+        if skin.RefreshBorderEdges then skin:RefreshBorderEdges(mb) end
+    end
+end
+
 -- Open, close --------------------------------------------------------------
 local METER_EVENTS = { 'DAMAGE_METER_COMBAT_SESSION_UPDATED', 'DAMAGE_METER_CURRENT_SESSION_UPDATED', 'DAMAGE_METER_RESET' }
 -- auto: opened or closed by combat; the saved state follows only the handle.
@@ -611,6 +621,7 @@ function Meter:Open(auto)
     if not self.frame or self.open or not self:Settings().enabled then return end
     self.open, self.autoOpened = true, auto and true or nil
     if not auto then self:Settings().open = true end
+    syncMinimapSeamCorners(true)
     self:Layout()
     self.frame:Show()
     for _, event in ipairs(METER_EVENTS) do pcall(self.frame.RegisterEvent, self.frame, event) end
@@ -626,6 +637,7 @@ function Meter:Close(auto)
     if not self.frame or not self.open then return end
     self.open, self.autoOpened = false, nil
     if not auto then self:Settings().open = false end
+    syncMinimapSeamCorners(false)
     self.frame:UnregisterAllEvents()
     self.frame:Hide()
     self.sources = nil
@@ -690,10 +702,14 @@ function Meter:Initialize()
     -- A child of the drawer, so it shows, hides and fades in with it.
     local modeBox = headerButton(frame, 8, skin.headerTextColor, 150)
     modeBox:SetSize(PLATE_W, PLATE_H)
-    -- Centred on the top rim, nudged clear of carved beams so it never clips the column header.
+    -- Centred on the top rim: on Espresso, seat the 3D diamond plaque directly
+    -- across the thick top walnut beam (Kit Sheet #2); on timber themes, nudge clear.
     local function placeModeBox()
         modeBox:ClearAllPoints()
-        modeBox:SetPoint('BOTTOM', frame, 'TOP', 0, (skin.material and skin.material ~= 'gear') and 3.5 or 0)
+        local yOff = 0
+        if skin.material == 'espresso' then yOff = -1.5
+        elseif skin.material and skin.material ~= 'gear' then yOff = 3.5 end
+        modeBox:SetPoint('BOTTOM', frame, 'TOP', 0, yOff)
     end
     placeModeBox()
     modeBox:SetFrameLevel(self.border:GetFrameLevel() + 2)

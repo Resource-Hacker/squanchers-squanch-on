@@ -198,63 +198,73 @@ function Bars:LayoutActionBar(frame, config)
     self.layingOut = false
 end
 
-local function attachEspressoCradle(holder, padX, padY, capScale)
+local refreshHeaderTileVisual
+
+local function attachEspressoCradle(holder, padX, padY, capScale, sides, maxCapW)
     local skin = ns.DarkSkin
     if not (holder and skin) then return nil end
+    sides = sides or "both"
     local cradle = CreateFrame("Frame", nil, holder)
     cradle:EnableMouse(false); cradle.ignoreInLayout = true
     cradle:SetFrameLevel(math.max(0, holder:GetFrameLevel()))
-    cradle:SetPoint("TOPLEFT", holder, "TOPLEFT", -(padX or 5), padY or 4)
-    cradle:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", padX or 5, -(padY or 4))
+    cradle:SetPoint("TOPLEFT", holder, "TOPLEFT", -(padX or 4), padY or 5)
+    cradle:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", padX or 4, -(padY or 5))
 
-    local bg = cradle:CreateTexture(nil, "BACKGROUND", nil, -6)
-    bg:SetAllPoints(cradle)
-    bg:SetColorTexture(0.045, 0.035, 0.028, 0.92)
+    -- 3D Blender-rendered dark smoked espresso walnut + matte-black anodized bar rail
+    local rail = cradle:CreateTexture(nil, "BACKGROUND", nil, -6)
+    rail:SetAllPoints(cradle)
+    if skin.ESPRESSO_CRADLE_RAIL then
+        rail:SetTexture(skin.ESPRESSO_CRADLE_RAIL)
+        rail:SetTexCoord(0, 1, 0, 1)
+        rail:SetVertexColor(1, 1, 1, 0.98)
+    else
+        rail:SetColorTexture(0.055, 0.044, 0.036, 0.95)
+    end
 
-    -- Subtle dark smoked walnut top/bottom rails + anodized inner hairline
-    local topRail = cradle:CreateTexture(nil, "BACKGROUND", nil, -5)
-    topRail:SetPoint("TOPLEFT", cradle, "TOPLEFT", 1, -1)
-    topRail:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", -1, -1)
-    topRail:SetHeight(3)
-    topRail:SetColorTexture(0.24, 0.15, 0.095, 0.95)
+    -- Subtle inner seam accent where paired clusters face each other (no colliding middle endcap!)
+    if sides == "left" or sides == "right" then
+        local seam = cradle:CreateTexture(nil, "BACKGROUND", nil, -4)
+        seam:SetWidth(2)
+        if sides == "left" then
+            seam:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", 0, -2)
+            seam:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", 0, 2)
+        else
+            seam:SetPoint("TOPLEFT", cradle, "TOPLEFT", 0, -2)
+            seam:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 0, 2)
+        end
+        seam:SetColorTexture(0.14, 0.13, 0.12, 0.96)
+    end
 
-    local botRail = cradle:CreateTexture(nil, "BACKGROUND", nil, -5)
-    botRail:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 1, 1)
-    botRail:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", -1, 1)
-    botRail:SetHeight(3)
-    botRail:SetColorTexture(0.18, 0.11, 0.072, 0.95)
-
-    local topPin = cradle:CreateTexture(nil, "BACKGROUND", nil, -4)
-    topPin:SetPoint("TOPLEFT", cradle, "TOPLEFT", 2, -4)
-    topPin:SetPoint("TOPRIGHT", cradle, "TOPRIGHT", -2, -4)
-    topPin:SetHeight(1)
-    topPin:SetColorTexture(0.68, 0.52, 0.24, 0.58)
-
-    local botPin = cradle:CreateTexture(nil, "BACKGROUND", nil, -4)
-    botPin:SetPoint("BOTTOMLEFT", cradle, "BOTTOMLEFT", 2, 4)
-    botPin:SetPoint("BOTTOMRIGHT", cradle, "BOTTOMRIGHT", -2, 4)
-    botPin:SetHeight(1)
-    botPin:SetColorTexture(0.56, 0.42, 0.19, 0.48)
-
-    -- 3D cast antique-brass vertical endcap brackets clamping left & right ends
-    local capL = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
-    capL:SetTexture(skin.ESPRESSO_CRADLE_L)
-    capL:SetSnapToPixelGrid(false); capL:SetTexelSnappingBias(0)
-    local capR = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
-    capR:SetTexture(skin.ESPRESSO_CRADLE_R)
-    capR:SetSnapToPixelGrid(false); capR:SetTexelSnappingBias(0)
+    -- Velvety satin cast antique-brass vertical endcap brackets on outer side(s) only
+    local capL, capR
+    if sides == "both" or sides == "left" then
+        capL = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
+        capL:SetTexture(skin.ESPRESSO_CRADLE_L)
+        capL:SetSnapToPixelGrid(false); capL:SetTexelSnappingBias(0)
+        capL:SetVertexColor(1, 1, 1, 1)
+    end
+    if sides == "both" or sides == "right" then
+        capR = cradle:CreateTexture(nil, "OVERLAY", nil, 3)
+        capR:SetTexture(skin.ESPRESSO_CRADLE_R)
+        capR:SetSnapToPixelGrid(false); capR:SetTexelSnappingBias(0)
+        capR:SetVertexColor(1, 1, 1, 1)
+    end
 
     local function syncCapSize()
         local h = cradle:GetHeight() or 40
-        local cw = math.max(9, math.min(24, h * (capScale or 0.46)))
-        local ch = h + 8
-        local over = math.floor(cw * 0.48)
-        capL:ClearAllPoints()
-        capL:SetSize(cw, ch)
-        capL:SetPoint("LEFT", cradle, "LEFT", -over, 0)
-        capR:ClearAllPoints()
-        capR:SetSize(cw, ch)
-        capR:SetPoint("RIGHT", cradle, "RIGHT", over, 0)
+        local cw = math.max(8, math.min(maxCapW or 18, h * (capScale or 0.36)))
+        local ch = h + 6
+        local over = math.floor(cw * 0.42)
+        if capL then
+            capL:ClearAllPoints()
+            capL:SetSize(cw, ch)
+            capL:SetPoint("LEFT", cradle, "LEFT", -over, 0)
+        end
+        if capR then
+            capR:ClearAllPoints()
+            capR:SetSize(cw, ch)
+            capR:SetPoint("RIGHT", cradle, "RIGHT", over, 0)
+        end
     end
     cradle:HookScript("OnSizeChanged", syncCapSize)
     syncCapSize()
@@ -267,8 +277,12 @@ function Bars:GroupBorders()
     self.groupsReady = true
     self.borderGroups = {}
     self.espressoCradles = {}
-    for _, pair in ipairs({{MainActionBar, MultiBarBottomRight}, {MultiBarRight, MultiBarLeft}}) do
-        local top, bottom = pair[1], pair[2]
+    local clusterSpecs = {
+        { pair = {MainActionBar, MultiBarBottomRight}, sides = "left" },
+        { pair = {MultiBarRight, MultiBarLeft},        sides = "right" },
+    }
+    for _, spec in ipairs(clusterSpecs) do
+        local top, bottom = spec.pair[1], spec.pair[2]
         local holder = CreateFrame("Frame", nil, UIParent)
         holder:EnableMouse(false); holder.ignoreInLayout = true
         holder:SetFrameStrata("MEDIUM"); holder:SetFrameLevel(1)
@@ -276,7 +290,8 @@ function Bars:GroupBorders()
         holder:SetPoint("BOTTOMRIGHT", bottom, "BOTTOMRIGHT")
         holder:SetAlpha(top:GetAlpha())
         -- Each cell carries the exact equipment-slot rim. Keep this transparent
-        -- group holder for the layout editor on Classic; Espresso mounts a 3D cradle.
+        -- group holder for the layout editor on Classic; Espresso mounts a 3D cradle
+        -- with outer left/right cast-brass endcaps (zero middle collision).
         hooksecurefunc(top, "SetAlpha", function(_, alpha) holder:SetAlpha(alpha) end)
         local function visibility() holder:SetShown(top:IsVisible() and bottom:IsVisible()) end
         top:HookScript("OnShow", visibility); top:HookScript("OnHide", visibility)
@@ -284,28 +299,31 @@ function Bars:GroupBorders()
         visibility()
         holder.layoutBoundsBars = { top, bottom }
         self.borderGroups[#self.borderGroups + 1] = holder
-        local cradle = attachEspressoCradle(holder, 5, 4, 0.44)
+        local cradle = attachEspressoCradle(holder, 3, 5, 0.34, spec.sides, 17)
         if cradle then self.espressoCradles[#self.espressoCradles + 1] = cradle end
     end
-    -- Neat miniature Espresso cradle for PetActionBar so it sits grounded instead of floating
+    -- Sleek low-profile Espresso cradle for PetActionBar
     if PetActionBar then
         local petHolder = CreateFrame("Frame", nil, UIParent)
         petHolder:EnableMouse(false); petHolder.ignoreInLayout = true
         petHolder:SetFrameStrata("MEDIUM"); petHolder:SetFrameLevel(1)
         petHolder:SetPoint("TOPLEFT", PetActionBar, "TOPLEFT")
         petHolder:SetPoint("BOTTOMRIGHT", PetActionBar, "BOTTOMRIGHT")
-        petHolder:SetAlpha(PetActionBar:GetAlpha())
-        hooksecurefunc(PetActionBar, "SetAlpha", function(_, alpha) petHolder:SetAlpha(alpha) end)
+        petHolder:SetAlpha(math.max(0.82, PetActionBar:GetAlpha()))
+        hooksecurefunc(PetActionBar, "SetAlpha", function(_, alpha) petHolder:SetAlpha(math.max(alpha, alpha > 0.05 and 0.78 or 0)) end)
         local function petVis() petHolder:SetShown(PetActionBar:IsVisible()) end
         PetActionBar:HookScript("OnShow", petVis); PetActionBar:HookScript("OnHide", petVis)
         petVis()
-        local petCradle = attachEspressoCradle(petHolder, 4, 3, 0.50)
+        local petCradle = attachEspressoCradle(petHolder, 3, 3, 0.34, "both", 11)
         if petCradle then self.espressoCradles[#self.espressoCradles + 1] = petCradle end
     end
     if ns.DarkSkin and ns.DarkSkin.OnTheme then
         ns.DarkSkin:OnTheme(function()
             local show = ns.DarkSkin.material == "espresso"
             for _, c in ipairs(Bars.espressoCradles or {}) do c:SetShown(show) end
+            for _, btn in ipairs(Bars.headerTileButtons or {}) do
+                refreshHeaderTileVisual(btn)
+            end
         end)
     end
 end
@@ -392,7 +410,7 @@ local function hideNativeHeaderArt(button, isFriends)
     end
 end
 
-local function refreshHeaderTileVisual(button)
+refreshHeaderTileVisual = function(button)
     local icon = button and button.sqTileIcon
     if not icon then return end
     local enabled = (not button.IsEnabled) or button:IsEnabled()
@@ -402,8 +420,14 @@ local function refreshHeaderTileVisual(button)
         button.sqAlphaGuard = nil
     end
     if enabled then
-        if icon.SetDesaturated then icon:SetDesaturated(false) end
-        icon:SetVertexColor(1, 1, 1, 1)
+        if ns.DarkSkin and ns.DarkSkin.material == "espresso" then
+            -- Calm velvety antique-brass monochrome chat header micro icons (HUD Concept match)
+            if icon.SetDesaturated then icon:SetDesaturated(true) end
+            icon:SetVertexColor(0.84, 0.68, 0.42, 0.94)
+        else
+            if icon.SetDesaturated then icon:SetDesaturated(false) end
+            icon:SetVertexColor(1, 1, 1, 1)
+        end
     else
         if icon.SetDesaturated then icon:SetDesaturated(true) end
         icon:SetVertexColor(0.58, 0.56, 0.54, 0.36)
@@ -418,6 +442,8 @@ local function ensureHeaderTile(button, skin)
     local isFriends = (button == QuickJoinToastButton)
 
     if not button.sqHeaderTile then
+        Bars.headerTileButtons = Bars.headerTileButtons or {}
+        Bars.headerTileButtons[#Bars.headerTileButtons + 1] = button
         local tile = CreateFrame("Frame", nil, button)
         tile:EnableMouse(false)
         tile:SetPoint("CENTER", button, "CENTER", 0, 0)
