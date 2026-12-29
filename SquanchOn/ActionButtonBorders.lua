@@ -23,7 +23,7 @@ end
 local function paintIconRim(state)
     if not (state and state.iconRim and state.icon) then return end
     state.iconRim:ClearAllPoints()
-    if Skin.material == "espresso" and Skin.ESPRESSO_ICON_RIM then
+    if Skin.isStudio and Skin.ESPRESSO_ICON_RIM then
         -- v6: crisp matte-black inner frame directly around slotted icons
         -- (keeps unmistakable black surround inside the dark Espresso wood grid!).
         state.iconRim:SetTexture(Skin.ESPRESSO_ICON_RIM)
@@ -51,7 +51,7 @@ local function geometry(button, state)
     if state.icon then
         state.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         state.icon:ClearAllPoints()
-        if Skin.material == "espresso" and (state.kind == "action" or state.kind == "pet") then
+        if Skin.isStudio and (state.kind == "action" or state.kind == "pet") then
             -- v6 Espresso: seat every action & pet icon tightly inside the 55x55
             -- matte-black inner collar (r=17.46) with dark Espresso wood between buttons!
             local pixel = PixelUtil.GetPixelToUIUnitFactor() / button:GetEffectiveScale()
@@ -152,7 +152,7 @@ local function refresh(button, mode)
     -- Each rim owns one chat-matched fill with independent baseline fading.
     state.backdrop:Hide()
     if artDue then stateArt(button, state, width, height) end
-    if state.iconRim and Skin.material == "espresso" then
+    if state.iconRim and Skin.isStudio then
         state.iconRim:SetShown(hasSlottedIcon(state))
     end
     -- The native empty placeholder is opaque artwork, not a bag icon.

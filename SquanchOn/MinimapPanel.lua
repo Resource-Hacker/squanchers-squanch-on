@@ -120,7 +120,7 @@ function Panel:LayoutStack()
     if ns.LayoutTargets then
         local skin, editor = ns.DarkSkin, ns.LayoutEditor
         local rect = editor and editor:Read("minimap_panel")
-        if rect and skin and skin.material == "espresso" and skin.RimOuterWidth and editor.Metrics then
+        if rect and skin and skin.isStudio and skin.RimOuterWidth and editor.Metrics then
             -- Compensate inward for Espresso's thicker outer wood+black border (8.04u vs Classic's 4.50u)
             -- so MinimapPanel (and Quests/Damage/Bags docked flush to it!) stays in Classic's EXACT footprint!
             local extra = math.max(0, skin:RimOuterWidth("minimap") - 4.5)
@@ -141,6 +141,9 @@ function Panel:LayoutStack()
     end
     if ns.MinimapThinkingGraph and type(ns.MinimapThinkingGraph.SyncToMinimapPanel) == "function" then
         pcall(ns.MinimapThinkingGraph.SyncToMinimapPanel, ns.MinimapThinkingGraph)
+    end
+    if ns.DarkSkin and ns.DarkSkin.SyncStandardBorderScale then
+        ns.DarkSkin:SyncStandardBorderScale()
     end
     self.pending, self.layoutActive = false, false
     self:QueueActionSlotMatch()

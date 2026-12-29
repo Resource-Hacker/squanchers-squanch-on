@@ -7,12 +7,21 @@ local Options = ns.Options
 local DEFAULTS = {
     roleplayActive = true,
     narrateSelfChat = true,
+    rpStatus = 'ic',
+    rpCurrently = '',
+    rpMapScanVisible = true,
     lookingForGuild = false,
     guildDeclineStyle = 'firm',
     guildNote = '',
     trackPeople = true,
     friendAddMode = 'prompt',
     readerChatButton = true,
+}
+
+local VALID_RP_STATUSES = {
+    ic = true,
+    lfc = true,
+    ooc = true,
 }
 
 local VALID_DECLINE_STYLES = {
@@ -49,10 +58,19 @@ local function readSetting(key)
 end
 
 local function normalizeSetting(key, value)
-    if key == 'roleplayActive' or key == 'narrateSelfChat' or key == 'lookingForGuild'
-        or key == 'trackPeople' or key == 'readerChatButton' then
+    if key == 'roleplayActive' or key == 'narrateSelfChat' or key == 'rpMapScanVisible'
+        or key == 'lookingForGuild' or key == 'trackPeople' or key == 'readerChatButton' then
         if value == nil then return DEFAULTS[key] end
         return value == true
+    elseif key == 'rpStatus' then
+        local st = type(value) == 'string' and string.lower(trim(value)) or ''
+        if VALID_RP_STATUSES[st] then return st end
+        return DEFAULTS.rpStatus
+    elseif key == 'rpCurrently' then
+        if value == nil then return '' end
+        local text = trim(tostring(value))
+        if #text > 160 then text = string.sub(text, 1, 160) end
+        return text
     elseif key == 'guildDeclineStyle' then
         local style = type(value) == 'string' and string.lower(trim(value)) or ''
         if VALID_DECLINE_STYLES[style] then return style end
@@ -105,6 +123,9 @@ local function refreshRoleplayUI(key)
             pcall(reader.OnRoleplayChanged, reader, ns:GetRoleplaySettings())
         end
     end
+    if ns.RoleplayProtocol and type(ns.RoleplayProtocol.OnRoleplaySettingsChanged) == 'function' then
+        pcall(ns.RoleplayProtocol.OnRoleplaySettingsChanged, ns.RoleplayProtocol, ns:GetRoleplaySettings(), key)
+    end
     if ns.OptionsWindow then
         ns.OptionsWindow.dirty = true
     end
@@ -122,6 +143,9 @@ function ns:GetRoleplaySettings()
     return {
         roleplayActive = readSetting('roleplayActive') ~= false,
         narrateSelfChat = readSetting('narrateSelfChat') ~= false,
+        rpStatus = tostring(readSetting('rpStatus') or DEFAULTS.rpStatus),
+        rpCurrently = tostring(readSetting('rpCurrently') or ''),
+        rpMapScanVisible = readSetting('rpMapScanVisible') ~= false,
         lookingForGuild = readSetting('lookingForGuild') == true,
         guildDeclineStyle = tostring(readSetting('guildDeclineStyle') or DEFAULTS.guildDeclineStyle),
         guildNote = tostring(readSetting('guildNote') or ''),
@@ -185,6 +209,36 @@ Options:Add('roleplay', {
         desc = 'Voices your own messages (and companion in-game chat lines) in your character\'s voice whenever posted to enabled chat voice channels such as /say or /1 General while Roleplay active is on.',
         keywords = 'narrate self chat voice say general roleplay speak own lines',
         disabled = function() return readSetting('roleplayActive') == false end,
+    }),
+    sparseOption('rpStatus', {
+        type = 'choice',
+        label = 'MSP / TRP3 character status',
+        section = 'Roleplay status',
+        order = 20,
+        values = { 'ic', 'lfc', 'ooc' },
+        labels = { 'In Character (IC)', 'Looking for Contact (LFC)', 'Out of Character (OOC)' },
+        desc = 'Broadcasts your roleplay status to Total RP 3, MyRolePlay, and XRP users via the Mary Sue Protocol (MSP).',
+        keywords = 'msp trp3 mrp xrp ic ooc looking for contact status roleplay',
+        disabled = function() return readSetting('roleplayActive') == false end,
+    }),
+    sparseOption('rpCurrently', {
+        type = 'text',
+        label = 'MSP / TRP3 "Currently" status',
+        section = 'Roleplay status',
+        order = 25,
+        wide = true,
+        allowEmpty = true,
+        maxLetters = 160,
+        desc = 'Short status blurb shown to TRP3 / MRP / XRP roleplayers hovering over you (leave blank for automatic zone-aware status).',
+        keywords = 'currently msp trp3 status blurb roleplay profile',
+    }),
+    sparseOption('rpMapScanVisible', {
+        type = 'toggle',
+        label = 'Appear on TRP3 map scans',
+        section = 'Roleplay status',
+        order = 30,
+        desc = 'Responds to Total RP 3 zone map scans so nearby roleplayers can see you on their map.',
+        keywords = 'map scan trp3 xtensionxtooltip2 location visible roleplay',
     }),
 
     sparseOption('lookingForGuild', {

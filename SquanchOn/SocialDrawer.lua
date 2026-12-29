@@ -99,8 +99,12 @@ function Drawer:StyleFriendCard(card)
  local function tintCardBg()
   if not card.Background then return end
   card.Background:ClearAllPoints();card.Background:SetAllPoints(rim)
-  if ns.DarkSkin and ns.DarkSkin.material=='espresso' then
-   card.Background:SetColorTexture(0.068,0.052,0.038,0.94)
+  if ns.DarkSkin and ns.DarkSkin.isStudio then
+   if ns.DarkSkin.material=='charcoal' then
+    card.Background:SetColorTexture(0.056,0.059,0.064,0.94)
+   else
+    card.Background:SetColorTexture(0.068,0.052,0.038,0.94)
+   end
   end
  end
  tintCardBg()
@@ -144,26 +148,39 @@ function Drawer:FitTabSpine(tabs)
  host:Show()
 end
 function Drawer:Queue()
- if self.fitting or self.queued then return end
+ if self.fitting or self.queued or (ns.DrawerMotion and ns.DrawerMotion.settling) then return end
  self.queued=true
  C_Timer.After(0,function() self.queued=nil;self:Fit() end)
 end
+local SOCIAL_SCALE = 0.80
+local SOCIAL_MAX_HEIGHT_UI = 350
+local SOCIAL_MIN_HEIGHT_UI = 250
 function Drawer:Fit()
  local frame,chat=SocialUIFrame,ns.DarkSkin and ns.DarkSkin.chatPanel
  if not frame or not chat or self.fitting then return end
  if InCombatLockdown() then self.pending=true;return end
  self.pending=nil;self.fitting=true
+ local skin=ns.DarkSkin
+ if math.abs((frame:GetScale() or 1) - SOCIAL_SCALE) > 0.001 then
+  frame:SetScale(SOCIAL_SCALE)
+ end
+ if skin and skin.MatchBorderScale then skin:MatchBorderScale(frame, chat, 'dialog') end
  local scale=frame:GetEffectiveScale()
- local ratio=chat:GetEffectiveScale()/scale
- local width=chat:GetWidth()*ratio
- local gap=(ns.DarkSkin and ns.DarkSkin.StackedGap and ns.DarkSkin:StackedGap('compact','dialog') or 0)*ratio
- local available=(UIParent:GetHeight()*UIParent:GetEffectiveScale()-chat:GetTop()*chat:GetEffectiveScale())/scale-12-gap
+ local cScale=chat:GetEffectiveScale()
+ local rimChat=(skin and skin.material~='gear' and skin.RimOuterPixels and skin:RimOuterPixels(chat,'compact') or 0)
+ local rimSelf=(skin and skin.material~='gear' and skin.RimOuterPixels and skin:RimOuterPixels(frame,'dialog') or 0)
+ local width=(chat:GetWidth()*cScale+2*rimChat-2*rimSelf)/scale
+ local xOff=(rimSelf-rimChat)/scale
+ local gap=(rimChat+rimSelf)/scale
+ local available=(UIParent:GetHeight()*UIParent:GetEffectiveScale()-chat:GetTop()*cScale)/scale-12-gap
+ local maxH=math.min(available, SOCIAL_MAX_HEIGHT_UI*cScale/scale)
+ local minH=math.min(maxH, SOCIAL_MIN_HEIGHT_UI*cScale/scale)
  local column=frame.GetTabColumnWidth and frame:GetTabColumnWidth() or 48
  -- This attached owner already bounds height to the room above chat. Native
  -- screen clamping can translate the root away from its requested chat anchor.
  frame:SetClampedToScreen(false)
  frame:SetWidth(width)
- point(frame,'BOTTOMLEFT',chat,'TOPLEFT',0,gap)
+ point(frame,'BOTTOMLEFT',chat,'TOPLEFT',xOff,gap)
  local bar=frame.BattleNetBar
  if bar then
   point(bar,'TOPLEFT',frame,'TOPLEFT',4,-30)
@@ -176,18 +193,24 @@ function Drawer:Fit()
    bar.Background:ClearAllPoints()
    bar.Background:SetPoint('TOPLEFT',bar,'TOPLEFT',pixel,0)
    bar.Background:SetPoint('BOTTOMRIGHT',bar,'BOTTOMRIGHT',-pixel,0)
-   if ns.DarkSkin and ns.DarkSkin.material=='espresso' then
-    bar.Background:SetColorTexture(0.052,0.040,0.030,0.96)
+   if ns.DarkSkin and ns.DarkSkin.isStudio then
+    if ns.DarkSkin.material=='charcoal' then
+     bar.Background:SetColorTexture(0.046,0.048,0.053,0.96)
+    else
+     bar.Background:SetColorTexture(0.052,0.040,0.030,0.96)
+    end
    end
   end
-  -- Skin cold Battle.net blue BattleTag header strip into smoked espresso + antique brass
-  if ns.DarkSkin and ns.DarkSkin.material=='espresso' then
+  -- Skin cold Battle.net blue BattleTag header strip into smoked espresso/charcoal + antique brass
+  if ns.DarkSkin and ns.DarkSkin.isStudio then
+   local isChar = ns.DarkSkin.material=='charcoal'
    for _, child in ipairs({bar:GetChildren()}) do
     for _, reg in ipairs({child:GetRegions()}) do
      if reg and reg.GetObjectType and reg:GetObjectType()=='Texture' then
       local layer = reg.GetDrawLayer and reg:GetDrawLayer()
       if layer == 'BACKGROUND' or layer == 'BORDER' then
-       reg:SetColorTexture(0.068, 0.052, 0.038, 0.94)
+       if isChar then reg:SetColorTexture(0.056, 0.059, 0.064, 0.94)
+       else reg:SetColorTexture(0.068, 0.052, 0.038, 0.94) end
       end
      end
     end
@@ -195,7 +218,10 @@ function Drawer:Fit()
    for _, reg in ipairs({bar:GetRegions()}) do
     if reg and reg ~= bar.Background and reg.GetObjectType and reg:GetObjectType()=='Texture' then
      local layer = reg.GetDrawLayer and reg:GetDrawLayer()
-     if layer == 'BACKGROUND' then reg:SetColorTexture(0.052, 0.040, 0.030, 0.94) end
+     if layer == 'BACKGROUND' then
+      if isChar then reg:SetColorTexture(0.046, 0.048, 0.053, 0.94)
+      else reg:SetColorTexture(0.052, 0.040, 0.030, 0.94) end
+     end
     end
    end
   end
@@ -220,17 +246,17 @@ function Drawer:Fit()
    end
   end
  end
- local desired=675
+ local desired=maxH
  local scroll=active and active.ScrollBox
  local view=scroll and scroll.GetView and scroll:GetView()
  local extent=view and view.GetExtent and view:GetExtent()
  if type(extent)=='number' and extent>0 and scroll:GetHeight()>0 then
   desired=frame:GetHeight()-scroll:GetHeight()+extent
  end
- local height=math.min(math.max(280,desired),math.max(220,available))
+ local height=math.min(math.max(minH,desired),math.max(180,maxH))
  if math.abs(frame:GetHeight()-height)>.1 then frame:SetHeight(height) end
  -- Reassert after native resize callbacks, not before the final root height.
- point(frame,'BOTTOMLEFT',chat,'TOPLEFT',0,gap)
+ point(frame,'BOTTOMLEFT',chat,'TOPLEFT',xOff,gap)
  if frame.EnumerateTabs then
   local tabs={}
   for tab in frame:EnumerateTabs() do tabs[#tabs+1]=tab end
@@ -254,7 +280,15 @@ function Drawer:Initialize()
  -- Fit in the same frame as the show so the drawer is already on the chat when
  -- its open motion checks the anchor; a later queued fit settles list heights.
  frame:HookScript('OnShow',function()
-  if not InCombatLockdown() then pcall(self.Fit,self);self.fitting=nil end
+  if not InCombatLockdown() then
+   if _G.LFGParentFrame and _G.LFGParentFrame:IsShown() and type(_G.HideUIPanel)=='function' then
+    pcall(_G.HideUIPanel,_G.LFGParentFrame)
+   end
+   if ns.CharacterDock and type(ns.CharacterDock.CloseHub)=='function' and ns.CharacterDock:IsShown() then
+    pcall(ns.CharacterDock.CloseHub,ns.CharacterDock)
+   end
+   pcall(self.Fit,self);self.fitting=nil
+  end
   self:Queue();ns.DrawerMotion:Open(frame,ns.DarkSkin.chatPanel)
  end)
  frame:HookScript('OnSizeChanged',function() self:Queue() end)
@@ -264,6 +298,7 @@ function Drawer:Initialize()
  if frame.SetPointBase then hooksecurefunc(frame,'SetPointBase',function() self:Queue() end) end
  ns.DarkSkin.chatPanel:HookScript('OnSizeChanged',function() self:Queue() end)
  hooksecurefunc(ns.DarkSkin,'LayoutChat',function() self:Queue() end)
+ if ns.DarkSkin.OnTheme then ns.DarkSkin:OnTheme(function() self:Queue() end) end
  self:Fit()
 end
 local events=CreateFrame('Frame')

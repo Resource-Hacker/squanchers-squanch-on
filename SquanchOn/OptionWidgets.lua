@@ -20,7 +20,9 @@ local flats = setmetatable({}, { __mode = 'k' })
 local controlFaces = setmetatable({}, { __mode = 'k' })
 local function paintControlFace(texture, alpha)
     controlFaces[texture] = alpha or .88
-    if Skin.material == 'espresso' then
+    if Skin.material == 'charcoal' then
+        texture:SetColorTexture(.038, .040, .044, alpha or .88)
+    elseif Skin.material == 'espresso' then
         texture:SetColorTexture(.038, .030, .025, alpha or .88)
     elseif Skin.panelGrain then
         texture:SetColorTexture(.042, .034, .028, alpha or .88)
@@ -361,7 +363,7 @@ function W:Slider(parent, width)
     edge:SetPoint('TOPLEFT', track, -1, 1); edge:SetPoint('BOTTOMRIGHT', track, 1, -1)
     edge:SetFrameLevel(math.max(0, slider:GetFrameLevel() - 1))
     local thumb = slider:CreateTexture(nil, 'OVERLAY')
-    local isEsp = Skin and Skin.material == 'espresso'
+    local isEsp = Skin and Skin.isStudio
     thumb:SetColorTexture(1, 1, 1, 1); thumb:SetSize(7, 13)
     if isEsp then thumb:SetVertexColor(0.84, 0.67, 0.36, 1)
     else thumb:SetVertexColor(GOLD[1], GOLD[2], GOLD[3]) end
@@ -377,7 +379,7 @@ function W:Slider(parent, width)
     holder.slider, holder.edit, holder.spec = slider, edit, {}
 
     local function paint()
-        local esp = Skin and Skin.material == 'espresso'
+        local esp = Skin and Skin.isStudio
         if esp then
             if holder.dragging then thumb:SetVertexColor(0.96, 0.82, 0.50, 1)
             elseif holder.hovered then thumb:SetVertexColor(0.92, 0.76, 0.44, 1)

@@ -65,6 +65,8 @@ local compass = {
   kind = nil,
   arrivalFlashAt = 0,
   clearedAt = 0,
+  userWpKey = nil,
+  userWpArmed = false,
 }
 
 local VOICE_DEFAULT_TTL = {
@@ -767,8 +769,8 @@ local function makeMapPos(x, y)
   return { x = x, y = y }
 end
 
-local function extractVecPos(v)
-  if type(v) ~= "table" then return nil end
+local function readVecXY(v)
+  if type(v) ~= "table" then return nil, nil end
   local x, y
   if type(v.GetXY) == "function" then
     local ok, vx, vy = pcall(v.GetXY, v)
@@ -776,6 +778,15 @@ local function extractVecPos(v)
   else
     x, y = v.x, v.y
   end
+  if type(x) == "number" and public(x) and x == x
+    and type(y) == "number" and public(y) and y == y then
+    return x, y
+  end
+  return nil, nil
+end
+
+local function extractVecPos(v)
+  local x, y = readVecXY(v)
   return makeMapPos(x, y)
 end
 
@@ -907,56 +918,76 @@ local function computeCompassTarget(now)
 
   local wp = addon.GetOwnerUserWaypoint and addon:GetOwnerUserWaypoint()
     or (mapApi.HasUserWaypoint and mapApi.HasUserWaypoint() and mapApi.GetUserWaypoint())
-  local hasUserWp = wp and wp.uiMapID and wp.position and wp.position.x and wp.position.y
+  local userPos = wp and wp.uiMapID and extractVecPos(wp.position) or nil
+  local hasUserWp = (wp and wp.uiMapID and userPos) and true or false
   local trackQuests = setting("hordeReticleCompassQuests", true)
   local st = _G.C_SuperTrack
-  local superUser = st and st.IsSuperTrackingUserWaypoint and yes(st.IsSuperTrackingUserWaypoint) or false
   local superAny = st and st.IsSuperTrackingAnything and yes(st.IsSuperTrackingAnything) or false
 
   local wpMapID, wpPos, kind
-  if trackQuests and superAny and not superUser then
-    local qMap, qPos = resolveSuperTrackedObjective(pMap, now)
-    if qMap and qPos then
-      wpMapID, wpPos, kind = qMap, qPos, "quest"
+  if hasUserWp then
+    wpMapID, wpPos, kind = wp.uiMapID, userPos, "user"
+  else
+    compass.userWpKey = nil
+    compass.userWpArmed = false
+    if trackQuests and superAny then
+      local qMap, qPos = resolveSuperTrackedObjective(pMap, now)
+      if qMap and qPos then
+        wpMapID, wpPos, kind = qMap, qPos, "quest"
+      end
     end
-  end
-  if not wpMapID and hasUserWp then
-    wpMapID, wpPos, kind = wp.uiMapID, wp.position, "user"
-  elseif not wpMapID and trackQuests then
-    local qMap, qPos = resolveSuperTrackedObjective(pMap, now)
-    if qMap and qPos then
-      wpMapID, wpPos, kind = qMap, qPos, "quest"
+    if not wpMapID and trackQuests then
+      local qMap, qPos = resolveSuperTrackedObjective(pMap, now)
+      if qMap and qPos then
+        wpMapID, wpPos, kind = qMap, qPos, "quest"
+      end
     end
   end
   if not (wpMapID and wpPos) then return nil end
 
-  local pPos = query(mapApi.GetPlayerMapPosition, pMap, "player")
-  if not (pPos and pPos.x and pPos.y) then return nil end
+  local pPos = extractVecPos(query(mapApi.GetPlayerMapPosition, pMap, "player"))
+  local px, py = readVecXY(pPos)
+  local wx, wy = readVecXY(wpPos)
+  if not (px and py and wx and wy) then return nil end
 
   local toNorth, toWest
   if pMap == wpMapID then
     local ok, w, h = pcall(mapApi.GetMapWorldSize, pMap)
-    if not (ok and type(w) == "number" and type(h) == "number" and w > 0 and h > 0) then return nil end
-    toWest = -(wpPos.x - pPos.x) * w
-    toNorth = -(wpPos.y - pPos.y) * h
-  elseif mapApi.GetWorldPosFromMapPos then
+    if ok and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+      toWest = -(wx - px) * w
+      toNorth = -(wy - py) * h
+    end
+  end
+  if not toNorth and mapApi.GetWorldPosFromMapPos then
     local ok1, c1, w1 = pcall(mapApi.GetWorldPosFromMapPos, pMap, pPos)
     local ok2, c2, w2 = pcall(mapApi.GetWorldPosFromMapPos, wpMapID, wpPos)
-    if not (ok1 and ok2 and c1 and c1 == c2 and w1 and w2 and w1.x and w2.x) then return nil end
-    toNorth = w2.x - w1.x
-    toWest = w2.y - w1.y
-  else
-    return nil
+    local x1, y1 = readVecXY(w1)
+    local x2, y2 = readVecXY(w2)
+    if ok1 and ok2 and c1 and c1 == c2 and x1 and x2 then
+      toNorth = x2 - x1
+      toWest = y2 - y1
+    end
   end
+  if not (toNorth and toWest) then return nil end
 
   local dist = math.sqrt(toNorth * toNorth + toWest * toWest)
-  if kind == "user" and dist <= ARRIVAL_CLEAR_YARDS
-    and setting("hordeReticleCompassAutoClear", true)
-    and (now - compass.clearedAt) > 2.0 then
-    compass.clearedAt = now
-    compass.arrivalFlashAt = now
-    if addon.ClearWaypoint then addon:ClearWaypoint(true) end
-    return nil
+  if kind == "user" then
+    local wpKey = string.format("%d:%d:%.4f:%.4f", addon._waypointSerial or 0, wpMapID, wx, wy)
+    if wpKey ~= compass.userWpKey then
+      compass.userWpKey = wpKey
+      compass.userWpArmed = (dist ~= nil and dist > (ARRIVAL_CLEAR_YARDS + 6))
+    elseif not compass.userWpArmed and dist ~= nil and dist > (ARRIVAL_CLEAR_YARDS + 6) then
+      compass.userWpArmed = true
+    end
+    if compass.userWpArmed and dist ~= nil and dist <= ARRIVAL_CLEAR_YARDS
+      and setting("hordeReticleCompassAutoClear", true)
+      and (not addon._lastWaypointSetAt or (now - addon._lastWaypointSetAt) > 2.5)
+      and (now - (compass.clearedAt or 0)) > 2.0 then
+      compass.clearedAt = now
+      compass.arrivalFlashAt = now
+      if addon.ClearWaypoint then addon:ClearWaypoint(true) end
+      return nil
+    end
   end
 
   local facing = number(_G.GetPlayerFacing)
@@ -1026,6 +1057,8 @@ end
 
 function module:Refresh()
   if not self.initialized then return end
+  questMapCache.at = 0
+  questMapCache.list = nil
   local combat = yes(_G.UnitAffectingCombat, "player")
   self.inCombat = combat
   local _, class = _G.UnitClass("player")

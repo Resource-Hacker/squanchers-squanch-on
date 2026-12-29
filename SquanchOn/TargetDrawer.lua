@@ -54,6 +54,8 @@ local MIN_SCALE, MAX_SCALE = 0.42, 1.25
 local MIN_AVAIL_HEIGHT_PX = 180
 local SKYLINE_FALLBACK_PX = 12
 local BAGS_GAP_PX = 2
+local TOP_SCREEN_MARGIN_PX = 28
+local TITLE_HEADROOM_UI = 16
 local SCALE_DEADBAND = 0.0005
 local POINT_DEADBAND = 0.05
 
@@ -110,7 +112,11 @@ local function readRect(frame)
 end
 
 local function rimPad(styleName, fallback)
-    local styles = ns.DarkSkin and ns.DarkSkin.styles
+    local skin = ns.DarkSkin
+    if skin and skin.RimOuterWidth then
+        return skin:RimOuterWidth(styleName)
+    end
+    local styles = skin and skin.styles
     local spec = styles and styles[styleName]
     if spec and finite(spec.offset) and finite(spec.edge) then
         return math.max(0, spec.offset - spec.edge * 4.5 / 13)
@@ -156,9 +162,15 @@ end
 local function skylineTop()
     local lw = ns.LayoutWindows
     local charFrame = _G.CharacterFrame
-    if lw and lw.DrawerTop and charFrame then
-        local ok, top = pcall(lw.DrawerTop, lw, charFrame)
-        if ok and finite(top) then return top end
+    if lw and charFrame then
+        if lw.BaselineDrawerTop then
+            local ok, top = pcall(lw.BaselineDrawerTop, lw, charFrame)
+            if ok and finite(top) then return top end
+        end
+        if lw.DrawerTop then
+            local ok, top = pcall(lw.DrawerTop, lw, charFrame)
+            if ok and finite(top) then return top end
+        end
     end
     return SKYLINE_FALLBACK_PX
 end
@@ -179,6 +191,7 @@ function Drawer:Anchor()
 end
 
 function Drawer:Owns(frame)
+    if ns.DialogueUI and ns.DialogueUI:IsReplacing(frame) then return false end
     local name = windowName(frame)
     if not name then return false end
     local lw = ns.LayoutWindows
@@ -230,6 +243,212 @@ function Drawer:QueueText(frame)
     end)
 end
 
+function Drawer:MeasureSlot()
+    local editor = ns.LayoutEditor
+    if not (editor and editor.Metrics) then return nil end
+    local anchor = self:Anchor()
+    local moverRect = readRect(anchor)
+    if not moverRect then return nil end
+    local pw, ph, ux, uy = editor:Metrics()
+    local uiScale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()
+    local moverScale = anchor.GetEffectiveScale and anchor:GetEffectiveScale()
+    if not (finite(pw) and pw > 0 and finite(ph) and ph > 0 and finite(ux) and finite(uy) and ux > 0 and uy > 0
+        and finite(uiScale) and uiScale > 0 and finite(moverScale) and moverScale > 0) then
+        return nil
+    end
+
+    local skin = ns.DarkSkin
+    local unitPad = rimPad('unit', 7.5)
+    local dialogPad = rimPad('dialog', 0.5)
+    local moverRelScale = moverScale / uiScale
+
+    local uf = ns.UnitFrames
+    local unitFrame = (uf and uf.frames and uf.frames.target) or _G.SquanchOnUF_Target
+    local ufScale = (unitFrame and unitFrame.GetEffectiveScale and unitFrame:GetEffectiveScale()) or moverScale
+    if not finite(ufScale) or ufScale <= 0 then ufScale = moverScale end
+    local hasUnitBorder = skin and skin.RimOuterPixels and unitFrame
+        and skin.byFrame and skin.byFrame[unitFrame] and skin.byFrame[unitFrame].unit
+    local unitOuterEff = hasUnitBorder and skin:RimOuterPixels(unitFrame, 'unit') or (unitPad * moverScale)
+    local unitOuterX_px = unitOuterEff / uiScale * ux
+    local unitOuterY_px = unitOuterEff / uiScale * uy
+    local insetU = (anchor ~= unitFrame and unitFrame and finite(unitFrame.squancherExtraInset) and unitFrame.squancherExtraInset > 0)
+        and unitFrame.squancherExtraInset or 0
+    local insetX_px = insetU * (ufScale / uiScale) * ux
+    local insetY_px = insetU * (ufScale / uiScale) * uy
+
+    local targetOuterLeft_px  = moverRect.x + insetX_px - unitOuterX_px
+    local targetOuterRight_px = moverRect.x + moverRect.w - insetX_px + unitOuterX_px
+    local targetOuterW_px     = targetOuterRight_px - targetOuterLeft_px
+    local targetTop_px        = moverRect.y + insetY_px - unitOuterY_px
+
+    local anchorTop_px = targetTop_px
+    local bagsFrame = ns.Bags and ns.Bags.frame
+    if bagsFrame and bagsFrame:IsVisible() then
+        local bagsRect = readRect(bagsFrame)
+        if bagsRect then
+            local bagsScale = (bagsFrame.GetEffectiveScale and bagsFrame:GetEffectiveScale()) or uiScale
+            if not finite(bagsScale) or bagsScale <= 0 then bagsScale = uiScale end
+            local bagsOuterEff = (skin and skin.RimOuterPixels)
+                and skin:RimOuterPixels(bagsFrame, 'dialog')
+                or (dialogPad * bagsScale)
+            local bagsOuterX_px = bagsOuterEff / uiScale * ux
+            local bagsOuterY_px = bagsOuterEff / uiScale * uy
+            -- Clear Bags' floating TitlePlate (18u tall at TOP -4 -> 14u above top edge + rim).
+            local bagsTitleClearY_px = math.max(bagsOuterY_px, 16 * (bagsScale / uiScale) * uy)
+            if (bagsRect.x - bagsOuterX_px) < targetOuterRight_px
+                and (bagsRect.x + bagsRect.w + bagsOuterX_px) > targetOuterLeft_px
+                and (bagsRect.y - bagsTitleClearY_px) < anchorTop_px then
+                anchorTop_px = math.min(anchorTop_px, bagsRect.y - bagsTitleClearY_px - BAGS_GAP_PX)
+            end
+        end
+    end
+
+    local skylineTopPx = skylineTop()
+    local availH_px = math.max(MIN_AVAIL_HEIGHT_PX, anchorTop_px - skylineTopPx)
+    local targetOuterW_ui = targetOuterW_px / ux
+    local availH_ui = availH_px / uy
+
+    return {
+        anchor = anchor,
+        unitFrame = unitFrame,
+        moverRect = moverRect,
+        pw = pw,
+        ph = ph,
+        ux = ux,
+        uy = uy,
+        uiScale = uiScale,
+        moverScale = moverScale,
+        moverRelScale = moverRelScale,
+        targetOuterLeft_px = targetOuterLeft_px,
+        targetOuterRight_px = targetOuterRight_px,
+        targetOuterW_px = targetOuterW_px,
+        targetOuterW_ui = targetOuterW_ui,
+        anchorTop_px = anchorTop_px,
+        skylineTopPx = skylineTopPx,
+        availH_px = availH_px,
+        availH_ui = availH_ui,
+    }
+end
+
+function Drawer:PlaceDocked(frame, panelW, slot, opts)
+    if not frame then return { ok = false } end
+    slot = slot or self:MeasureSlot()
+    if not slot then return { ok = false } end
+    opts = opts or {}
+
+    local combat = InCombatLockdown()
+    if combat and restricted(frame) then
+        self.pending = true
+        return { ok = false }
+    end
+    local byRect = combat and restricted(slot.anchor)
+    if byRect then self.pending = true end
+
+    self:EnsureBagsHook()
+    self:EnsureAnchorHook()
+
+    local nativeW = (finite(panelW) and panelW > 1) and panelW or (frame.GetWidth and frame:GetWidth()) or 338
+    local nativeH = (finite(opts.nativeH) and opts.nativeH > 1) and opts.nativeH or (frame.GetHeight and frame:GetHeight()) or 424
+    local tabOverhang = (finite(opts.tabOverhang) and opts.tabOverhang > 0) and opts.tabOverhang or 0
+
+    local skin = ns.DarkSkin
+    local dialogPad = rimPad('dialog', 0.5)
+    local refBorderRel = (skin and skin.isStudio) and 1 or slot.moverRelScale
+    local beamOut_ui = (dialogPad + 4.0) * refBorderRel
+    local scaleForWidth, scaleForHeight
+    if skin and skin.RimOuterPixels and nativeW > 60 then
+        scaleForWidth = (slot.targetOuterW_ui - 2 * beamOut_ui) / math.max(40, nativeW - 8.0)
+        scaleForHeight = (slot.availH_ui - 2 * beamOut_ui) / math.max(40, nativeH - 8.0)
+        if tabOverhang > 0 then
+            scaleForHeight = math.min(scaleForHeight, (slot.availH_ui - beamOut_ui) / math.max(40, nativeH - 4.0 + tabOverhang))
+        end
+    else
+        scaleForWidth = slot.targetOuterW_ui / (nativeW + 2 * dialogPad)
+        scaleForHeight = slot.availH_ui / (nativeH + dialogPad + math.max(dialogPad, tabOverhang))
+    end
+    local rawScale = opts.widthOnly and scaleForWidth or math.min(scaleForWidth, scaleForHeight)
+    local targetScale = math.max(MIN_SCALE, math.min(MAX_SCALE, rawScale))
+    if not finite(targetScale) or targetScale <= 0 then return { ok = false } end
+
+    local placedScale, placedRelScale, placedDefaultH, placedMaxH
+    self.applying[frame] = true
+    local ok, err = pcall(function()
+        if frame.SetClampedToScreen then
+            frame:SetClampedToScreen(false)
+            self.unclamped[frame] = true
+        end
+        local parent = frame.GetParent and frame:GetParent()
+        local parentScale = (parent and parent.GetEffectiveScale and parent:GetEffectiveScale()) or slot.uiScale
+        if not finite(parentScale) or parentScale <= 0 then parentScale = slot.uiScale end
+        local desiredLocalScale = targetScale * slot.uiScale / parentScale
+        local currentScale = frame.GetScale and frame:GetScale() or 1
+        if math.abs(currentScale - desiredLocalScale) > SCALE_DEADBAND then
+            frame:SetScale(desiredLocalScale)
+        end
+        placedScale = frame.GetScale and frame:GetScale() or desiredLocalScale
+        self.appliedScale[frame] = placedScale
+        if opts.ensurePanel ~= false and skin and skin.Panel
+            and not (skin.byFrame and skin.byFrame[frame] and skin.byFrame[frame].dialog) and not combat then
+            skin:Panel(frame, 'dialog', 0)
+        end
+        if skin and skin.MatchBorderScale then
+            skin:MatchBorderScale(frame, slot.anchor, 'dialog')
+        end
+
+        local effScale = (frame.GetEffectiveScale and frame:GetEffectiveScale())
+            or (placedScale * parentScale)
+        if not finite(effScale) or effScale <= 0 then effScale = targetScale * slot.uiScale end
+        placedRelScale = effScale / slot.uiScale
+        local frameScaleX_px = placedRelScale * slot.ux
+        local frameScaleY_px = placedRelScale * slot.uy
+
+        local dialogOuterEff = (skin and skin.RimOuterPixels)
+            and skin:RimOuterPixels(frame, 'dialog')
+            or (dialogPad * effScale)
+        local dialogOuterX_px = dialogOuterEff / slot.uiScale * slot.ux
+        local dialogOuterY_px = dialogOuterEff / slot.uiScale * slot.uy
+        local drawerOuterW_px = nativeW * frameScaleX_px + 2 * dialogOuterX_px
+        local centerShift_px = (slot.targetOuterW_px - drawerOuterW_px) / 2
+        local frameLeft_px = slot.targetOuterLeft_px + centerShift_px + dialogOuterX_px
+        local bottomClearance_px = math.max(dialogOuterY_px, tabOverhang * frameScaleY_px)
+        local frameBottom_px = slot.anchorTop_px - bottomClearance_px
+
+        local topCeiling_px = TOP_SCREEN_MARGIN_PX + (TITLE_HEADROOM_UI * slot.uy) + dialogOuterY_px
+        local maxH_px = frameBottom_px - topCeiling_px
+        placedMaxH = math.max(240, math.floor(maxH_px / frameScaleY_px))
+        local defaultH_px = frameBottom_px - dialogOuterY_px - slot.skylineTopPx
+        placedDefaultH = math.max(240, math.min(placedMaxH, math.floor(defaultH_px / frameScaleY_px)))
+
+        if byRect then
+            local bx = frameLeft_px / frameScaleX_px
+            local by = (slot.ph - frameBottom_px) / frameScaleY_px
+            if not sameSinglePoint(frame, 'BOTTOMLEFT', UIParent, 'BOTTOMLEFT', bx, by) then
+                setPoint(frame, 'BOTTOMLEFT', UIParent, 'BOTTOMLEFT', bx, by)
+            end
+        else
+            local xOff = (frameLeft_px - slot.moverRect.x) / frameScaleX_px
+            local yOff = (slot.moverRect.y - frameBottom_px) / frameScaleY_px
+            if not sameSinglePoint(frame, 'BOTTOMLEFT', slot.anchor, 'TOPLEFT', xOff, yOff) then
+                setPoint(frame, 'BOTTOMLEFT', slot.anchor, 'TOPLEFT', xOff, yOff)
+            end
+        end
+    end)
+    self.applying[frame] = nil
+    if not ok then
+        if geterrorhandler then geterrorhandler()(err) end
+        return { ok = false, err = err }
+    end
+    return {
+        ok = true,
+        scale = placedScale,
+        frameRelScale = placedRelScale,
+        anchor = slot.anchor,
+        byRect = byRect,
+        defaultH = placedDefaultH,
+        maxH = placedMaxH,
+    }
+end
+
 function Drawer:Fit(frame)
     if not frame then return self:FitAll() end
     if self.applying[frame] then return false end
@@ -243,106 +462,18 @@ function Drawer:Fit(frame)
     if not frame:IsVisible() then return false end
     self:EnsureBagsHook()
     self:EnsureAnchorHook()
-    local anchor = self:Anchor()
-    local moverRect = readRect(anchor)
-    if not moverRect then return false end
-    local combat = InCombatLockdown()
-    if combat and restricted(frame) then
-        self.pending = true
-        return false
-    end
-    local byRect = combat and restricted(anchor)
-    if byRect then self.pending = true end
-    local editor = ns.LayoutEditor
-    local _, ph, ux, uy = editor:Metrics()
-    local uiScale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()
-    local moverScale = anchor.GetEffectiveScale and anchor:GetEffectiveScale()
-    if not (finite(ph) and finite(ux) and finite(uy) and ux > 0 and uy > 0
-        and finite(uiScale) and uiScale > 0 and finite(moverScale) and moverScale > 0) then
-        return false
-    end
+    local slot = self:MeasureSlot()
+    if not slot then return false end
     local name = windowName(frame)
-    local unitPad = rimPad('unit', 7.5)
-    local dialogPad = rimPad('dialog', 0.5)
-    local moverRelScale = moverScale / uiScale
-    local moverScaleX_px = moverRelScale * ux
-    local moverScaleY_px = moverRelScale * uy
-
-    local targetOuterLeft_px = moverRect.x - unitPad * moverScaleX_px
-    local targetOuterRight_px = moverRect.x + moverRect.w + unitPad * moverScaleX_px
-    local targetOuterW_px = moverRect.w + 2 * unitPad * moverScaleX_px
-    local targetTop_px = moverRect.y - unitPad * moverScaleY_px
-
-    local anchorTop_px = targetTop_px
-    local bagsFrame = ns.Bags and ns.Bags.frame
-    if bagsFrame and bagsFrame:IsVisible() then
-        local bagsRect = readRect(bagsFrame)
-        if bagsRect
-            and bagsRect.x < targetOuterRight_px
-            and (bagsRect.x + bagsRect.w) > targetOuterLeft_px
-            and bagsRect.y < anchorTop_px then
-            anchorTop_px = math.min(anchorTop_px, bagsRect.y - BAGS_GAP_PX)
-        end
-    end
-
-    local skylineTopPx = skylineTop()
-    local availH_px = math.max(MIN_AVAIL_HEIGHT_PX, anchorTop_px - skylineTopPx)
-    local targetOuterW_ui = targetOuterW_px / ux
-    local availH_ui = availH_px / uy
-
     local nativeW, nativeH = measureNativeSize(frame, name)
     local tabOverhang = merchantTabOverhang(frame, name)
-    local scaleForWidth = targetOuterW_ui / (nativeW + 2 * dialogPad)
-    local scaleForHeight = availH_ui / (nativeH + tabOverhang)
-    local targetScale = math.max(MIN_SCALE, math.min(MAX_SCALE, math.min(scaleForWidth, scaleForHeight)))
-    if not finite(targetScale) or targetScale <= 0 then return false end
-
-    self.applying[frame] = true
-    local ok, err = pcall(function()
-        if frame.SetClampedToScreen then
-            frame:SetClampedToScreen(false)
-            self.unclamped[frame] = true
-        end
-        local parent = frame.GetParent and frame:GetParent()
-        local parentScale = (parent and parent.GetEffectiveScale and parent:GetEffectiveScale()) or uiScale
-        if not finite(parentScale) or parentScale <= 0 then parentScale = uiScale end
-        local desiredLocalScale = targetScale * uiScale / parentScale
-        local currentScale = frame.GetScale and frame:GetScale() or 1
-        if math.abs(currentScale - desiredLocalScale) > SCALE_DEADBAND then
-            frame:SetScale(desiredLocalScale)
-        end
-        self.appliedScale[frame] = frame.GetScale and frame:GetScale() or desiredLocalScale
-
-        local effScale = (frame.GetEffectiveScale and frame:GetEffectiveScale())
-            or (self.appliedScale[frame] * parentScale)
-        if not finite(effScale) or effScale <= 0 then effScale = targetScale * uiScale end
-        local frameRelScale = effScale / uiScale
-        local frameScaleX_px = frameRelScale * ux
-        local frameScaleY_px = frameRelScale * uy
-
-        local drawerOuterW_px = (nativeW + 2 * dialogPad) * frameScaleX_px
-        local centerShift_px = (targetOuterW_px - drawerOuterW_px) / 2
-        local frameLeft_px = targetOuterLeft_px + centerShift_px + dialogPad * frameScaleX_px
-        local frameBottom_px = anchorTop_px - tabOverhang * frameScaleY_px
-
-        if byRect then
-            local bx = frameLeft_px / frameScaleX_px
-            local by = (ph - frameBottom_px) / frameScaleY_px
-            if not sameSinglePoint(frame, 'BOTTOMLEFT', UIParent, 'BOTTOMLEFT', bx, by) then
-                setPoint(frame, 'BOTTOMLEFT', UIParent, 'BOTTOMLEFT', bx, by)
-            end
-        else
-            local xOff = (frameLeft_px - moverRect.x) / frameScaleX_px
-            local yOff = (moverRect.y - frameBottom_px) / frameScaleY_px
-            if not sameSinglePoint(frame, 'BOTTOMLEFT', anchor, 'TOPLEFT', xOff, yOff) then
-                setPoint(frame, 'BOTTOMLEFT', anchor, 'TOPLEFT', xOff, yOff)
-            end
-        end
-    end)
-    self.applying[frame] = nil
-    if not ok then
-        if geterrorhandler then geterrorhandler()(err) end
-        return false, err
+    local res = self:PlaceDocked(frame, nativeW, slot, {
+        nativeH = nativeH,
+        tabOverhang = tabOverhang,
+        widthOnly = false,
+    })
+    if not (res and res.ok) then
+        return false, res and res.err
     end
     return true
 end
@@ -353,6 +484,10 @@ function Drawer:FitAll()
         if frame and frame:IsVisible() and self:Owns(frame) then
             self:Fit(frame)
         end
+    end
+    if not (ns.DrawerMotion and ns.DrawerMotion.settling)
+        and ns.DialogueUI and ns.DialogueUI.RefitDocked then
+        ns.DialogueUI:RefitDocked()
     end
 end
 
@@ -378,6 +513,7 @@ local function flushQueue()
 end
 
 function Drawer:Queue(frame)
+    if ns.DrawerMotion and ns.DrawerMotion.settling then return end
     if frame then
         if self.applying[frame] then return end
         self.queuedFrames[frame] = true
@@ -416,6 +552,10 @@ function Drawer:Restate()
             self:QueueSettle(frame)
         end
     end
+    if not (ns.DrawerMotion and ns.DrawerMotion.settling)
+        and ns.DialogueUI and ns.DialogueUI.RefitDocked then
+        ns.DialogueUI:RefitDocked()
+    end
 end
 
 function Drawer:EnsureBagsHook()
@@ -436,9 +576,20 @@ end
 
 function Drawer:EnsureAnchorHook()
     local anchor = self:Anchor()
-    if anchor and not self.anchorHooks[anchor] and anchor.HookScript then
+    if anchor and not self.anchorHooks[anchor] then
         self.anchorHooks[anchor] = true
-        anchor:HookScript('OnSizeChanged', function() self:QueueAll() end)
+        if anchor.HookScript then
+            anchor:HookScript('OnSizeChanged', function() self:QueueAll() end)
+        end
+        local function onAnchorPoint()
+            self:QueueAll()
+        end
+        if type(anchor.SetPoint) == 'function' then
+            hooksecurefunc(anchor, 'SetPoint', onAnchorPoint)
+        end
+        if type(anchor.SetPointBase) == 'function' then
+            hooksecurefunc(anchor, 'SetPointBase', onAnchorPoint)
+        end
     end
     local uf = ns.UnitFrames
     if uf then
@@ -526,6 +677,9 @@ function Drawer:HookWindow(frame)
             end
             return
         end
+        if ns.DialogueUI and ns.DialogueUI.IsPreviewOrClosing and ns.DialogueUI:IsPreviewOrClosing() then
+            ns.DialogueUI:HidePanel(true)
+        end
         self:Fit(frame)
         local anchor = self:Anchor()
         if ns.DrawerMotion and anchor then
@@ -537,12 +691,12 @@ function Drawer:HookWindow(frame)
     end)
 
     frame:HookScript('OnSizeChanged', function()
-        if self.applying[frame] then return end
+        if self.applying[frame] or (ns.DrawerMotion and ns.DrawerMotion.settling) then return end
         if frame:IsVisible() and self:Owns(frame) then self:Queue(frame) end
     end)
 
     local function onPoint()
-        if self.applying[frame] then return end
+        if self.applying[frame] or (ns.DrawerMotion and ns.DrawerMotion.settling) then return end
         if frame:IsVisible() and self:Owns(frame) then self:Queue(frame) end
     end
     if type(frame.SetPoint) == 'function' then hooksecurefunc(frame, 'SetPoint', onPoint) end
@@ -550,7 +704,7 @@ function Drawer:HookWindow(frame)
 
     if type(frame.SetScale) == 'function' then
         hooksecurefunc(frame, 'SetScale', function()
-            if self.applying[frame] then return end
+            if self.applying[frame] or (ns.DrawerMotion and ns.DrawerMotion.settling) then return end
             local applied = self.appliedScale[frame]
             local current = frame.GetScale and frame:GetScale()
             if applied and current and math.abs(current - applied) <= SCALE_DEADBAND then return end
@@ -578,6 +732,10 @@ function Drawer:Initialize()
     if not self.chatHooked and ns.DarkSkin and type(ns.DarkSkin.LayoutChat) == 'function' then
         self.chatHooked = true
         hooksecurefunc(ns.DarkSkin, 'LayoutChat', function() self:QueueAll() end)
+    end
+    if not self.themeHooked and ns.DarkSkin and type(ns.DarkSkin.OnTheme) == 'function' then
+        self.themeHooked = true
+        ns.DarkSkin:OnTheme(function() self:QueueAll() end)
     end
     for _, name in ipairs(WINDOW_ORDER) do
         self:HookWindow(_G[name])

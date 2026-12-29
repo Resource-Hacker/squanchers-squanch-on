@@ -126,13 +126,15 @@ function DataBars:Initialize()
         if rp then rp.noCornerHardware = true end
     end
     local function applyBarStyle()
-        local isEsp = ns.DarkSkin and ns.DarkSkin.material == "espresso" and ns.DarkSkin.ESPRESSO_BAR_FILE
+        local isEsp = ns.DarkSkin and ns.DarkSkin.isStudio and ns.DarkSkin.ESPRESSO_BAR_FILE
+        local isChar = ns.DarkSkin and ns.DarkSkin.material == "charcoal"
         local tex = isEsp and ns.DarkSkin.ESPRESSO_BAR_FILE or "Interface\\TargetingFrame\\UI-StatusBar"
         for _, bar in ipairs({ holder.rested, holder.quest, holder.fill, reputation.fill }) do
             if bar and bar.SetStatusBarTexture then bar:SetStatusBarTexture(tex) end
         end
         for _, tick in ipairs(holder.ticks or {}) do
-            if isEsp then tick:SetColorTexture(0.08, 0.06, 0.04, 0.68)
+            if isChar then tick:SetColorTexture(0.05, 0.052, 0.056, 0.68)
+            elseif isEsp then tick:SetColorTexture(0.08, 0.06, 0.04, 0.68)
             else tick:SetColorTexture(0, 0, 0, 0.55) end
         end
     end

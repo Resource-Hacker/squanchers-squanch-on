@@ -29,8 +29,12 @@ local function healthAlpha()
     local ok, alpha = pcall(UnitHealthPercent, 'player', true, curve)
     if ok then return alpha end
 end
+local function explorerOwns()
+    return ns.ExplorerMode and ns.ExplorerMode:OwnsPlayerFrame() and true or false
+end
 -- Everything except health: true when the frame may step aside.
 local function quiet()
+    if explorerOwns() then return false end
     if not setting() then return false end
     if InCombatLockdown() or UnitAffectingCombat('player') then return false end
     if UnitExists('target') or UnitIsDeadOrGhost('player') then return false end
@@ -39,19 +43,45 @@ local function quiet()
     return true
 end
 
--- The 3D portrait cannot take a secret alpha, so it is tied to the frame's
--- fade through geometry instead: it is anchored to the fill of a hidden status
--- bar that the client sets to the same value. Fill full = portrait at its
--- place; fill empty = no width, nothing drawn. Exactly in step with the frame.
-local gate, wrapped
+-- The 3D portrait cannot take a secret alpha, so when health is a secret value
+-- it follows the frame's fade via a vertical hidden StatusBar extending 4000u
+-- below the portrait box: value 1 puts the model's top flush with the box;
+-- value 0 slides the entire fixed-size model 4000u off the bottom of the screen
+-- (never crushing it to 0-width on screen, which can leave a 1px D3D12 sliver).
+-- When health/alpha is readable (non-secret), the model is hidden directly too.
+local OFF_SCREEN = 4000
+local gate, wrapped, sizeHooked
+local function syncModelHeight(frame, model)
+    local inset = ns.UnitFrames and ns.UnitFrames.BORDER or 1
+    local spacing = ns.UnitFrames and ns.UnitFrames.SPACING or 0
+    local h = (model.backdrop and model.backdrop:GetHeight() or 0) - 2 * inset
+    if h <= 1 then
+        h = (frame.UNIT_HEIGHT or frame:GetHeight() or 0) - 2 * (inset + spacing)
+    end
+    if h > 1 then model:SetHeight(h) end
+end
 local function tie(frame)
     local model = frame.PortraitModel
     if not model or frame.Portrait ~= model or not model.backdrop then return nil end
     if not gate then
         gate = CreateFrame('StatusBar', nil, frame)
+        gate:SetOrientation('VERTICAL')
         gate:SetStatusBarTexture([[Interface\Buttons\WHITE8X8]])
-        gate:GetStatusBarTexture():SetAlpha(0)
+        local tex = gate:GetStatusBarTexture()
+        tex:SetAlpha(0)
+        if tex.SetSnapToPixelGrid then tex:SetSnapToPixelGrid(false) end
+        if tex.SetTexelSnappingBias then tex:SetTexelSnappingBias(0) end
         gate:SetMinMaxValues(0, 1); gate:SetValue(1); gate:EnableMouse(false)
+        gate:SetClampedToScreen(false)
+    end
+    model:SetClampedToScreen(false)
+    if not sizeHooked and model.backdrop.HookScript then
+        sizeHooked = true
+        model.backdrop:HookScript('OnSizeChanged', function()
+            if frame.Portrait == model and not frame.USE_PORTRAIT_OVERLAY then
+                syncModelHeight(frame, model)
+            end
+        end)
     end
     local place = frame.squancherPortraitPlace
     if place and place ~= wrapped then
@@ -60,8 +90,13 @@ local function tie(frame)
             local inset = ns.UnitFrames and ns.UnitFrames.BORDER or 1
             gate:ClearAllPoints()
             gate:SetPoint('TOPLEFT', model.backdrop, 'TOPLEFT', inset, -inset)
-            gate:SetPoint('BOTTOMRIGHT', model.backdrop, 'BOTTOMRIGHT', -inset, inset)
-            model:ClearAllPoints(); model:SetAllPoints(gate:GetStatusBarTexture())
+            gate:SetPoint('TOPRIGHT', model.backdrop, 'TOPRIGHT', -inset, -inset)
+            gate:SetPoint('BOTTOMLEFT', model.backdrop, 'BOTTOMLEFT', inset, inset - OFF_SCREEN)
+            local tex = gate:GetStatusBarTexture()
+            model:ClearAllPoints()
+            model:SetPoint('TOPLEFT', tex, 'TOPLEFT', 0, 0)
+            model:SetPoint('TOPRIGHT', tex, 'TOPRIGHT', 0, 0)
+            syncModelHeight(frame, model)
         end
         wrapped = anchored
         frame.squancherPortraitPlace = anchored
@@ -70,8 +105,21 @@ local function tie(frame)
     return gate
 end
 local function modelShown(frame, value)
+    local model = frame.PortraitModel
+    if not model or frame.Portrait ~= model or frame.USE_PORTRAIT == false then return end
     local bar = tie(frame)
     if bar then bar:SetValue(value) end
+    if model.SetModelAlpha then
+        local knownHidden = (not secret(value) and value <= 0.001)
+            or (Fade.shown == false and full(UnitHealth('player'), UnitHealthMax('player')))
+        if knownHidden then
+            model:SetModelAlpha(0)
+        else
+            local mult = frame.USE_PORTRAIT_OVERLAY and (frame.db and frame.db.portrait and frame.db.portrait.overlayAlpha or 0.5) or 1
+            if not secret(value) then model:SetModelAlpha(value * mult)
+            else model:SetModelAlpha(mult) end
+        end
+    end
 end
 -- Other code fades this frame too (range and smooth fades write its alpha
 -- after ours). While the frame is idle, any such write is answered with ours.
@@ -86,6 +134,7 @@ local function guard(frame)
         writing = true
         frame:SetAlpha(alpha)
         writing = false
+        modelShown(frame, alpha)
     end)
 end
 
@@ -97,6 +146,21 @@ function Fade:Refresh()
     local was = self.shown == true and self.frame == frame
     self.frame = frame
     guard(frame)
+    if explorerOwns() then
+        local hadHidden = self.shown == false
+        self.shown = true
+        local current = frame:GetAlpha()
+        if hadHidden or secret(current) then
+            frame:SetAlpha(1)
+            modelShown(frame, 1)
+            for _, key in ipairs(rowKeys) do if frame[key] then frame[key]:SetAlpha(1) end end
+            if ns.UnitFrames and ns.UnitFrames.RefreshFade then
+                frame.squancherFadeTarget = nil
+                ns.UnitFrames:RefreshFade(frame, true)
+            end
+        end
+        return
+    end
     if quiet() then
         local alpha = healthAlpha()
         if alpha ~= nil then

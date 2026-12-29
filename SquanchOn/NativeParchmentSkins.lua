@@ -196,6 +196,7 @@ local questTitles = {'QuestInfoTitleHeader','QuestInfoDescriptionHeader','QuestI
 function module:Quest()
     local root = QuestFrame
     if not root then return end
+    if ns.DialogueUI and ns.DialogueUI:IsReplacing(root) then return end
     if InCombatLockdown() then self.pending = true; return end
     rootFill(root)
     for _, name in ipairs(questPanels) do
@@ -277,6 +278,7 @@ end
 function module:Gossip()
     local root = GossipFrame
     if not root then return end
+    if ns.DialogueUI and ns.DialogueUI:IsReplacing(root) then return end
     if InCombatLockdown() then self.pending = true; return end
     rootFill(root)
     suppress(root.Background)

@@ -39,7 +39,8 @@ function M:AddButton(button, nativeClock)
     if not button or self.buttons[button] or not button.IsObjectType or not button:IsObjectType("Button") then return end
     if InCombatLockdown() then self.pending = true; return end
     if button:IsProtected() then return end
-    local name = button:GetName()
+    local name = type(button.GetName) == "function" and button:GetName()
+    if type(name) ~= "string" then name = nil end
     if name and native[name] and not nativeClock then return end
     self.buttons[button] = {
         parent = button:GetParent(), points = savePoints(button), width = button:GetWidth(), height = button:GetHeight(),
@@ -117,7 +118,11 @@ function M:Layout()
     local size = math.max(8, math.min(64, tonumber(cfg.IconSize) or 15))
     local gap = math.max(0, math.min(20, tonumber(cfg.ButtonSpacing) or 1))
     local columns = math.max(1, math.min(24, tonumber(cfg.ButtonsPerRow) or 1))
-    table.sort(self.order, function(a, b) return (a:GetName() or "") < (b:GetName() or "") end)
+    table.sort(self.order, function(a, b)
+        local na = type(a.GetName) == "function" and a:GetName()
+        local nb = type(b.GetName) == "function" and b:GetName()
+        return (type(na) == "string" and na or "") < (type(nb) == "string" and nb or "")
+    end)
     local visible = {}
     for _, button in ipairs(self.order) do if button:IsShown() then visible[#visible + 1] = button end end
     local shown = 0
@@ -172,8 +177,8 @@ function M:Discover(force)
     if Minimap then
         local children = { Minimap:GetChildren() }
         for _, child in ipairs(children) do
-            local name = child:GetName()
-            if name and not native[name] and (name:find("LibDBIcon10_", 1, true)
+            local name = type(child.GetName) == "function" and child:GetName()
+            if type(name) == "string" and not native[name] and (name:find("LibDBIcon10_", 1, true)
                 or name:find("MinimapButton", 1, true)) then self:AddButton(child) end
         end
     end

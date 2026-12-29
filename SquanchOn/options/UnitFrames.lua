@@ -221,7 +221,7 @@ local rows = {
     { 'Group layout', 'Spacing between groups', 'groupSpacing', 'slider', 0, 200, 'Gap between raid groups.' },
     { 'Group layout', 'Groups per row or column', 'groupsPerRowCol', 'slider', 1, 8, 'Number of groups before a new row or column starts.' },
     { 'Group layout', 'Number of groups', 'numGroups', 'slider', 1, 8, 'How many raid groups are shown.' },
-    { 'Group layout', 'Growth', 'growthDirection', 'choice', { 'DOWN', 'UP', 'LEFT', 'RIGHT', 'RIGHT_DOWN', 'RIGHT_UP', 'LEFT_DOWN', 'LEFT_UP' }, nil, 'Direction members and groups are added in.' },
+    { 'Group layout', 'Growth', 'growthDirection', 'choice', { 'DOWN', 'UP', 'LEFT', 'RIGHT', 'DOWN_RIGHT', 'DOWN_LEFT', 'UP_RIGHT', 'UP_LEFT', 'RIGHT_DOWN', 'RIGHT_UP', 'LEFT_DOWN', 'LEFT_UP' }, nil, 'Direction members and groups are added in.' },
     { 'Group layout', 'Visibility condition', 'visibility', 'text', nil, nil, 'Macro condition that shows or hides the group, for example [@raid6,exists] hide; show.' },
     { 'Group layout', 'Group by', 'groupBy', 'choice', { 'GROUP', 'CLASS', 'ROLE', 'ASSIGNEDROLE' }, nil, 'What members are grouped by.' },
     { 'Group layout', 'Sort method', 'sortMethod', 'choice', { 'INDEX', 'NAME' }, nil, 'Members are ordered by raid index or by name.' },
@@ -279,6 +279,7 @@ for index, spec in ipairs(rows) do
     elseif kind == 'number' or kind == 'slider' then
         field.min, field.max, field.step = spec[5], spec[6], spec[8] or 1
         if kind == 'slider' and field.max == 1 then field.format, field.scale = '%.0f%%', 100 end
+        if key == 'horizontalSpacing' or key == 'verticalSpacing' or key == 'groupSpacing' then field.drag = true end
     elseif kind == 'text' then
         field.wide, field.maxLetters = wide[leaf], 400
     end

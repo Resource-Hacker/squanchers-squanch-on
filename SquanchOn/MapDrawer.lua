@@ -79,6 +79,120 @@ local function wayboundMapOwned(map)
     return true
 end
 
+local function wayboundDockMetrics(map, x)
+    map = map or _G.WorldMapFrame
+    local q = x and x.WIN
+    local s = (map and map.GetScale and map:GetScale()) or 1
+    if type(s) ~= 'number' or s <= 0 then s = 1 end
+    local kk = (q and type(q.UiK) == 'function' and select(2, pcall(q.UiK, map))) or 1
+    if type(kk) ~= 'number' or kk <= 0 then kk = 1 end
+    local bf = map and map.BorderFrame
+    local bfW = (bf and bf.GetWidth and bf:GetWidth() and bf:GetWidth() > 100) and bf:GetWidth()
+        or (map and map.GetWidth and map:GetWidth()) or 702
+    local readerScale = math.max(0.35, math.min(1.35, (bfW * s) / 780))
+    return s, kk, bf, bfW, readerScale
+end
+
+local function findWayboundCoordBox(x)
+    if not (x and x.ov and x.vp) then return nil, nil end
+    if x._sqCoordBox then return x._sqCoordBox, x._sqCoordBg end
+    for _, c in ipairs({ x.ov:GetChildren() }) do
+        if c and c ~= x.zonenTitel and c.GetPoint and c.GetRegions then
+            local p, rel = c:GetPoint(1)
+            if p == 'BOTTOMRIGHT' and rel == x.vp then
+                local bgTex, bgCount, fsCount = nil, 0, 0
+                for _, r in ipairs({ c:GetRegions() }) do
+                    if r and r.GetObjectType then
+                        local ot = r:GetObjectType()
+                        if ot == 'Texture' and not r._sqOwned and r.GetDrawLayer and r:GetDrawLayer() == 'BACKGROUND' then
+                            bgCount = bgCount + 1
+                            bgTex = r
+                        elseif ot == 'FontString' then
+                            fsCount = fsCount + 1
+                        end
+                    end
+                end
+                if bgCount == 1 and fsCount == 2 and bgTex then
+                    x._sqCoordBox = c
+                    x._sqCoordBg = bgTex
+                    return c, bgTex
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function skinWayboundCoords(x, isDocked, readerScale, kk)
+    local skin = ns.DarkSkin
+    if not (x and skin) then return end
+    local coordBox, coordBg = findWayboundCoordBox(x)
+    if not coordBox then return end
+    if isDocked == nil then
+        isDocked = wayboundMapOwned(_G.WorldMapFrame) and x.docked == true
+    end
+    if isDocked then
+        if not readerScale or not kk then
+            local _, mkk, _, _, mrs = wayboundDockMetrics(_G.WorldMapFrame, x)
+            readerScale, kk = readerScale or mrs, kk or mkk
+        end
+        local coordScale = math.max(0.76, math.min(0.88, (readerScale * 1.25) / kk))
+        if math.abs((coordBox:GetScale() or 1) - coordScale) > 0.0005 then
+            coordBox:SetScale(coordScale)
+        end
+        if x.vp then
+            local p, rel, rp, ox, oy = coordBox:GetPoint(1)
+            if p ~= 'BOTTOMRIGHT' or rel ~= x.vp or rp ~= 'BOTTOMRIGHT'
+                or math.abs((ox or 0) - (-7)) > 0.1 or math.abs((oy or 0) - 7) > 0.1 then
+                coordBox:ClearAllPoints()
+                coordBox:SetPoint('BOTTOMRIGHT', x.vp, 'BOTTOMRIGHT', -7, 7)
+            end
+        end
+    else
+        if math.abs((coordBox:GetScale() or 1) - 1) > 0.0005 then
+            coordBox:SetScale(1)
+        end
+        if x.vp then
+            local p, rel, rp, ox, oy = coordBox:GetPoint(1)
+            if p == 'BOTTOMRIGHT' and rel == x.vp and rp == 'BOTTOMRIGHT'
+                and (math.abs((ox or 0) - (-4)) > 0.1 or math.abs((oy or 0) - 4) > 0.1) then
+                coordBox:ClearAllPoints()
+                coordBox:SetPoint('BOTTOMRIGHT', x.vp, 'BOTTOMRIGHT', -4, 4)
+            end
+        end
+    end
+    if not coordBox._sqOuterBack then
+        local back = coordBox:CreateTexture(nil, 'BACKGROUND', nil, -7)
+        back._sqOwned = true
+        back:SetPoint('TOPLEFT', coordBox, 'TOPLEFT', -1, 1)
+        back:SetPoint('BOTTOMRIGHT', coordBox, 'BOTTOMRIGHT', 1, -1)
+        back:SetColorTexture(0, 0, 0, 0.78)
+        coordBox._sqOuterBack = back
+    end
+    coordBox._sqOuterBack:Show()
+    if coordBg then
+        local isChar = skin.material == 'charcoal'
+        local isEsp = skin.isStudio and not isChar
+        if isChar then
+            coordBg:SetColorTexture(0.038, 0.040, 0.045, 0.88)
+        elseif isEsp then
+            coordBg:SetColorTexture(0.044, 0.036, 0.028, 0.88)
+        elseif skin.FillColor then
+            local r, g, b = skin:FillColor()
+            coordBg:SetColorTexture(r or 0.055, g or 0.055, b or 0.055, 0.86)
+        end
+    end
+    if skin.SmallBorder then
+        if not coordBox._sqBorderHost then
+            if not InCombatLockdown() then
+                coordBox._sqBorderHost = skin:SmallBorder(coordBox)
+            end
+        else
+            skin:SmallBorder(coordBox)
+        end
+    end
+end
+
 local function syncWayboundChrome(hide)
     local map = _G.WorldMapFrame
     local x = wayboundX()
@@ -108,6 +222,18 @@ local function syncWayboundChrome(hide)
             pcall(q.QlEcht, false)
         end
     else
+        if x.bar and math.abs((x.bar:GetScale() or 1) - 1) > 0.0005 then
+            x.bar:SetScale(1)
+        end
+        if x.LOOK and x.LOOK.inl then
+            x.LOOK.inl:SetAlpha(1)
+        end
+        if x._sqCoordBox then
+            skinWayboundCoords(x, false)
+        end
+        if x.LEISTE and type(x.LEISTE.apply) == 'function' then
+            pcall(x.LEISTE.apply)
+        end
         if type(q._sqOrigUpdateGrip) == 'function' then
             pcall(q._sqOrigUpdateGrip)
         end
@@ -160,14 +286,19 @@ local function skinWayboundBar()
     local x = wayboundX()
     local skin = ns.DarkSkin
     if not (x and x.bar and skin) then return end
+    skinWayboundCoords(x, wayboundMapOwned(_G.WorldMapFrame) and x.docked == true)
     local media = skin.ESPRESSO_MEDIA
-    local isEsp = skin.material == 'espresso' and type(media) == 'table'
+    local isEsp = skin.isStudio and type(media) == 'table'
+    local isChar = skin.material == 'charcoal'
     if not isEsp then
         if x.bar._sqEspBg then x.bar._sqEspBg:Hide() end
         if x.bar._sqEspRule then x.bar._sqEspRule:Hide() end
         if x.LOOK and x.LOOK.barOverlay then x.LOOK.barOverlay:SetAlpha(1) end
-        if x.LEISTE and x.LEISTE.holder and x.LEISTE.holder._sqEspTray then
-            x.LEISTE.holder._sqEspTray:Hide()
+        if x.LOOK and x.LOOK.inl then x.LOOK.inl:SetAlpha(1) end
+        if x.LEISTE and x.LEISTE.holder then
+            if x.LEISTE.holder._sqEspTray then x.LEISTE.holder._sqEspTray:Hide() end
+            if x.LEISTE.holder._sqEspTrayEdge then x.LEISTE.holder._sqEspTrayEdge:Hide() end
+            if x.LEISTE.holder._sqEspTrayBorder then x.LEISTE.holder._sqEspTrayBorder:Hide() end
         end
         return
     end
@@ -182,7 +313,6 @@ local function skinWayboundBar()
         local bg = x.bar:CreateTexture(nil, 'BACKGROUND', nil, -6)
         bg._sqOwned = true
         bg:SetAllPoints(x.bar)
-        bg:SetColorTexture(0.062, 0.050, 0.040, 0.96)
         x.bar._sqEspBg = bg
         local rule = x.bar:CreateTexture(nil, 'OVERLAY', nil, 4)
         rule._sqOwned = true
@@ -192,12 +322,15 @@ local function skinWayboundBar()
         rule:SetColorTexture(0.72, 0.56, 0.26, 0.62)
         x.bar._sqEspRule = rule
     end
+    if isChar then x.bar._sqEspBg:SetColorTexture(0.052, 0.055, 0.060, 0.96)
+    else x.bar._sqEspBg:SetColorTexture(0.062, 0.050, 0.040, 0.96) end
     x.bar._sqEspBg:Show()
     x.bar._sqEspRule:Show()
     if x.LOOK then
         if x.LOOK.barOverlay then x.LOOK.barOverlay:SetAlpha(0) end
         if x.LOOK.inl then
-            x.LOOK.inl:SetColorTexture(0.04, 0.032, 0.026, 0.95)
+            if isChar then x.LOOK.inl:SetColorTexture(0.036, 0.038, 0.042, 0.95)
+            else x.LOOK.inl:SetColorTexture(0.04, 0.032, 0.026, 0.95) end
         end
     end
 
@@ -207,17 +340,11 @@ local function skinWayboundBar()
     if nav then
         local function skinCrumbButton(b, isHome, isLastVisible)
             if not b then return end
-            local nt = b.GetNormalTexture and b:GetNormalTexture()
-            local pt = b.GetPushedTexture and b:GetPushedTexture()
-            local ht = b.GetHighlightTexture and b:GetHighlightTexture()
-            if nt then nt:SetColorTexture(0, 0, 0, 0) end
-            if pt then pt:SetColorTexture(0.18, 0.13, 0.07, 0.40) end
-            if ht then ht:SetColorTexture(0.84, 0.66, 0.32, 0.14) end
+            b.xoffset = 10
             if not b._sqEspPill then
                 local bg = b:CreateTexture(nil, 'BACKGROUND', nil, -4)
-                bg:SetPoint('TOPLEFT', b, 'TOPLEFT', 2, -3)
-                bg:SetPoint('BOTTOMRIGHT', b, 'BOTTOMRIGHT', -2, 4)
-                bg:SetColorTexture(0.052, 0.042, 0.032, 0.94)
+                bg:SetPoint('TOPLEFT', b, 'TOPLEFT', 0, -5)
+                bg:SetPoint('BOTTOMRIGHT', b, 'BOTTOMRIGHT', 0, 5)
                 local edges = {}
                 for _, side in ipairs({'TOP','BOTTOM','LEFT','RIGHT'}) do
                     local e = b:CreateTexture(nil, 'BORDER', nil, 1)
@@ -235,10 +362,35 @@ local function skinWayboundBar()
                 end
                 b._sqEspPill = bg
                 b._sqEspPillEdges = edges
+            else
+                b._sqEspPill:ClearAllPoints()
+                b._sqEspPill:SetPoint('TOPLEFT', b, 'TOPLEFT', 0, -5)
+                b._sqEspPill:SetPoint('BOTTOMRIGHT', b, 'BOTTOMRIGHT', 0, 5)
+            end
+            if ns.DarkSkin and ns.DarkSkin.material == 'charcoal' then
+                b._sqEspPill:SetColorTexture(0.044, 0.047, 0.052, 0.94)
+            else
+                b._sqEspPill:SetColorTexture(0.052, 0.042, 0.032, 0.94)
             end
             b._sqEspPill:Show()
             if b._sqEspPillEdges then
                 for _, e in pairs(b._sqEspPillEdges) do e:Show() end
+            end
+            local nt = b.GetNormalTexture and b:GetNormalTexture()
+            local pt = b.GetPushedTexture and b:GetPushedTexture()
+            local ht = b.GetHighlightTexture and b:GetHighlightTexture()
+            if nt then nt:SetColorTexture(0, 0, 0, 0) end
+            if pt then
+                pt:ClearAllPoints()
+                pt:SetPoint('TOPLEFT', b._sqEspPill, 'TOPLEFT', 1, -1)
+                pt:SetPoint('BOTTOMRIGHT', b._sqEspPill, 'BOTTOMRIGHT', -1, 1)
+                pt:SetColorTexture(0.18, 0.13, 0.07, 0.40)
+            end
+            if ht then
+                ht:ClearAllPoints()
+                ht:SetPoint('TOPLEFT', b._sqEspPill, 'TOPLEFT', 1, -1)
+                ht:SetPoint('BOTTOMRIGHT', b._sqEspPill, 'BOTTOMRIGHT', -1, 1)
+                ht:SetColorTexture(0.84, 0.66, 0.32, 0.14)
             end
             if b.shadow then b.shadow:SetAlpha(0) end
             if b.sel then
@@ -250,24 +402,62 @@ local function skinWayboundBar()
             if b.arrowUp then
                 b.arrowUp:SetTexture(media.crumbSep)
                 b.arrowUp:SetTexCoord(0, 1, 0, 1)
-                b.arrowUp:SetSize(10, 10)
+                b.arrowUp:SetSize(8, 8)
                 b.arrowUp:ClearAllPoints()
-                b.arrowUp:SetPoint('LEFT', b, 'RIGHT', -2, 0)
+                b.arrowUp:SetPoint('LEFT', b, 'RIGHT', 1, 0)
                 b.arrowUp:SetAlpha(isLastVisible and 0 or 0.92)
             end
             if b.arrowDown then
                 b.arrowDown:SetTexture(media.crumbSep)
                 b.arrowDown:SetTexCoord(0, 1, 0, 1)
-                b.arrowDown:SetSize(10, 10)
+                b.arrowDown:SetSize(8, 8)
                 b.arrowDown:ClearAllPoints()
-                b.arrowDown:SetPoint('LEFT', b, 'RIGHT', -2, -1)
+                b.arrowDown:SetPoint('LEFT', b, 'RIGHT', 1, 0)
                 b.arrowDown:SetAlpha(isLastVisible and 0 or 0.92)
             end
-            if b.menuArrow and b.menuArrow.art then
-                if b.menuArrow.art.SetDesaturated then b.menuArrow.art:SetDesaturated(true) end
-                b.menuArrow.art:SetVertexColor(0.84, 0.68, 0.36, 0.95)
+            local ma = b.menuArrow
+            if ma then
+                ma:SetSize(18, 20)
+                ma:ClearAllPoints()
+                ma:SetPoint('RIGHT', b, 'RIGHT', -2, 0)
+                local mnt = ma.GetNormalTexture and ma:GetNormalTexture()
+                local mpt = ma.GetPushedTexture and ma:GetPushedTexture()
+                local mht = ma.GetHighlightTexture and ma:GetHighlightTexture()
+                if mnt then
+                    mnt:ClearAllPoints()
+                    mnt:SetAllPoints(ma)
+                    mnt:SetColorTexture(0, 0, 0, 0)
+                end
+                if mpt then
+                    mpt:ClearAllPoints()
+                    mpt:SetPoint('TOPLEFT', ma, 'TOPLEFT', 1, -1)
+                    mpt:SetPoint('BOTTOMRIGHT', ma, 'BOTTOMRIGHT', -1, 1)
+                    mpt:SetColorTexture(0.18, 0.13, 0.07, 0.35)
+                end
+                if mht then
+                    mht:ClearAllPoints()
+                    mht:SetPoint('TOPLEFT', ma, 'TOPLEFT', 1, -1)
+                    mht:SetPoint('BOTTOMRIGHT', ma, 'BOTTOMRIGHT', -1, 1)
+                    mht:SetColorTexture(0.84, 0.66, 0.32, 0.18)
+                end
+                if ma.art then
+                    ma.art:SetSize(9, 9)
+                    if ma.art.SetDesaturated then ma.art:SetDesaturated(true) end
+                    ma.art:SetVertexColor(0.84, 0.68, 0.36, 0.95)
+                end
             end
             if b.text then
+                b.text:ClearAllPoints()
+                if isHome then
+                    b.text:SetPoint('LEFT', b, 'LEFT', 10, 0)
+                    b.text:SetPoint('RIGHT', b, 'RIGHT', -10, 0)
+                    local tw = b.text:GetStringWidth()
+                    if tw and tw > 1 then
+                        b:SetWidth(math.min(128, math.max(44, tw + 22)))
+                    end
+                else
+                    b.text:SetPoint('LEFT', b, 'LEFT', 10, 0)
+                end
                 b.text:SetTextColor(isHome and 0.94 or 0.94, isHome and 0.80 or 0.88, isHome and 0.48 or 0.72, 1)
             end
         end
@@ -283,18 +473,20 @@ local function skinWayboundBar()
             skinCrumbButton(nav.home, true, lastIdx == 0)
             if not nav.home._sqEspSep then
                 local sep = nav.home:CreateTexture(nil, 'OVERLAY', nil, 3)
-                sep:SetTexture(media.crumbSep)
-                sep:SetSize(10, 10)
-                sep:SetPoint('RIGHT', nav.home, 'RIGHT', -5, 0)
                 nav.home._sqEspSep = sep
             end
+            nav.home._sqEspSep:SetTexture(media.crumbSep)
+            nav.home._sqEspSep:SetTexCoord(0, 1, 0, 1)
+            nav.home._sqEspSep:SetSize(8, 8)
+            nav.home._sqEspSep:ClearAllPoints()
+            nav.home._sqEspSep:SetPoint('LEFT', nav.home, 'RIGHT', 1, 0)
             nav.home._sqEspSep:SetShown(lastIdx > 0)
             if not nav.home._sqFitHooked and type(nav.home.Fit) == 'function' then
                 nav.home._sqFitHooked = true
                 local origFit = nav.home.Fit
                 nav.home.Fit = function(self, name)
                     origFit(self, name)
-                    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' then
+                    if ns.DarkSkin and ns.DarkSkin.isStudio then
                         skinCrumbButton(self, true, false)
                     end
                 end
@@ -302,10 +494,41 @@ local function skinWayboundBar()
         end
         if type(nav.btn) == 'table' then
             for i = 1, (nav.maxi or #nav.btn) do
-                skinCrumbButton(nav.btn[i], false, i == lastIdx)
+                local b = nav.btn[i]
+                if b then
+                    skinCrumbButton(b, false, i == lastIdx)
+                    if b:IsShown() then
+                        local p, rel, rp, ox, oy = b:GetPoint(1)
+                        if p == 'LEFT' and rp == 'RIGHT' and rel and math.abs((ox or 0) - 10) > 0.1 then
+                            b:ClearAllPoints()
+                            b:SetPoint('LEFT', rel, 'RIGHT', 10, oy or 0)
+                        end
+                    end
+                end
             end
         end
-        if nav.overflow then skinCrumbButton(nav.overflow, false, false) end
+        if nav.overflow then
+            skinCrumbButton(nav.overflow, false, false)
+            if not nav.overflow.text and not nav.overflow._sqOvText then
+                local fs = nav.overflow:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+                fs:SetPoint('CENTER', nav.overflow, 'CENTER', 0, 0)
+                fs:SetText('...')
+                nav.overflow._sqOvText = fs
+            end
+            if nav.overflow._sqOvText then
+                nav.overflow._sqOvText:SetTextColor(0.94, 0.80, 0.48, 1)
+            end
+            if not nav.overflow._sqEspSep then
+                local sep = nav.overflow:CreateTexture(nil, 'OVERLAY', nil, 3)
+                nav.overflow._sqEspSep = sep
+            end
+            nav.overflow._sqEspSep:SetTexture(media.crumbSep)
+            nav.overflow._sqEspSep:SetTexCoord(0, 1, 0, 1)
+            nav.overflow._sqEspSep:SetSize(8, 8)
+            nav.overflow._sqEspSep:ClearAllPoints()
+            nav.overflow._sqEspSep:SetPoint('LEFT', nav.overflow, 'RIGHT', 1, 0)
+            nav.overflow._sqEspSep:SetShown(nav.overflow:IsShown() and lastIdx > 0)
+        end
     end
 
     -- 3. Monochrome Inkscape antique-brass toolbar icons (compass, map, lock/unlock, gear)
@@ -313,7 +536,7 @@ local function skinWayboundBar()
     if kn then
         local function swapBtn(btn, texPath, sz)
             if not (btn and texPath) then return end
-            sz = sz or 20
+            sz = sz or 18
             if btn.wbBild then
                 btn.wbBild:SetTexture(texPath)
                 btn.wbBild:SetTexCoord(0, 1, 0, 1)
@@ -327,11 +550,15 @@ local function skinWayboundBar()
                 btn.wbLicht:SetVertexColor(1, 0.92, 0.72, 0.42)
             end
         end
-        swapBtn(kn.ich, media.compass, 20)
-        swapBtn(kn.wechsel, media.map, 20)
-        swapBtn(kn.rad, media.gear, 20)
-        local locked = type(_G.WBMT_DB) == 'table' and _G.WBMT_DB.locked == true
-        swapBtn(kn.schloss, locked and media.lock or media.unlock, 20)
+        swapBtn(kn.ich, media.compass, 18)
+        swapBtn(kn.wechsel, media.map, 18)
+        swapBtn(kn.rad, media.gear, 18)
+        local db = _G.WBMT_DB
+        local locked = type(db) == 'table' and (
+            (type(db.layers) == 'table' and db.layers.fest == true)
+            or db.locked == true
+        )
+        swapBtn(kn.schloss, locked and media.lock or media.unlock, 18)
     end
 
     -- 4. Expand/collapse chevron + subtle antique-brass vertical divider
@@ -347,7 +574,7 @@ local function skinWayboundBar()
                     if layer == 'OVERLAY' then
                         r:SetTexture(texPath)
                         r:SetTexCoord(0, 1, 0, 1)
-                        r:SetSize(16, 16)
+                        r:SetSize(14, 14)
                         r:SetVertexColor(1, 1, 1, 0.95)
                     end
                 end
@@ -359,24 +586,57 @@ local function skinWayboundBar()
     local lei = x.LEISTE
     if lei then
         if lei.holder then
-            if not lei.holder._sqEspTray then
-                local tray = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -4)
-                tray:SetPoint('TOPLEFT', lei.holder, 'TOPLEFT', -5, 4)
-                tray:SetPoint('BOTTOMRIGHT', lei.holder, 'BOTTOMRIGHT', 5, -4)
-                tray:SetColorTexture(0.055, 0.044, 0.034, 0.92)
-                lei.holder._sqEspTray = tray
-                local edge = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -3)
-                edge:SetPoint('TOPLEFT', tray, 'TOPLEFT', 0, 0)
-                edge:SetPoint('TOPRIGHT', tray, 'TOPRIGHT', 0, 0)
-                edge:SetHeight(1)
-                edge:SetColorTexture(0.72, 0.56, 0.26, 0.52)
-                lei.holder._sqEspTrayEdge = edge
+            local p1, _, rp1 = lei.holder:GetPoint(1)
+            local isWrapped = (p1 == 'TOPRIGHT' and rp1 == 'BOTTOMRIGHT')
+                or (lei.sep ~= nil and not lei.sep:IsShown())
+            if isWrapped then
+                if not lei.holder._sqEspTray then
+                    local tray = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -4)
+                    tray:SetPoint('TOPLEFT', lei.holder, 'TOPLEFT', -4, 3)
+                    tray:SetPoint('BOTTOMRIGHT', lei.holder, 'BOTTOMRIGHT', 4, -3)
+                    lei.holder._sqEspTray = tray
+                    local edge = lei.holder:CreateTexture(nil, 'BACKGROUND', nil, -3)
+                    edge:SetPoint('TOPLEFT', tray, 'TOPLEFT', 0, 0)
+                    edge:SetPoint('TOPRIGHT', tray, 'TOPRIGHT', 0, 0)
+                    edge:SetHeight(1)
+                    edge:SetColorTexture(0.72, 0.56, 0.26, 0.52)
+                    lei.holder._sqEspTrayEdge = edge
+                else
+                    lei.holder._sqEspTray:ClearAllPoints()
+                    lei.holder._sqEspTray:SetPoint('TOPLEFT', lei.holder, 'TOPLEFT', -4, 3)
+                    lei.holder._sqEspTray:SetPoint('BOTTOMRIGHT', lei.holder, 'BOTTOMRIGHT', 4, -3)
+                end
+                if isChar then lei.holder._sqEspTray:SetColorTexture(0.046, 0.049, 0.054, 0.92)
+                else lei.holder._sqEspTray:SetColorTexture(0.055, 0.044, 0.034, 0.92) end
+                lei.holder._sqEspTray:Show()
+                if skin.SmallBorder then
+                    if not lei.holder._sqEspTrayBorder and not InCombatLockdown() then
+                        local borderHost = skin:SmallBorder(lei.holder)
+                        if borderHost then
+                            borderHost:ClearAllPoints()
+                            borderHost:SetPoint('TOPLEFT', lei.holder._sqEspTray, 'TOPLEFT', 0, 0)
+                            borderHost:SetPoint('BOTTOMRIGHT', lei.holder._sqEspTray, 'BOTTOMRIGHT', 0, 0)
+                            lei.holder._sqEspTrayBorder = borderHost
+                        end
+                    elseif lei.holder._sqEspTrayBorder then
+                        skin:SmallBorder(lei.holder)
+                    end
+                end
+                if lei.holder._sqEspTrayBorder then
+                    lei.holder._sqEspTrayBorder:Show()
+                    if lei.holder._sqEspTrayEdge then lei.holder._sqEspTrayEdge:Hide() end
+                elseif lei.holder._sqEspTrayEdge then
+                    lei.holder._sqEspTrayEdge:Show()
+                end
+            else
+                if lei.holder._sqEspTray then lei.holder._sqEspTray:Hide() end
+                if lei.holder._sqEspTrayEdge then lei.holder._sqEspTrayEdge:Hide() end
+                if lei.holder._sqEspTrayBorder then lei.holder._sqEspTrayBorder:Hide() end
             end
-            lei.holder._sqEspTray:Show()
-            if lei.holder._sqEspTrayEdge then lei.holder._sqEspTrayEdge:Show() end
         end
         local function tintLayerIcons()
-            if not (ns.DarkSkin and ns.DarkSkin.material == 'espresso') then return end
+            if not (ns.DarkSkin and ns.DarkSkin.isStudio) then return end
+            local charMode = ns.DarkSkin.material == 'charcoal'
             for _, b in ipairs(lei.btns or {}) do
                 if b.ring then
                     if b.mRing and b.ring.RemoveMaskTexture then
@@ -387,7 +647,8 @@ local function skinWayboundBar()
                     b.ring:SetVertexColor(1, 1, 1, 1)
                 end
                 if b.disc then
-                    b.disc:SetColorTexture(0.052, 0.042, 0.032, 0.95)
+                    if charMode then b.disc:SetColorTexture(0.044, 0.046, 0.051, 0.95)
+                    else b.disc:SetColorTexture(0.052, 0.042, 0.032, 0.95) end
                 end
                 if b.icon then
                     if b.icon.SetDesaturated then b.icon:SetDesaturated(true) end
@@ -424,20 +685,19 @@ local function syncWayboundDocked(map)
     if not (map and x and q and wbFrame and x.docked) then return end
     if not wayboundMapOwned(map) then return end
     if InCombatLockdown() and wbFrame:IsProtected() then Drawer.pending = true; return end
-    local s = map:GetScale()
-    if type(s) ~= 'number' or s <= 0 then s = 1 end
-    local kk = (type(q.UiK) == 'function' and select(2, pcall(q.UiK, map))) or 1
-    if type(kk) ~= 'number' or kk <= 0 then kk = 1 end
+    local s, kk, bf, bfW, readerScale = wayboundDockMetrics(map, x)
     local targetScale = kk / s
     if math.abs((wbFrame:GetScale() or 1) - targetScale) > 0.0005 then
         wbFrame:SetScale(targetScale)
     end
+    local barScale = math.max(0.50, math.min(0.64, (readerScale * 0.90) / kk))
+    if x.bar and math.abs((x.bar:GetScale() or 1) - barScale) > 0.0005 then
+        x.bar:SetScale(barScale)
+    end
     -- Match CompanionReader's exact 38-unit header bottom (scaled to BorderFrame)
     -- and inset 4px inside BorderFrame's carved wood border so no parchment
     -- sliver peeks above Waybound's bar and nothing clips the left/right beams.
-    local bf = map.BorderFrame
     local padTop = (bf and map:GetTop() and bf:GetTop()) and math.max(0, bf:GetTop() - map:GetTop()) or 0
-    local bfW = (bf and bf:GetWidth() and bf:GetWidth() > 100) and bf:GetWidth() or (map:GetWidth() or 702)
     local topOff = (ns.CompanionReader ~= nil) and (38 * (bfW / 780) - padTop) or (tonumber(q.TOP) or 24)
     local sideInset = 4 * s / kk
     local sc = map.ScrollContainer
@@ -446,10 +706,20 @@ local function syncWayboundDocked(map)
     wbFrame:SetPoint('TOP', map, 'TOP', 0, -topOff * s / kk)
     wbFrame:SetPoint('LEFT', leftHost, 'LEFT', sideInset, 0)
     wbFrame:SetPoint('BOTTOMRIGHT', sc or map, 'BOTTOMRIGHT', -sideInset, sideInset)
+    local barH = tonumber(x.BAR_H) or 34
+    local insetH = (x.LOOK and x.LOOK.nav) and 3 or 0
     if type(q.Inner) == 'function' then
-        local barH = tonumber(x.BAR_H) or 34
-        local insetH = (x.LOOK and x.LOOK.nav) and 3 or 0
         pcall(q.Inner, 0, 0, barH + insetH, 0, 0)
+    end
+    local isEsp = ns.DarkSkin and ns.DarkSkin.isStudio and type(ns.DarkSkin.ESPRESSO_MEDIA) == 'table'
+    if x.LOOK and x.LOOK.inl then
+        x.LOOK.inl:SetAlpha(isEsp and 0 or 1)
+    end
+    if x.vp then
+        local barVisualH = barH * barScale + (isEsp and 0 or insetH)
+        x.vp:ClearAllPoints()
+        x.vp:SetPoint('TOPLEFT', wbFrame, 'TOPLEFT', 0, -barVisualH)
+        x.vp:SetPoint('BOTTOMRIGHT', wbFrame, 'BOTTOMRIGHT', 0, 0)
     end
     if bf and bf.SetFrameStrata and not (InCombatLockdown() and bf:IsProtected()) then
         local mapStrata = (map.GetFrameStrata and map:GetFrameStrata()) or 'HIGH'
@@ -459,8 +729,13 @@ local function syncWayboundDocked(map)
     end
     syncWayboundChrome(true)
     syncWorldMapNativeHeader(map)
-    if x.LEISTE and type(x.LEISTE.layout) == 'function' then pcall(x.LEISTE.layout) end
+    if x.LEISTE and type(x.LEISTE.apply) == 'function' then
+        pcall(x.LEISTE.apply)
+    elseif x.LEISTE and type(x.LEISTE.layout) == 'function' then
+        pcall(x.LEISTE.layout)
+    end
     pcall(skinWayboundBar)
+    pcall(skinWayboundCoords, x, true, readerScale, kk)
     if type(x.MapDirty) == 'function' then pcall(x.MapDirty) end
     if ns.CompanionReader and type(ns.CompanionReader.SyncStrata) == 'function' then
         pcall(ns.CompanionReader.SyncStrata, ns.CompanionReader)
@@ -574,8 +849,20 @@ local function installWayboundBridge()
             local ret = origBack(...)
             if wayboundMapOwned(_G.WorldMapFrame) then
                 syncWayboundChrome(true)
+                pcall(skinWayboundBar)
             end
             return ret
+        end
+    end
+
+    if type(x.SymSize) == 'function' then
+        local origSymSize = x.SymSize
+        x.SymSize = function(...)
+            local sz = origSymSize(...)
+            if wayboundMapOwned(_G.WorldMapFrame) and type(sz) == 'number' then
+                return math.min(sz, 22)
+            end
+            return sz
         end
     end
 
@@ -595,6 +882,9 @@ local function installWayboundBridge()
             return ret
         end
     end
+    if x.KNOEPFE and x.KNOEPFE.schloss and x.KNOEPFE.schloss.HookScript then
+        x.KNOEPFE.schloss:HookScript('OnClick', function() pcall(skinWayboundBar) end)
+    end
     if x.AUSFAHREN and x.AUSFAHREN.knopf and x.AUSFAHREN.knopf.HookScript then
         x.AUSFAHREN.knopf:HookScript('OnClick', function() pcall(skinWayboundBar) end)
     end
@@ -606,9 +896,26 @@ local function installWayboundBridge()
             return ret
         end
     end
+    if x.LEISTE and type(x.LEISTE.apply) == 'function' then
+        local origApply = x.LEISTE.apply
+        x.LEISTE.apply = function(...)
+            local ret = origApply(...)
+            pcall(skinWayboundBar)
+            return ret
+        end
+    end
+    if x.bar and x.bar.HookScript then
+        x.bar:HookScript('OnSizeChanged', function() pcall(skinWayboundBar) end)
+    end
     if ns.DarkSkin and ns.DarkSkin.OnTheme and not Drawer._sqWbThemeHooked then
         Drawer._sqWbThemeHooked = true
-        ns.DarkSkin:OnTheme(function() pcall(skinWayboundBar) end)
+        ns.DarkSkin:OnTheme(function()
+            pcall(skinWayboundBar)
+            local wx = wayboundX()
+            if wx then
+                pcall(skinWayboundCoords, wx, wayboundMapOwned(_G.WorldMapFrame) and wx.docked == true)
+            end
+        end)
     end
     if x.frame and x.frame.HookScript then
         x.frame:HookScript('OnShow', function()
@@ -651,11 +958,16 @@ end
 -- while the sheet is closed), in the quest drawer's frame units. Nil when the
 -- sheet is no chat drawer.
 local function reachHeight()
-    local top = CharacterFrame and ns.LayoutWindows:DrawerTop(CharacterFrame)
-    local _, _, base = panelRect()
-    if not top or not base then return end
+    local lw = ns.LayoutWindows
+    local top = CharacterFrame and lw and ((lw.BaselineDrawerTop and lw:BaselineDrawerTop(CharacterFrame)) or lw:DrawerTop(CharacterFrame))
+    local drawer = ns.QuestDrawer and ns.QuestDrawer.frame
+    local dScale = drawer and drawer:GetEffectiveScale() or 1
+    local uiScale = UIParent:GetEffectiveScale()
+    local dBot = drawer and drawer:GetBottom()
+    local base = (dBot and dScale > 0 and uiScale > 0) and (dBot * dScale / uiScale) or select(3, panelRect())
+    if not top or not base or dScale <= 0 then return end
     local _, ph, _, uy = ns.LayoutEditor:Metrics()
-    local reach = ((ph - top) / uy - base) * UIParent:GetEffectiveScale() / ns.QuestDrawer.frame:GetEffectiveScale()
+    local reach = ((ph - top) / uy - base) * uiScale / dScale
     if reach > 0 then return reach end
 end
 
@@ -703,16 +1015,20 @@ local function place(self)
     local tall = listHeight * drawer:GetEffectiveScale() / UIParent:GetEffectiveScale()
     local scale = math.max(.1, math.min((room - MARGIN) / effWidth, tall / effHeight))
     if math.abs(map:GetScale() - scale) > .0005 then map:SetScale(scale) end
+    local skin = ns.DarkSkin
+    local borderOwner = map.BorderFrame or map
+    if skin and skin.MatchBorderScale then skin:MatchBorderScale(borderOwner, drawer, 'dialog') end
     local point, relativePoint = 'BOTTOMLEFT', 'BOTTOMRIGHT'
     if toLeft then point, relativePoint = 'BOTTOMRIGHT', 'BOTTOMLEFT' end
-    -- Exact screen-pixel gap so WorldMapFrame.BorderFrame's carved dialog rim
-    -- and QuestDrawer's carved compact rim kiss flush with zero corner smash.
-    local skin = ns.DarkSkin
+    -- Exact screen-pixel gap so WorldMapFrame.BorderFrame's proportional dialog rim
+    -- and QuestDrawer's compact rim kiss flush with zero corner smash.
     local mapEff = scale * UIParent:GetEffectiveScale()
     local seamLocal = 0
-    if skin and skin.material and skin.material ~= 'gear' and skin.RimOuterWidth then
-        local dScale = drawer:GetEffectiveScale()
-        local gapPx = skin:RimOuterWidth('compact') * dScale + skin:RimOuterWidth('dialog') * mapEff
+    if skin and skin.RimOuterPixels then
+        local gapPx = skin:RimOuterPixels(drawer, 'compact') + skin:RimOuterPixels(borderOwner, 'dialog')
+        if skin.material == 'gear' then
+            gapPx = math.max(0, skin:RimOuterPixels(borderOwner, 'dialog') - skin:RimOuterPixels(drawer, 'compact'))
+        end
         seamLocal = mapEff > 0 and (gapPx / mapEff) or 0
     end
     local xOff = toLeft and (-padRight - seamLocal) or (padLeft + seamLocal)
@@ -1085,7 +1401,11 @@ function Drawer:PlaceCloser()
     -- outside the list, centred on the map's height. List frame units, like
     -- the opener's offset.
     local k = map:GetEffectiveScale() / drawer:GetEffectiveScale()
-    local inset = (skin.RimOuterWidth and skin:RimOuterWidth('compact') or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)) + 2
+    local dScale = drawer:GetEffectiveScale()
+    local inset = ((skin.RimOuterPixels and dScale and dScale > 0)
+        and (skin:RimOuterPixels(skin.questFrame or drawer, 'compact') / dScale)
+        or (skin.RimOuterWidth and skin:RimOuterWidth('compact'))
+        or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)) + 2
     local x = leftward(panelRect()) and (left + width) * k - inset or left * k + inset
     back:ClearAllPoints()
     back:SetPoint('CENTER', drawer, 'BOTTOMLEFT', x - dleft, (bottom + height / 2) * k - dbottom)
@@ -1117,7 +1437,11 @@ function Drawer:Attach()
     quests.closeButton:SetAttribute('type', enabled() and self.closeTarget and 'click' or nil)
     -- Centred on that side, 2 beyond the compact rim's painted outer edge: the
     -- meter arrow's place on the minimap panel's side.
-    local out = (skin.RimOuterWidth and skin:RimOuterWidth('compact') or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)) + 2
+    local fScale = frame:GetEffectiveScale()
+    local out = ((skin.RimOuterPixels and fScale and fScale > 0)
+        and (skin:RimOuterPixels(skin.questFrame or frame, 'compact') / fScale)
+        or (skin.RimOuterWidth and skin:RimOuterWidth('compact'))
+        or (skin.styles.compact.offset - skin.styles.compact.edge * 4.5 / 13)) + 2
     arrow:ClearAllPoints()
     if leftward(panelRect()) then arrow:SetPoint('CENTER', frame, 'LEFT', -out, 0)
     else arrow:SetPoint('CENTER', frame, 'RIGHT', out, 0) end

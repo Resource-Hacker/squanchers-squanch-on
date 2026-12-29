@@ -63,7 +63,7 @@ local function fontPath()
 end
 
 local function barTexture()
-    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE then
+    if ns.DarkSkin and ns.DarkSkin.isStudio and ns.DarkSkin.ESPRESSO_BAR_FILE then
         return ns.DarkSkin.ESPRESSO_BAR_FILE
     end
     if ns.Media and ns.Media.Resolve then
@@ -79,75 +79,157 @@ local function roleTex(role)
     return ns.UnitFrames:Resolve('texture', 'Interface\\AddOns\\ElvUI_BenikUI\\media\\textures\\roleIcons\\' .. art .. '.tga')
 end
 
+local CLASS_ICON_TEX = [[Interface\WorldStateFrame\Icons-Classes]]
+
+local function applyClassIcon(tex, token, w, h)
+    tex:SetTexture(CLASS_ICON_TEX)
+    local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[token]
+    if coords then
+        local l, r, t, b = coords[1], coords[2], coords[3], coords[4]
+        -- Trim outer 8% margin and crop to aspect ratio so crests stay crisp & circular-centered
+        local dx, dy = (r - l) * 0.06, (b - t) * 0.06
+        l, r, t, b = l + dx, r - dx, t + dy, b - dy
+        if w and h and w > 0 and h > 0 then
+            if w > h then
+                local trim = (1 - h / w) * (b - t) * 0.5
+                t, b = t + trim, b - trim
+            elseif h > w then
+                local trim = (1 - w / h) * (r - l) * 0.5
+                l, r = l + trim, r - trim
+            end
+        end
+        tex:SetTexCoord(l, r, t, b)
+    else
+        tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+end
+
 local function createPreviewCell(parent, index, compact)
     local cell = CreateFrame('Frame', nil, parent)
     cell:EnableMouse(false)
 
     local skin = ns.DarkSkin
-    local style = compact and 'inner' or 'compact'
+    local style = compact and 'inner' or 'unit'
     if skin then
         cell.panel = skin:Panel(cell, style, 0)
     end
     local bg = cell:CreateTexture(nil, 'BACKGROUND', nil, -6)
-    bg:SetAllPoints(cell)
-    if skin then skin:PaintFill(bg) else bg:SetColorTexture(0.06, 0.06, 0.06, 0.82) end
+    if not compact and cell.panel and skin and skin.FitPanelBackground then
+        skin:FitPanelBackground(bg, cell.panel)
+        bg:SetColorTexture(0.04, 0.04, 0.04, 0.86)
+    else
+        bg:SetAllPoints(cell)
+        if skin then skin:PaintFill(bg) else bg:SetColorTexture(0.06, 0.06, 0.06, 0.82) end
+    end
     cell.bg = bg
+
+    -- Subtle inner ambient class/health glow matching OriginalUnitFrameLighting on Player/Pet
+    local glow = cell:CreateTexture(nil, 'BACKGROUND', nil, -4)
+    if not compact and cell.panel and skin and skin.FitPanelBackground then
+        skin:FitPanelBackground(glow, cell.panel)
+    else
+        glow:SetAllPoints(cell)
+    end
+    glow:SetTexture(WHITE)
+    glow:SetGradient('VERTICAL', CreateColor(0.25, 0.65, 0.35, 0.32), CreateColor(0.05, 0.12, 0.08, 0.04))
+    if compact then glow:Hide() end
+    cell.glow = glow
+
+    -- Portrait box (miniature twin of Player/Pet portrait on left or right side)
+    local portBox = CreateFrame('Frame', nil, cell)
+    portBox:SetFrameLevel(cell:GetFrameLevel() + 2)
+    portBox:EnableMouse(false)
+    local portBg = portBox:CreateTexture(nil, 'BACKGROUND', nil, -2)
+    portBg:SetAllPoints(portBox)
+    portBg:SetColorTexture(0.054, 0.054, 0.054, 0.92)
+    local portTex = portBox:CreateTexture(nil, 'ARTWORK')
+    portTex:SetPoint('TOPLEFT', portBox, 'TOPLEFT', 1, -1)
+    portTex:SetPoint('BOTTOMRIGHT', portBox, 'BOTTOMRIGHT', -1, 1)
+    local portModel = CreateFrame('PlayerModel', nil, portBox)
+    portModel:SetPoint('TOPLEFT', portBox, 'TOPLEFT', 1, -1)
+    portModel:SetPoint('BOTTOMRIGHT', portBox, 'BOTTOMRIGHT', -1, 1)
+    portModel:SetFrameLevel(portBox:GetFrameLevel() + 1)
+    portModel:EnableMouse(false)
+    portModel:Hide()
+    if skin and skin.SmallBorder then
+        portBox.border = skin:SmallBorder(portBox)
+        portBox.border:SetFrameLevel(portBox:GetFrameLevel() + 3)
+    end
+    portBox:Hide()
+    cell.portraitBox = portBox
+    cell.portraitBg = portBg
+    cell.portraitTex = portTex
+    cell.portraitModel = portModel
 
     local hp = CreateFrame('StatusBar', nil, cell)
     hp:SetStatusBarTexture(barTexture())
     hp:SetMinMaxValues(0, 1)
     hp:SetValue(1)
-    hp:SetFrameLevel(cell:GetFrameLevel() + 1)
+    hp:SetFrameLevel(cell:GetFrameLevel() + 2)
     cell.hp = hp
 
-    local hpBg = hp:CreateTexture(nil, 'BACKGROUND')
+    local hpBg = hp:CreateTexture(nil, 'BACKGROUND', nil, -2)
     hpBg:SetAllPoints(hp)
-    hpBg:SetColorTexture(0.03, 0.03, 0.03, 0.85)
+    hpBg:SetColorTexture(0.054, 0.054, 0.054, 0.80)
     cell.hpBg = hpBg
+
+    -- Missing-health tint strip (mirrors UnitFrames.lua PaintBar transparentHealth)
+    local hpLoss = hp:CreateTexture(nil, 'BACKGROUND', nil, -1)
+    hpLoss:SetTexture(WHITE)
+    hpLoss:Hide()
+    cell.hpLoss = hpLoss
 
     local pw = CreateFrame('StatusBar', nil, cell)
     pw:SetStatusBarTexture(barTexture())
     pw:SetMinMaxValues(0, 1)
     pw:SetValue(1)
-    pw:SetFrameLevel(cell:GetFrameLevel() + 1)
+    pw:SetFrameLevel(cell:GetFrameLevel() + 6)
     cell.pw = pw
+
+    local pwBg = pw:CreateTexture(nil, 'BACKGROUND')
+    pwBg:SetAllPoints(pw)
+    pwBg:SetColorTexture(0.03, 0.03, 0.03, 0.92)
+    cell.pwBg = pwBg
 
     local overlay = CreateFrame('Frame', nil, cell)
     overlay:SetAllPoints(cell)
-    overlay:SetFrameLevel(cell:GetFrameLevel() + 3)
+    overlay:SetFrameLevel(cell:GetFrameLevel() + 10)
     cell.overlay = overlay
 
     local name = overlay:CreateFontString(nil, 'OVERLAY')
-    name:SetFont(fontPath(), compact and 9 or 11, 'OUTLINE')
-    name:SetJustifyH('LEFT')
+    name:SetFont(fontPath(), compact and 9 or 9, 'OUTLINE')
+    name:SetJustifyH('CENTER')
     name:SetWordWrap(false)
     cell.name = name
 
     local pct = overlay:CreateFontString(nil, 'OVERLAY')
-    pct:SetFont(fontPath(), compact and 8 or 10, 'OUTLINE')
+    pct:SetFont(fontPath(), compact and 8 or 8, 'OUTLINE')
     pct:SetJustifyH('RIGHT')
     pct:SetWordWrap(false)
     cell.pct = pct
 
     local role = overlay:CreateTexture(nil, 'OVERLAY')
-    role:SetSize(12, 12)
-    role:SetPoint('TOPLEFT', cell, 'TOPLEFT', 3, -3)
+    role:SetSize(10, 10)
+    role:SetPoint('TOPLEFT', cell, 'TOPLEFT', 2, -2)
     cell.role = role
 
     local leader = overlay:CreateTexture(nil, 'OVERLAY')
     leader:SetTexture(LEADER_TEX)
-    leader:SetSize(12, 12)
+    leader:SetSize(11, 11)
     leader:SetPoint('TOPRIGHT', cell, 'TOPRIGHT', -2, 5)
     cell.leader = leader
 
     local ready = overlay:CreateTexture(nil, 'OVERLAY')
     ready:SetTexture(READY_TEX)
-    ready:SetSize(16, 16)
+    ready:SetSize(14, 14)
     ready:SetPoint('CENTER', hp, 'CENTER', 0, 0)
     cell.ready = ready
 
     if skin and skin.SmallBorder then
         cell.hpBorder = skin:SmallBorder(hp)
+        cell.hpBorder:SetFrameLevel(hp:GetFrameLevel() + 2)
+        cell.pwBorder = skin:SmallBorder(pw)
+        cell.pwBorder:SetFrameLevel(pw:GetFrameLevel() + 2)
     end
     return cell
 end
@@ -167,13 +249,31 @@ end
 
 local function layoutPartyPreview()
     local uf = ns.UnitFrames
+    local skin = ns.DarkSkin
     local c = uf and uf.db and uf.db.units and uf.db.units.party
-    local w = c and c.width or 200
-    local h = c and c.height or 50
-    local vGap = c and c.verticalSpacing or 6
-    local pH = (c and c.power and c.power.enable ~= false) and math.max(5, math.min(13, c.power.height or 10)) or 0
+    local w = c and c.width or 106
+    local h = c and c.height or 29
+    local rimPad = (skin and skin.RimOuterWidth) and (skin:RimOuterWidth('unit') * 2) or 0
+    local vGap = (c and c.verticalSpacing or 8) + rimPad
+    local hGap = (c and c.horizontalSpacing or 8) + rimPad
+    local usePower = not c or not c.power or c.power.enable ~= false
+    local spacedPower = usePower and c and c.power and c.power.width == 'spaced'
+    local pH = usePower and math.max(5, math.min(13, (c and c.power and c.power.height) or 7)) or 0
+    local portCfg = c and c.portrait
+    local usePort = (not portCfg or portCfg.enable ~= false) and not (portCfg and portCfg.overlay)
+    local portW = usePort and math.max(16, math.min(math.floor(w * 0.42), (portCfg and portCfg.width) or 25)) or 0
+    local portStyle = (portCfg and portCfg.style) or '3D'
+    local orientRight = c and c.orientation == 'RIGHT'
+    local transparentHP = uf and uf.db and uf.db.colors and uf.db.colors.transparentHealth == true
+    local showHealthText = c and c.health and type(c.health.text_format) == 'string' and c.health.text_format:match('%S') ~= nil
     local host = ensureContainer('party')
-    host:SetSize(w, h * 5 + vGap * 4)
+    local grow = (c and c.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)') or 'DOWN'
+    local horizontal = (grow == 'LEFT' or grow == 'RIGHT')
+    if horizontal then
+        host:SetSize(w * 5 + hGap * 4, h)
+    else
+        host:SetSize(w, h * 5 + vGap * 4)
+    end
     host:ClearAllPoints()
     local mover = uf and uf.movers and uf.movers.party
     if mover then
@@ -181,7 +281,8 @@ local function layoutPartyPreview()
     else
         host:SetPoint('LEFT', UIParent, 'LEFT', 35, 120)
     end
-    local grow = (c and c.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)') or 'DOWN'
+    local playerName = UnitName and UnitName('player')
+    host:Show()
     for i, sample in ipairs(PARTY_SAMPLES) do
         local cell = host.cells[i]
         if not cell then
@@ -189,48 +290,160 @@ local function layoutPartyPreview()
             host.cells[i] = cell
         end
         cell:SetSize(w, h)
+        cell:Show()
         cell:ClearAllPoints()
         if grow == 'UP' then
             cell:SetPoint('BOTTOMLEFT', host, 'BOTTOMLEFT', 0, (i - 1) * (h + vGap))
         elseif grow == 'RIGHT' then
-            cell:SetPoint('TOPLEFT', host, 'TOPLEFT', (i - 1) * (w + math.max(4, vGap)), 0)
+            cell:SetPoint('TOPLEFT', host, 'TOPLEFT', (i - 1) * (w + hGap), 0)
+        elseif grow == 'LEFT' then
+            cell:SetPoint('TOPRIGHT', host, 'TOPRIGHT', -(i - 1) * (w + hGap), 0)
         else
             cell:SetPoint('TOPLEFT', host, 'TOPLEFT', 0, -(i - 1) * (h + vGap))
         end
-        cell.hp:ClearAllPoints()
-        cell.hp:SetPoint('TOPLEFT', cell, 'TOPLEFT', 3, -3)
-        cell.hp:SetPoint('BOTTOMRIGHT', cell, 'BOTTOMRIGHT', -3, 3 + (pH > 0 and (pH + 2) or 0))
-        cell.hp:SetStatusBarTexture(barTexture())
+        if cell.panel and skin and skin.FitPanelBackground then
+            skin:FitPanelBackground(cell.bg, cell.panel)
+            if cell.glow then skin:FitPanelBackground(cell.glow, cell.panel) end
+        end
+
         local r, g, b = classRGB(sample.class)
-        cell.hp:SetStatusBarColor(r, g, b, 0.92)
+        if cell.glow then
+            cell.glow:SetGradient('VERTICAL',
+                CreateColor(r * 0.55 + 0.15, g * 0.55 + 0.15, b * 0.55 + 0.10, 0.34),
+                CreateColor(0.03, 0.03, 0.03, 0.02))
+            cell.glow:Show()
+        end
+
+        -- Health bar geometry mirrors UnitFrames.lua:ConfigureFrame (portrait side + spaced vs fill power bar)
+        local bottomOff = 1
+        if spacedPower then
+            bottomOff = math.floor(pH * 0.5 + 0.5)
+        elseif usePower then
+            bottomOff = 1 + pH + 1
+        end
+        cell.hp:ClearAllPoints()
+        cell.hp:SetPoint('TOPLEFT', cell, 'TOPLEFT', 1 + (orientRight and 0 or portW), -1)
+        cell.hp:SetPoint('BOTTOMRIGHT', cell, 'BOTTOMRIGHT', -1 - (orientRight and portW or 0), bottomOff)
+        if transparentHP then
+            cell.hp:SetStatusBarTexture(WHITE)
+            cell.hp:SetStatusBarColor(r * 0.14 + 0.05, g * 0.14 + 0.05, b * 0.14 + 0.05, 0.84)
+            cell.hpBg:SetColorTexture(0.045, 0.045, 0.048, 0.88)
+            local fillTex = cell.hp:GetStatusBarTexture()
+            cell.hpLoss:ClearAllPoints()
+            if fillTex and sample.hp < 0.995 then
+                cell.hpLoss:SetPoint('TOPLEFT', fillTex, 'TOPRIGHT')
+                cell.hpLoss:SetPoint('BOTTOMLEFT', fillTex, 'BOTTOMRIGHT')
+                cell.hpLoss:SetPoint('BOTTOMRIGHT', cell.hp, 'BOTTOMRIGHT')
+                cell.hpLoss:SetColorTexture(r * 0.72, g * 0.72, b * 0.72, 0.65)
+                cell.hpLoss:Show()
+            else
+                cell.hpLoss:Hide()
+            end
+        else
+            cell.hp:SetStatusBarTexture(barTexture())
+            cell.hp:SetStatusBarColor(r, g, b, 0.92)
+            cell.hpBg:SetColorTexture(0.03, 0.03, 0.03, 0.85)
+            cell.hpLoss:Hide()
+        end
         cell.hp:SetValue(sample.hp)
-        if pH > 0 then
+
+        -- Portrait box (mirrors UnitFrames.lua:configurePortrait)
+        if usePort then
+            cell.portraitBox:ClearAllPoints()
+            if orientRight then
+                cell.portraitBox:SetPoint('TOPRIGHT', cell, 'TOPRIGHT', -1, -1)
+                cell.portraitBox:SetPoint('BOTTOMLEFT', cell.hp, 'BOTTOMRIGHT', 1, 0)
+            else
+                cell.portraitBox:SetPoint('TOPLEFT', cell, 'TOPLEFT', 1, -1)
+                cell.portraitBox:SetPoint('BOTTOMRIGHT', cell.hp, 'BOTTOMLEFT', -1, 0)
+            end
+            cell.portraitBox:Show()
+            local isSelf = (sample.name == 'Squancher') or (playerName and sample.name == playerName)
+            if portStyle == '3D' and isSelf and cell.portraitModel then
+                cell.portraitTex:Hide()
+                cell.portraitModel:Show()
+                cell.portraitModel:ClearModel()
+                cell.portraitModel:SetUnit('player')
+                cell.portraitModel:SetPortraitZoom(1)
+                cell.portraitModel:SetCamDistanceScale((portCfg and portCfg.camDistanceScale) or 1.25)
+                cell.portraitModel:SetRotation(math.rad((portCfg and portCfg.rotation) or 0))
+                if cell.portraitModel.SetPaused then cell.portraitModel:SetPaused((portCfg and portCfg.paused) ~= false) end
+                if cell.portraitModel.SetModelAlpha then cell.portraitModel:SetModelAlpha(sample.far and 0.45 or 1) end
+            else
+                if cell.portraitModel then cell.portraitModel:Hide() end
+                applyClassIcon(cell.portraitTex, sample.class, portW - 2, math.max(12, h - bottomOff - 2))
+                cell.portraitTex:SetDesaturated(portCfg and portCfg.desaturation and portCfg.desaturation > 0.4)
+                cell.portraitTex:SetVertexColor(1, 1, 1, 1)
+                cell.portraitTex:Show()
+            end
+        else
+            if cell.portraitModel then cell.portraitModel:Hide() end
+            cell.portraitBox:Hide()
+        end
+
+        -- Power bar (mirrors UnitFrames.lua:Configure_Power spaced vs fill)
+        if usePower and pH > 0 then
             cell.pw:ClearAllPoints()
-            cell.pw:SetPoint('BOTTOMLEFT', cell, 'BOTTOMLEFT', 3, 3)
-            cell.pw:SetPoint('BOTTOMRIGHT', cell, 'BOTTOMRIGHT', -3, 3)
-            cell.pw:SetHeight(pH)
+            if spacedPower then
+                local pwW = math.max(20, math.floor((w - 2) * 0.5))
+                local pwY = math.max(0, math.floor((pH - 1) * 0.5 - pH * 0.5 + 1))
+                cell.pw:SetSize(pwW, math.max(4, pH - 1))
+                if orientRight then
+                    cell.pw:SetPoint('BOTTOMLEFT', cell, 'BOTTOMLEFT', 5, pwY)
+                else
+                    cell.pw:SetPoint('BOTTOMRIGHT', cell, 'BOTTOMRIGHT', -5, pwY)
+                end
+            else
+                cell.pw:SetPoint('BOTTOMLEFT', cell, 'BOTTOMLEFT', 1 + (orientRight and 0 or portW), 1)
+                cell.pw:SetPoint('BOTTOMRIGHT', cell, 'BOTTOMRIGHT', -1 - (orientRight and portW or 0), 1)
+                cell.pw:SetHeight(pH)
+            end
             cell.pw:SetStatusBarTexture(barTexture())
-            cell.pw:SetStatusBarColor(sample.power[1], sample.power[2], sample.power[3], 0.92)
+            cell.pw:SetStatusBarColor(sample.power[1], sample.power[2], sample.power[3], 0.96)
             cell.pw:SetValue(sample.mp)
             cell.pw:Show()
         else
             cell.pw:Hide()
         end
-        cell.name:SetFont(fontPath(), 11, 'OUTLINE')
+
+        -- Name centered cleanly on health bar (matching Player/Pet)
+        local nameSize = (c and c.name and c.name.size) or (h <= 36 and 9 or 10)
+        cell.name:SetFont(fontPath(), nameSize, 'OUTLINE')
         cell.name:ClearAllPoints()
-        cell.name:SetPoint('LEFT', cell.hp, 'LEFT', 18, 0)
-        cell.name:SetPoint('RIGHT', cell.pct, 'LEFT', -4, 0)
+        local nameY = spacedPower and 2 or 0
+        cell.name:SetPoint('CENTER', cell.hp, 'CENTER', 0, nameY)
+        cell.name:SetWidth(math.max(24, w - portW - 8))
+        cell.name:SetJustifyH('CENTER')
         cell.name:SetText(sample.name)
-        cell.name:SetTextColor(r, g, b, 1)
-        cell.pct:SetFont(fontPath(), 10, 'OUTLINE')
-        cell.pct:ClearAllPoints()
-        cell.pct:SetPoint('RIGHT', cell.hp, 'RIGHT', -6, 0)
-        cell.pct:SetText(string.format('%d%%', math.floor(sample.hp * 100 + 0.5)))
-        cell.pct:SetTextColor(0.94, 0.92, 0.86, 1)
+        if transparentHP then
+            cell.name:SetTextColor(0.95, 0.93, 0.88, 1)
+        else
+            cell.name:SetTextColor(r, g, b, 1)
+        end
+
+        if showHealthText then
+            cell.pct:SetFont(fontPath(), math.max(7, nameSize - 1), 'OUTLINE')
+            cell.pct:ClearAllPoints()
+            cell.pct:SetPoint('RIGHT', cell.hp, 'RIGHT', -3, nameY)
+            cell.pct:SetText(string.format('%d%%', math.floor(sample.hp * 100 + 0.5)))
+            cell.pct:SetTextColor(0.94, 0.92, 0.86, 0.92)
+            cell.pct:Show()
+        else
+            cell.pct:Hide()
+        end
+
+        -- Role icon tucked cleanly in top-left of portrait box (like Pet happiness icon)
         local rt = roleTex(sample.role)
-        if rt then cell.role:SetTexture(rt); cell.role:Show() else cell.role:Hide() end
+        if rt then
+            cell.role:ClearAllPoints()
+            cell.role:SetPoint('TOPLEFT', usePort and cell.portraitBox or cell.hp, 'TOPLEFT', 1, -1)
+            cell.role:SetTexture(rt)
+            cell.role:Show()
+        else
+            cell.role:Hide()
+        end
         cell.leader:SetShown(sample.leader == true)
-        cell.ready:SetShown(sample.ready == true)
+        cell.ready:Hide()
         cell:SetAlpha(sample.far and 0.45 or 1)
         cell:Show()
     end
@@ -239,14 +452,17 @@ end
 
 local function layoutRaidPreview()
     local uf = ns.UnitFrames
+    local skin = ns.DarkSkin
     local c = uf and uf.db and uf.db.units and uf.db.units.raid1
     local w = c and c.width or 78
     local h = c and c.height or 32
-    local gap = math.max(3, (c and c.horizontalSpacing or 0), (c and c.verticalSpacing or 0))
+    local rimPad = (skin and skin.RimOuterWidth) and (skin:RimOuterWidth('inner') * 2) or 0
+    local hGap = math.max(3, (c and c.horizontalSpacing or 0)) + rimPad
+    local vGap = math.max(3, (c and c.verticalSpacing or 0)) + rimPad
     local host = ensureContainer('raid')
     local cols = 4
     local rows = 5
-    host:SetSize(cols * w + (cols - 1) * gap, rows * h + (rows - 1) * gap)
+    host:SetSize(cols * w + (cols - 1) * hGap, rows * h + (rows - 1) * vGap)
     host:ClearAllPoints()
     local mover = uf and uf.movers and uf.movers.raid1
     if mover then
@@ -264,7 +480,7 @@ local function layoutRaidPreview()
         local row = (i - 1) % 5
         cell:SetSize(w, h)
         cell:ClearAllPoints()
-        cell:SetPoint('TOPLEFT', host, 'TOPLEFT', col * (w + gap), -row * (h + gap))
+        cell:SetPoint('TOPLEFT', host, 'TOPLEFT', col * (w + hGap), -row * (h + vGap))
         cell.hp:ClearAllPoints()
         cell.hp:SetPoint('TOPLEFT', cell, 'TOPLEFT', 2, -2)
         cell.hp:SetPoint('BOTTOMRIGHT', cell, 'BOTTOMRIGHT', -2, 2)
@@ -328,7 +544,7 @@ function Group:Toggle(kind)
 end
 
 function Group:Refresh()
-    if self.mode == 'party' then layoutPartyPreview()
+    if self.mode == 'party' or (self.editorPreview and self.mode ~= 'raid') then layoutPartyPreview()
     elseif self.mode == 'raid' then layoutRaidPreview() end
 end
 
@@ -339,24 +555,32 @@ function Group:SetPartyStyle(style)
     if not (uf and uf.db and uf.db.units and uf.db.units.party) then return false, 'Unit frames not ready.' end
     local p = uf.db.units.party
     if style == 'compact' then
-        p.width, p.height = 148, 34
-        p.verticalSpacing = 4
+        p.width, p.height = 106, 29
+        p.verticalSpacing = 8
+        p.colorOverride = 'FORCE_OFF'
         p.portrait = p.portrait or {}
-        p.portrait.enable = false
+        p.portrait.enable = true; p.portrait.style = '3D'; p.portrait.width = 25; p.portrait.overlay = false
         p.power = p.power or {}
-        p.power.enable = true; p.power.height = 6
+        p.power.enable = true; p.power.width = 'spaced'; p.power.height = 7
+        p.name = p.name or {}
+        p.name.attachTextTo = 'Health'; p.name.position = 'CENTER'; p.name.xOffset = 0; p.name.yOffset = 2; p.name.size = 9; p.name.text_format = '[classcolor][name:short]'
+        p.health = p.health or {}
+        p.health.text_format = ''
     else
-        p.width, p.height = 200, 50
-        p.verticalSpacing = 6
+        p.width, p.height = 140, 36
+        p.verticalSpacing = 10
+        p.colorOverride = 'FORCE_OFF'
         p.portrait = p.portrait or {}
-        p.portrait.enable = true; p.portrait.style = 'Class'
+        p.portrait.enable = true; p.portrait.style = '3D'; p.portrait.width = 32; p.portrait.overlay = false
         p.power = p.power or {}
-        p.power.enable = true; p.power.height = 12
+        p.power.enable = true; p.power.width = 'spaced'; p.power.height = 9
+        p.name = p.name or {}
+        p.name.attachTextTo = 'Health'; p.name.position = 'CENTER'; p.name.xOffset = 0; p.name.yOffset = 3; p.name.size = 10; p.name.text_format = '[classcolor][name:medium]'
     end
     p.enable = true
     uf:Update_AllFrames()
     self:Refresh()
-    return true, style == 'compact' and 'Party style: Compact bars' or 'Party style: Classic cards'
+    return true, style == 'compact' and 'Party style: Mini player cards (50%)' or 'Party style: Medium player cards'
 end
 
 local function hookEditor()

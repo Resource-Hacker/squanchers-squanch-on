@@ -120,7 +120,7 @@ function UF:PaintBar(bar,kind,config)
     if kind=='Health' and (bar.__ownerKey=='party' or (bar.__ownerKey or ''):match('^raid'))
         and textures.enableHealth and (not bar.isTransparent or textures.ignoreTransparency) then name=textures.health or name end
     local path=bar.isTransparent and white
-        or ((ns.DarkSkin and ns.DarkSkin.material=='espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE) or self:Texture(name))
+        or ((ns.DarkSkin and ns.DarkSkin.isStudio and ns.DarkSkin.ESPRESSO_BAR_FILE) or self:Texture(name))
     bar:SetStatusBarTexture(path);bar.bg:SetTexture(path)
     local br,bg,bb,ba=color(self.db.general.backdropfadecolor,.054,.054,.054,.75)
     if bar.isTransparent then bar.backdrop:SetBackdropColor(br,bg,bb,ba)
@@ -328,8 +328,8 @@ end
 -- cell: optional countFont, countSize and countPosition replace each row's saved value.
 UF.auraDefaults={
     split={
-        player={enable=true,left='Debuffs',gap=1,rows=4,yOffset=12,grow='UP',allBuffs=true},
-        target={enable=true,left='Buffs',gap=1,rows=4,yOffset=12,grow='UP',allBuffs=false}},
+        player={enable=true,left='Debuffs',gap=1,rows=4,yOffset=5,grow='UP',allBuffs=true},
+        target={enable=true,left='Buffs',gap=1,rows=4,yOffset=5,grow='UP',allBuffs=false}},
     small={targettarget=false,targettargettarget=false,pettarget=false,focustarget=false},
     cell={rim=true,desaturate='SAVED',swipe=true,numbers=false},
     bars={
@@ -406,6 +406,25 @@ local function configureAura(frame,key,config)
     local sign=signs[anchorPoint] or signs.CENTER;local sx,sy=sign[1],sign[2]
     local x=sx*fx+(config.xOffset or 0)+(relative==frame and frame.ORIENTATION~='LEFT' and frame.POWERBAR_OFFSET or 0)
     local y=sy*fy+(config.yOffset or 0)
+    -- Hug the very outer black edge of the unit frame border (0px gap at default yOffset=5,
+    -- scaling 1:1 from flush if the user adjusts the Distance slider in /squanchon -> Auras).
+    local skin=ns.DarkSkin
+    local unitRimUnits=not (frame.squancherKey and (frame.squancherKey:match('^raid') or frame.squancherKey=='tank' or frame.squancherKey=='assist'))
+    if relative==frame and sy~=0 and skin and skin.RimOuterWidth and unitRimUnits then
+        local rimOuter=skin:RimOuterWidth('unit')
+        local cellRimOn=settings.cell==nil or settings.cell.rim~=false
+        local cellOverhang=cellRimOn and (size*(skin.isStudio and 2.56 or 1.50)/43) or 0
+        local flush=rimOuter+cellOverhang
+        local rawY=config.yOffset or 0
+        if sy>0 and rawY>=0 then
+            local lifted=flush+(rawY-5)
+            y=sy*fy+lifted
+            if side and not (split and split.grow=='DOWN') then c.splitLift=lifted end
+        elseif sy<0 and rawY<=0 then
+            local dropped=flush+(-rawY-5)
+            y=sy*fy-dropped
+        end
+    end
     -- Split rows clear an attached class bar while it shows segments.
     c.squancherPlace=function()
         local bar,first=frame.db.classbar,frame.ClassPower and frame.ClassPower[1]
@@ -880,11 +899,11 @@ end
 
 function UF:Configure_CustomTexts(frame)
     local c=frame.squancherConfig
-    local size=(frame.squancherKey=='pet' or frame.squancherKey=='targettarget') and 8 or self.db.fontSize
+    local size=(frame.squancherKey=='pet' or frame.squancherKey=='targettarget') and 8 or (frame.squancherKey=='party' and 9 or self.db.fontSize)
     local name=Import:Copy(c.name);name.size=name.size or size
     configureText(frame,frame.Name,name,'CENTER')
     local healthText=c.health
-    if groupTypes[frame.squancherKey] and self:TagFormat(healthText and healthText.text_format)=='' then
+    if groupTypes[frame.squancherKey] and frame.squancherKey~='party' and self:TagFormat(healthText and healthText.text_format)=='' then
         healthText=Import:Copy(healthText or {})
         healthText.text_format='[sqon:grouphealth]'
         healthText.position=healthText.position or 'RIGHT'
@@ -934,7 +953,7 @@ function UF:ConfigureFrame(frame)
     -- using exact whole physical pixels per side so the frame centers symmetrically inside its
     -- Classic-sized mover with 0.0px left/right/top/bottom shift while preserving outer border,
     -- inner border, ambient glow gutter & spaced power bar!
-    if skin and skin.material == 'espresso' and skin.RimOuterWidth and not groupTypes[frame.squancherKey] then
+    if skin and skin.isStudio and skin.RimOuterWidth and not groupTypes[frame.squancherKey] then
         local extra = math.max(0, skin:RimOuterWidth('unit') - 7.5)
         local m = self.pixelMult or 1
         local extraPx = math.floor(extra / m + 0.5)
@@ -1011,6 +1030,12 @@ function UF:ConfigureFrame(frame)
         -- The one border and light pass of a configure; it fits in full.
         if ns.UnitFrameLighting then ns.UnitFrameLighting:Invalidate(frame) end
         if ns.OriginalUnitFrameBorders then ns.OriginalUnitFrameBorders:RefreshFrame(frame) end
+        if frame.squancherKey=='player' and ns.PlayerIdleFade and ns.PlayerIdleFade.Refresh then
+            ns.PlayerIdleFade:Refresh()
+        end
+        if frame.squancherKey=='target' and ns.RoleplayProtocol then
+            ns.RoleplayProtocol:UpdateTargetFrame()
+        end
     end
 end
 
@@ -1230,14 +1255,24 @@ local function place(key,owner)
     end
 end
 
+local function partyRimPad(key)
+    if key ~= 'party' then return 0 end
+    local skin = ns.DarkSkin
+    if skin and skin.RimOuterWidth then
+        return skin:RimOuterWidth('unit') * 2
+    end
+    return 0
+end
+
 local function headerAttributes(key,config)
     local party=key=='party';local primary,secondary=(config.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)_?(.*)$')
     local horizontal=primary=='LEFT' or primary=='RIGHT';local sign=(primary=='LEFT' or primary=='DOWN') and -1 or 1
     local groups=math.floor(numeric(config.numGroups,8,1,8))
+    local rimPad=partyRimPad(key)
     local attrs={showParty=party,showRaid=not party,showPlayer=config.showPlayer~=false,showSolo=false,
         point=horizontal and (sign<0 and 'RIGHT' or 'LEFT') or (sign<0 and 'TOP' or 'BOTTOM'),
-        xOffset=horizontal and UF:Scale(sign*(config.horizontalSpacing or 0)) or 0,
-        yOffset=horizontal and 0 or UF:Scale(sign*(config.verticalSpacing or 0)),
+        xOffset=horizontal and UF:Scale(sign*((config.horizontalSpacing or 0)+rimPad)) or 0,
+        yOffset=horizontal and 0 or UF:Scale(sign*((config.verticalSpacing or 0)+rimPad)),
         unitsPerColumn=config.raidWideSorting and math.floor(numeric(config.groupsPerRowCol,1,1,8))*5 or 5,
         maxColumns=party and 1 or groups,columnSpacing=UF:Scale(config.groupSpacing or 0),
         columnAnchorPoint=horizontal and (secondary=='UP' and 'BOTTOM' or 'TOP') or (secondary=='LEFT' and 'RIGHT' or 'LEFT'),
@@ -1280,10 +1315,11 @@ function UF:ConfigureGroupTargets(key,parentConfig,parentHeader)
     local attrs=headerAttributes(key,parentConfig)
     attrs['oUF-initialConfigFunction']=string.format("self:SetWidth(%.8f) self:SetHeight(%.8f) self:SetAttribute('unitsuffix','target')",UF:Scale(c.width),UF:Scale(c.height))
     -- Align each secondary secure-header row with its corresponding main row.
-    if attrs.point=='TOP' then attrs.yOffset=-(parentConfig.height+(parentConfig.verticalSpacing or 3)-c.height)
-    elseif attrs.point=='BOTTOM' then attrs.yOffset=parentConfig.height+(parentConfig.verticalSpacing or 3)-c.height
-    elseif attrs.point=='LEFT' then attrs.xOffset=parentConfig.width+(parentConfig.horizontalSpacing or 3)-c.width
-    else attrs.xOffset=-(parentConfig.width+(parentConfig.horizontalSpacing or 3)-c.width) end
+    local rimPad=partyRimPad(key)
+    if attrs.point=='TOP' then attrs.yOffset=-(parentConfig.height+(parentConfig.verticalSpacing or 3)+rimPad-c.height)
+    elseif attrs.point=='BOTTOM' then attrs.yOffset=parentConfig.height+(parentConfig.verticalSpacing or 3)+rimPad-c.height
+    elseif attrs.point=='LEFT' then attrs.xOffset=parentConfig.width+(parentConfig.horizontalSpacing or 3)+rimPad-c.width
+    else attrs.xOffset=-(parentConfig.width+(parentConfig.horizontalSpacing or 3)+rimPad-c.width) end
     local header=self.headers[childKey]
     if not header then
         oUF:RegisterStyle('SquanchOn_'..childKey,function(frame,unit) style(frame,unit,childKey) end)
@@ -1324,8 +1360,9 @@ end
 
 local function groupGridSize(key,c)
     local w,h=numeric(c.width,120,20,600),numeric(c.height,36,10,300)
-    local hGap,vGap=numeric(c.horizontalSpacing,0,0,50),numeric(c.verticalSpacing,0,0,50)
-    local gGap=numeric(c.groupSpacing,0,0,80)
+    local rimPad=partyRimPad(key)
+    local hGap,vGap=numeric(c.horizontalSpacing,0,0,200)+rimPad,numeric(c.verticalSpacing,0,0,200)+rimPad
+    local gGap=numeric(c.groupSpacing,0,0,200)
     local primary=(c.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)') or 'DOWN'
     local horizontal=primary=='LEFT' or primary=='RIGHT'
     if key=='party' then
@@ -1397,7 +1434,15 @@ function UF:CreateAndUpdateHeaderGroup(key)
     local attrs=headerAttributes(key,c)
     for name,value in pairs(attrs) do header:SetAttribute(name,value) end
     place(key,header)
-    if self.movers[key] then setSize(self.movers[key],gridW,gridH) end
+    if self.movers[key] then
+        setSize(self.movers[key],gridW,gridH)
+        if key=='party' then
+            local primary=(c.growthDirection or 'DOWN_RIGHT'):match('^([^_]+)') or 'DOWN'
+            local anchor=primary=='UP' and 'BOTTOMLEFT' or (primary=='LEFT' and 'TOPRIGHT' or 'TOPLEFT')
+            header:ClearAllPoints()
+            setPoint(header,anchor,self.movers[key],anchor)
+        end
+    end
     local vis=c.visibility
     if key=='party' and (not vis or vis=='[nogroup] hide;show') then
         vis='[group:raid] hide;[group:party] show;hide'
@@ -1482,6 +1527,7 @@ function UF:Update_AllFrames()
     end
     self.pending=false
     self:RegisterLayoutTargets()
+    if ns.GroupFrames and ns.GroupFrames.Refresh then ns.GroupFrames:Refresh() end
     return true
 end
 

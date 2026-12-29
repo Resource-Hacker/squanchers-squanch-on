@@ -16,8 +16,11 @@ end
 -- Geometry waits for combat to end (the registry queues it); cell paint does not.
 local function layout() Bags:Refresh() end
 local function paint() Bags:Refresh(true) end
+local function seamsApply() if ns.BagSeams then ns.BagSeams:RefreshSettings() end end
 local function fixed() return Bags:Setting('columnMode') ~= 'fixed' end
 local function custom() return Bags:Setting('cellMode') ~= 'custom' end
+local function seamsOff() return Bags:Setting('seamsEnable') == false end
+local function seamsSwellOff() return Bags:Setting('seamsEnable') == false or Bags:Setting('seamsSwell') == false end
 
 Options:Category({ id = 'bags', title = 'Bags', order = 95,
     desc = 'One inventory window that slides out of the left side of the minimap when bags are open.' })
@@ -76,4 +79,47 @@ Options:Add('bags', {
         values = { 'forward', 'reverse' }, labels = { 'The first bag', 'The last bag' },
         desc = "Direction used by the game's own bag clean-up when you press Sort.", keywords = 'sort clean up order direction',
         hidden = function() return not (C_Container and C_Container.SortBags) end }),
+    row('sellJunkButton', { type = 'toggle', label = 'Sell Junk button at vendors', section = 'Header', order = 40,
+        desc = 'Shows a quick Sell Junk button in the bag header while a vendor is open and you have sellable grey items.',
+        keywords = 'sell junk vendor merchant grey gray poor trash', apply = layout }),
+
+    row('seamsEnable', { type = 'toggle', label = 'Animate bag fullness on bar', section = 'Bag Bar & Fullness', order = 10,
+        combatSafe = true,
+        desc = 'Deforms bag icons on the bar to reflect fullness, bounces on loot, and highlights strained seams.',
+        keywords = 'seams bursting bar animate fullness bounce swell', apply = seamsApply }),
+    row('seamsSwell', { type = 'toggle', label = 'Sag when empty & bulge when full', section = 'Bag Bar & Fullness', order = 20,
+        combatSafe = true, disabled = seamsOff,
+        desc = 'Empty bags slump into the recessed well; full bags swell outward against the rim.',
+        keywords = 'seams sag slump bulge swell deform empty full', apply = seamsApply }),
+    row('seamsIntensity', { type = 'slider', label = 'Deformation intensity', section = 'Bag Bar & Fullness', order = 30,
+        min = 0.50, max = 1.50, step = 0.05, format = '%.0f%%', scale = 100, drag = true,
+        combatSafe = true, disabled = seamsSwellOff,
+        desc = 'Scales how strongly bags sag when empty and bulge when full.',
+        keywords = 'seams intensity strength scale bulge sag', apply = seamsApply }),
+    row('seamsProp', { type = 'choice', label = 'Overflow prop', section = 'Bag Bar & Fullness', order = 40,
+        values = { 'auto', 'sword', 'loot', 'pick', 'none' },
+        labels = { 'Smart (auto)', 'Sword', 'Loot Pouch', 'Pickaxe', 'Off' },
+        combatSafe = true, disabled = seamsOff,
+        desc = 'Item peeking over the backpack rim when nearly full. Smart switches to a loot pouch when 30% or more of your filled normal slots are vendor junk.',
+        keywords = 'seams prop overflow sword loot pouch pickaxe smart auto', apply = seamsApply }),
+    row('seamsWarnPct', { type = 'slider', label = 'Warning threshold', section = 'Bag Bar & Fullness', order = 50,
+        min = 60, max = 95, step = 5, integer = true, format = '%.0f%%', drag = true,
+        combatSafe = true, disabled = seamsOff,
+        desc = 'Normal-bag fullness percentage where the warning seam glow and Stage 1 prop peek begin.',
+        keywords = 'seams warning threshold percent peek glow', apply = seamsApply }),
+    row('seamsGlow', { type = 'toggle', label = 'Fullness seam glow', section = 'Bag Bar & Fullness', order = 60,
+        combatSafe = true, disabled = seamsOff,
+        desc = 'Warm brass glow near capacity, crimson-amber at 100% full, and teal on full specialty bags (quivers, ammo, reagent).',
+        keywords = 'seams glow brass crimson teal quiver specialty warning', apply = seamsApply }),
+    { id = 'bags.seamsDemo', type = 'action', label = 'Preview bag animations', button = 'Play Demo',
+        section = 'Bag Bar & Fullness', order = 70, combatSafe = true,
+        desc = 'Plays a ~9-second showcase of empty sag, loot bounce, warning peek, and full bursting swell on your bag bar. Same as /sqseams demo.',
+        keywords = 'bag bags seams demo test preview animation showcase',
+        func = function()
+            if ns.BagSeams then
+                ns.BagSeams:PlayDemo()
+                return 'Playing bag fullness demo.'
+            end
+            return false, 'Bag seams is disabled or unavailable.'
+        end },
 })

@@ -3527,54 +3527,67 @@ local function ensureTraceTooltip()
     Tip.frame = frame
     local function applyTraceTheme()
         local skin = ns.DarkSkin
-        local warm = skin and (skin.material == "espresso" or skin.panelGrain == true)
+        local warm = skin and (skin.isStudio or skin.panelGrain == true)
         local rc = (skin and skin.rimColor) or { 0.82, 0.64, 0.30 }
         if warm then
+            local isChar = skin.material == "charcoal"
             local isEsp = skin.material == "espresso"
             if Tip.bgBase then
-                Tip.bgBase:SetColorTexture(isEsp and 0.036 or 0.045, isEsp and 0.028 or 0.035, isEsp and 0.024 or 0.028, 0.98)
+                if isChar then Tip.bgBase:SetColorTexture(0.036, 0.038, 0.042, 0.98)
+                else Tip.bgBase:SetColorTexture(isEsp and 0.036 or 0.045, isEsp and 0.028 or 0.035, isEsp and 0.024 or 0.028, 0.98) end
             end
             if Tip.bg and skin.PaintPooledFill then
                 skin:PaintPooledFill(Tip.bg, 0.96)
             end
             if Tip.header then
-                Tip.header.bg:SetColorTexture(isEsp and 0.068 or 0.075, isEsp and 0.052 or 0.058, isEsp and 0.040 or 0.044, 0.92)
+                if isChar then Tip.header.bg:SetColorTexture(0.060, 0.063, 0.069, 0.92)
+                else Tip.header.bg:SetColorTexture(isEsp and 0.068 or 0.075, isEsp and 0.052 or 0.058, isEsp and 0.040 or 0.044, 0.92) end
                 Tip.header.rule:SetColorTexture(rc[1], rc[2], rc[3], 0.42)
             end
             if Tip.promptBox then
-                Tip.promptBox.bg:SetColorTexture(0.042, 0.034, 0.028, 0.78)
+                if isChar then Tip.promptBox.bg:SetColorTexture(0.040, 0.042, 0.047, 0.78)
+                else Tip.promptBox.bg:SetColorTexture(0.042, 0.034, 0.028, 0.78) end
                 Tip.promptBox.botRule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
             end
             if Tip.heardBox then
-                Tip.heardBox.bg:SetColorTexture(0.055, 0.042, 0.034, 0.88)
+                if isChar then Tip.heardBox.bg:SetColorTexture(0.049, 0.051, 0.056, 0.88)
+                else Tip.heardBox.bg:SetColorTexture(0.055, 0.042, 0.034, 0.88) end
                 Tip.heardBox.rightRule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
                 Tip.heardBox.botRule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
                 Tip.heardBox.kickerRule:SetColorTexture(rc[1], rc[2], rc[3], 0.30)
             end
             if Tip.footer then
-                Tip.footer.bg:SetColorTexture(0.058, 0.045, 0.036, 0.94)
+                if isChar then Tip.footer.bg:SetColorTexture(0.052, 0.054, 0.060, 0.94)
+                else Tip.footer.bg:SetColorTexture(0.058, 0.045, 0.036, 0.94) end
                 Tip.footer.topRule:SetColorTexture(rc[1], rc[2], rc[3], 0.40)
             end
             if Tip.metaStrip then
-                Tip.metaStrip.bg:SetColorTexture(0.048, 0.038, 0.030, 0.92)
+                if isChar then Tip.metaStrip.bg:SetColorTexture(0.044, 0.046, 0.051, 0.92)
+                else Tip.metaStrip.bg:SetColorTexture(0.048, 0.038, 0.030, 0.92) end
                 Tip.metaStrip.topRule:SetColorTexture(rc[1], rc[2], rc[3], 0.36)
             end
             for _, row in ipairs(Tip.rows or {}) do
                 if row.botRule then row.botRule:SetColorTexture(rc[1], rc[2], rc[3], 0.24) end
             end
             if Graph.overlay then
-                if Graph.overlay.bg then Graph.overlay.bg:SetColorTexture(0.036, 0.028, 0.024, 0.95) end
+                if Graph.overlay.bg then
+                    if isChar then Graph.overlay.bg:SetColorTexture(0.036, 0.038, 0.042, 0.95)
+                    else Graph.overlay.bg:SetColorTexture(0.036, 0.028, 0.024, 0.95) end
+                end
                 if Graph.overlay.topBar and Graph.overlay.topBar.bg then
-                    Graph.overlay.topBar.bg:SetColorTexture(0.058, 0.045, 0.036, 0.90)
+                    if isChar then Graph.overlay.topBar.bg:SetColorTexture(0.052, 0.054, 0.060, 0.90)
+                    else Graph.overlay.topBar.bg:SetColorTexture(0.058, 0.045, 0.036, 0.90) end
                     Graph.overlay.topBar.rule:SetColorTexture(rc[1], rc[2], rc[3], 0.36)
                 end
                 if Graph.overlay.botBar and Graph.overlay.botBar.bg then
-                    Graph.overlay.botBar.bg:SetColorTexture(0.058, 0.045, 0.036, 0.88)
+                    if isChar then Graph.overlay.botBar.bg:SetColorTexture(0.052, 0.054, 0.060, 0.88)
+                    else Graph.overlay.botBar.bg:SetColorTexture(0.058, 0.045, 0.036, 0.88) end
                     Graph.overlay.botBar.rule:SetColorTexture(rc[1], rc[2], rc[3], 0.32)
                 end
             end
             if Graph.pip and Graph.pip.bg then
-                Graph.pip.bg:SetColorTexture(0.055, 0.042, 0.034, 0.92)
+                if isChar then Graph.pip.bg:SetColorTexture(0.049, 0.051, 0.056, 0.92)
+                else Graph.pip.bg:SetColorTexture(0.055, 0.042, 0.034, 0.92) end
             end
         else
             if Tip.bgBase then Tip.bgBase:SetColorTexture(0.020, 0.048, 0.082, 0.98) end
@@ -3696,8 +3709,14 @@ function TraceTip:Anchor(_, _)
         -- standalone 4-sided window lined up flush on left/right edges with clean vertical gap!
         local skin = ns.DarkSkin
         if skin and skin.material and skin.material ~= "gear" and skin.RimOuterWidth then
-            local mOut = skin:RimOuterWidth("minimap")
-            local qOut = skin:RimOuterWidth("compact")
+            if skin.MatchBorderScale then skin:MatchBorderScale(tip, nil, "compact") end
+            local tipScale = tip:GetEffectiveScale()
+            local mOut = (skin.RimOuterPixels and tipScale and tipScale > 0)
+                and (skin:RimOuterPixels(mapPanel, "minimap") / tipScale)
+                or skin:RimOuterWidth("minimap")
+            local qOut = (skin.RimOuterPixels and tipScale and tipScale > 0)
+                and (skin:RimOuterPixels(tip, "compact") / tipScale)
+                or skin:RimOuterWidth("compact")
             local outside = mOut - qOut
             local seamY = mOut + qOut
             tip:SetPoint("BOTTOMLEFT", mapPanel, "TOPLEFT", -outside, seamY)

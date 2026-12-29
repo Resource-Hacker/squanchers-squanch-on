@@ -632,11 +632,13 @@ function NP:Added(frame, unit)
   Style:Classify(frame, unit)
   Style:Layout(frame)
   Style:Refresh(frame)
+  if ns.RoleplayProtocol then ns.RoleplayProtocol:UpdateNameplate(frame) end
   if ns.NameplateAuras then ns.NameplateAuras:Refresh(frame); ns.NameplateAuras:Alpha(frame, true) end
   if not ticker and C_Timer and C_Timer.NewTicker then ticker = C_Timer.NewTicker(0.2, tick) end
 end
 function NP:Removed(frame)
   frame.unit = nil
+  if frame.sqRpPill then frame.sqRpPill:Hide() end
   if self.active[frame] then self.active[frame] = nil; self.count = math.max(0, self.count - 1) end
   if self.targetFrame == frame then self.targetFrame = nil end
   if self.hoverFrame == frame then ns.NameplateStyle:SetHover(frame, false); self.hoverFrame = nil end

@@ -85,14 +85,16 @@ end)
 
 function Bars:RefreshOpacity(immediate)
     local full = IsModifierKeyDown()
+    local explorer = ns.ExplorerMode
     for frame, config in pairs(self.frames) do
         local hovered = frame:IsMouseOver()
         local target = (full or hovered) and 1 or config.fade
+        if explorer and explorer.GetAlphaForBar then target = target * explorer:GetAlphaForBar(frame) end
         local running = fades[frame]
-        if not running or running.target ~= target then
+        if immediate or not running or running.target ~= target then
             if immediate then
                 fades[frame] = nil
-                frame:SetAlpha(target)
+                alpha(frame, target)
             elseif math.abs(frame:GetAlpha() - target) > 0.001 then
                 fades[frame] = { from = frame:GetAlpha(), target = target, elapsed = 0, duration = target == 1 and 0.2 or 0.1 }
                 animator:Show()
@@ -202,6 +204,9 @@ function Bars:LayoutActionBar(frame, config)
     end
     if frame.HorizontalDividersPool then frame.HorizontalDividersPool:ReleaseAll() end
     if frame.VerticalDividersPool then frame.VerticalDividersPool:ReleaseAll() end
+    for _, c in ipairs(self.espressoCorners or {}) do
+        if c.sync then c.sync() end
+    end
     self.layingOut = false
 end
 
@@ -213,10 +218,10 @@ local function attachEspressoBarCorners(holder)
     local host = CreateFrame("Frame", nil, UIParent)
     host:EnableMouse(false); host.ignoreInLayout = true
     host:SetFrameStrata("MEDIUM")
-    host:SetFrameLevel(40)
+    host:SetFrameLevel(120)
     host:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
     host:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
-    local csz, ext = 21.5, 4.565
+    local csz, ext = 20.5, 1.205
     local specs = {
         { key = "TL", pt = "TOPLEFT",     ox = -ext, oy =  ext },
         { key = "TR", pt = "TOPRIGHT",    ox =  ext, oy =  ext },
@@ -231,8 +236,37 @@ local function attachEspressoBarCorners(holder)
         tex:SetPoint(s.pt, host, s.pt, s.ox, s.oy)
         tex:SetVertexColor(1, 1, 1, 1)
     end
+    local function syncLevel()
+        local maxLvl = 100
+        for _, bar in ipairs(holder.layoutBoundsBars or {}) do
+            if bar and bar.GetFrameLevel then
+                maxLvl = math.max(maxLvl, bar:GetFrameLevel() or 0)
+            end
+            for _, btn in ipairs(bar and bar.actionButtons or {}) do
+                if btn and btn.GetFrameLevel then
+                    maxLvl = math.max(maxLvl, btn:GetFrameLevel() or 0)
+                end
+                if btn and btn.container and btn.container.GetFrameLevel then
+                    maxLvl = math.max(maxLvl, btn.container:GetFrameLevel() or 0)
+                end
+                local byStyle = skin.byFrame and skin.byFrame[btn]
+                if byStyle then
+                    for _, b in pairs(byStyle) do
+                        if b and b.GetFrameLevel then
+                            maxLvl = math.max(maxLvl, b:GetFrameLevel() or 0)
+                        end
+                    end
+                end
+            end
+        end
+        -- Stay on MEDIUM strata (strictly underneath HIGH-strata Bags) while
+        -- sitting cleanly above MainActionBar / ActionButton1..9 RawSlotBorders.
+        host:SetFrameStrata("MEDIUM")
+        host:SetFrameLevel(math.min(9000, maxLvl + 20))
+    end
     local function sync()
-        local on = skin.material == "espresso" and holder:IsShown()
+        syncLevel()
+        local on = skin.isStudio and holder:IsShown()
         host:SetShown(on)
         host:SetAlpha(holder:GetAlpha() or 1)
     end
@@ -240,6 +274,8 @@ local function attachEspressoBarCorners(holder)
     holder:HookScript("OnHide", sync)
     hooksecurefunc(holder, "SetAlpha", sync)
     sync()
+    C_Timer.After(0, sync)
+    C_Timer.After(1, sync)
     return { sync = sync, host = host }
 end
 
@@ -355,7 +391,8 @@ local function hideNativeHeaderArt(button, isFriends)
     end
     for _, child in ipairs({ button:GetChildren() }) do
         if child ~= button.sqHeaderTile and child ~= button.Toast and child ~= button.Toast2 then
-            local name = child.GetName and child:GetName() or ""
+            local name = type(child.GetName) == "function" and child:GetName()
+            if type(name) ~= "string" then name = "" end
             if not name:find("Toast") then
                 if child.SetAlpha then child:SetAlpha(0) end
             end
@@ -373,7 +410,7 @@ refreshHeaderTileVisual = function(button)
         button.sqAlphaGuard = nil
     end
     if enabled then
-        if ns.DarkSkin and ns.DarkSkin.material == "espresso" then
+        if ns.DarkSkin and ns.DarkSkin.isStudio then
             -- Calm velvety antique-brass monochrome chat header micro icons (HUD Concept match)
             if icon.SetDesaturated then icon:SetDesaturated(true) end
             icon:SetVertexColor(0.84, 0.68, 0.42, 0.94)
@@ -389,7 +426,8 @@ end
 
 local function ensureHeaderTile(button, skin)
     if not button then return nil end
-    local name = button.GetName and button:GetName() or ""
+    local name = type(button.GetName) == "function" and button:GetName()
+    if type(name) ~= "string" then name = "" end
     local iconFile = HEADER_ICON_BY_NAME[name]
     if not iconFile then return nil end
     local isFriends = (button == QuickJoinToastButton)

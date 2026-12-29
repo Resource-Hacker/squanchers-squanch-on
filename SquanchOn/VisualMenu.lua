@@ -163,9 +163,10 @@ local function buildLookTab(parent)
 
     local s = skin()
     local list = (ns.Themes and ns.Themes:List()) or {}
-    local y = -40
-    local cardH = 47
-    local gap = 5
+    local compact = #list > 8
+    local y = compact and -36 or -40
+    local cardH = compact and 41 or 47
+    local gap = compact and 4 or 5
 
     for _, preset in ipairs(list) do
         local card = CreateFrame('Button', nil, panel)
@@ -466,11 +467,17 @@ local function build()
     Hub.activeInfo = activeInfo
 
     if ns.OptionWidgets then
-        local close = ns.OptionWidgets:Button(frame, 'X', 24, function() frame:Hide() end, 22, 'compact')
-        close:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', -PAD, -9)
+        local close = ns.OptionWidgets:SmallButton(frame, '×', 20, function() frame:Hide() end)
+        close:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', -10, -9)
 
         local treeBtn = ns.OptionWidgets:Button(frame, 'All Settings', 96, function() openTreeCategory() end, 22, 'compact')
         treeBtn:SetPoint('RIGHT', close, 'LEFT', -8, 0)
+
+        local testBtn = ns.OptionWidgets:Button(frame, 'Test Suite', 84, function()
+            frame:Hide()
+            if ns.TestMenu then ns.TestMenu:Open() end
+        end, 22, 'compact')
+        testBtn:SetPoint('RIGHT', treeBtn, 'LEFT', -8, 0)
     end
 
     if s and s.Divider then

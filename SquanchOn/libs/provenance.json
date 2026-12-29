@@ -244,6 +244,92 @@
           "sha256": "d6ef350c07edf6be550c586e32473776e310d212bf39962cafee04a8d415405f"
         }
       ]
+    },
+    {
+      "library": "CallbackHandler-1.0",
+      "source": "Ace3 / BugSack local copy",
+      "license": "BSD",
+      "files": 1,
+      "file_manifest_sha256": "a3b14d8c832d982b6c3ca59a0587b58c5070180f6d821e25c468be685aa6e21c",
+      "entries": [
+        {
+          "path": "CallbackHandler-1.0.lua",
+          "sha256": "d8a175f5823a999d8a188ee5e8e1133c393fd8c25b71931ab929d4691eff750b"
+        }
+      ]
+    },
+    {
+      "library": "ChatThrottleLib",
+      "source": "AceComm-3.0 / BugSack local copy",
+      "license": "Public Domain",
+      "files": 1,
+      "file_manifest_sha256": "82fc5bee543dcc8c000e7211799c9bc1aa2d9daa7a2270ba424e69eaa2d8d9f2",
+      "entries": [
+        {
+          "path": "ChatThrottleLib.lua",
+          "sha256": "43fb93b5c70f1198ad37289d4568df0d8929d1326072486ba2e5abaa12d19701"
+        }
+      ]
+    },
+    {
+      "library": "Chomp",
+      "source": "https://github.com/wow-rp-addons/Chomp",
+      "commit": "7449dca635779eebe48d2f517494f955c7fe5b05",
+      "license": "ISC",
+      "files": 6,
+      "file_manifest_sha256": "4a859262f763386c16dbf2f25e6e4eb97d6d2b78c8cebb8518a5828b3f8b9280",
+      "entries": [
+        {
+          "path": "Chomp.xml",
+          "sha256": "0285b7724e8c4737f4f37e16e804b61dd83685ce3a406b9dcdf651e152be127d"
+        },
+        {
+          "path": "Internal.lua",
+          "sha256": "0c32a752f78969982d391eb035e2ba316cbc114915a0291ea7070a3b582f206e"
+        },
+        {
+          "path": "LICENSE.txt",
+          "sha256": "3465ed8dcb34177a24c0a829682e80d0745eb003d45291986f854902d16d5b11"
+        },
+        {
+          "path": "Public.lua",
+          "sha256": "2767e3d5b8e6ec6fbfeabe9b5ad81a7d15d37648057054d894f72923f374956e"
+        },
+        {
+          "path": "README.md",
+          "sha256": "65db7d55f9074229fdc1c2c9b5daf25b15e80210e8868796a3f31fc6a048ef08"
+        },
+        {
+          "path": "StringManip.lua",
+          "sha256": "44e829f5188931ce8ab5537251ad36afc0f9f8ffe5e39e0890f1c940a63b6069"
+        }
+      ]
+    },
+    {
+      "library": "LibMSP",
+      "source": "https://github.com/wow-rp-addons/LibMSP",
+      "commit": "c7a1ac051a025a8675de86cdd1be92423c9937e2",
+      "license": "CC0-1.0",
+      "files": 4,
+      "file_manifest_sha256": "ca7bebd48d06497ca24e3d319232f3cbc33073aaec1e5963f767b965368dc8cd",
+      "entries": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
+        },
+        {
+          "path": "LibMSP.lua",
+          "sha256": "f3f6e6372326e10dc83f110f5e024ebb561e1995aac8b27e9127209b48ae18e0"
+        },
+        {
+          "path": "LibMSP.xml",
+          "sha256": "61acc2f83d7acdd1c342046975fa4c437baf4dcf2f7d373540f43a9eed438095"
+        },
+        {
+          "path": "README.md",
+          "sha256": "f075e4a4002e62345a33942d1fc185267a199bdd247481b41f40a615107175c7"
+        }
+      ]
     }
   ]
 }

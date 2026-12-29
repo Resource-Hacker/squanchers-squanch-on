@@ -178,16 +178,38 @@ function module:DrawerChat(id, frame)
     return ns.DarkSkin and ns.DarkSkin.chatPanel
 end
 
-local function chatDrawerGap(chat, frame)
+local function chatDrawerSeam(chat, frame)
     local skin = ns.DarkSkin
-    if not (skin and skin.StackedGap and chat and frame) then return 0 end
-    local gap = skin:StackedGap('compact', 'dialog')
-    if gap <= 0 then return 0 end
-    local cScale, fScale = chat:GetEffectiveScale(), frame:GetEffectiveScale()
-    if cScale and fScale and cScale > 0 and fScale > 0 then
-        return gap * cScale / fScale
-    end
-    return gap
+    if not (skin and skin.RimOuterPixels and chat and frame) then return 0, 0 end
+    local fScale = frame:GetEffectiveScale()
+    if not (fScale and fScale > 0) then return 0, 0 end
+    local rimChat = skin:RimOuterPixels(chat, 'compact')
+    local rimSelf = skin:RimOuterPixels(frame, 'dialog')
+    local xOff = (rimSelf - rimChat) / fScale
+    local gap = (skin.material ~= 'gear') and ((rimChat + rimSelf) / fScale) or ((rimSelf - rimChat) / fScale)
+    if skin.material == 'gear' then gap = math.max(0, gap) end
+    return xOff, gap
+end
+
+-- Baseline top edge of a chat drawer window in physical pixels from the screen
+-- top, always computed from the chat rect and native height (never from a live
+-- stretched frame rect) so a tall open CharacterFrame cannot ratchet Map or
+-- QuestDrawer upward. Nil when the window is no chat drawer.
+function module:BaselineDrawerTop(frame)
+    local id = frame and self.native[frame]
+    local chat = id and self:DrawerChat(id, frame)
+    local editor = ns.LayoutEditor
+    local target = chat and editor:Rect(chat)
+    if not target then return end
+    local full = frame:GetWidth()
+    local height = (frame == _G.CharacterFrame and frame._sqNativeHeight) or frame:GetHeight()
+    if not (finite(full) and finite(height)) or full <= 0 or height <= 0 then return end
+    local pane = (frame == _G.CharacterFrame) and math.min(full, self.characterPane or 398) or full
+    local _, _, _, uy = editor:Metrics()
+    local gapPx = (ns.DarkSkin and ns.DarkSkin.StackedGap and uy)
+        and (ns.DarkSkin:StackedGap('compact', 'dialog') * chat:GetEffectiveScale() / UIParent:GetEffectiveScale() * uy) or 0
+    -- Apply's ratio: the pane matches chat's width, capped by the room above chat.
+    return target.y - gapPx - math.min(height * target.w / pane, math.max(1, target.y - gapPx - 12))
 end
 
 -- Top edge of a chat drawer window in physical pixels from the screen top:
@@ -202,14 +224,7 @@ function module:DrawerTop(frame)
     if not target then return end
     local rect = frame:IsVisible() and editor:Rect(frame)
     if rect then return rect.y end
-    local full, height = frame:GetWidth(), frame:GetHeight()
-    if not (finite(full) and finite(height)) or full <= 0 or height <= 0 then return end
-    local pane = frame == CharacterFrame and math.min(full, self.characterPane or 399) or full
-    local _, _, _, uy = editor:Metrics()
-    local gapPx = (ns.DarkSkin and ns.DarkSkin.StackedGap and uy)
-        and (ns.DarkSkin:StackedGap('compact', 'dialog') * chat:GetEffectiveScale() / UIParent:GetEffectiveScale() * uy) or 0
-    -- Apply's ratio: the pane matches chat's width, capped by the room above chat.
-    return target.y - gapPx - math.min(height * target.w / pane, math.max(1, target.y - gapPx - 12))
+    return self:BaselineDrawerTop(frame)
 end
 
 function module:MatchItemWindow(frame)
@@ -405,6 +420,7 @@ local function restricted(frame)
 end
 
 function module:Apply(id, frame)
+    if ns.DialogueUI and ns.DialogueUI:IsReplacing(frame) then return end
     local owner = attached(frame)
     if owner then owner:Queue(); return end
     if self.applying[frame] or not frame:IsVisible() then return end
@@ -438,25 +454,59 @@ function module:Apply(id, frame)
             -- (rect.y is the physical-pixel distance from the screen top).
             -- The character sheet matches chat with its stats sidebar closed; an
             -- open sidebar extends past the chat at that same scale.
+            local skin = ns.DarkSkin
             local width = rect.w
             if frame == CharacterFrame then
+                if not frame._sqNativeHeight then
+                    local nh = (type(_G.CHARACTER_FRAME_HEIGHT) == 'number' and _G.CHARACTER_FRAME_HEIGHT > 200)
+                        and _G.CHARACTER_FRAME_HEIGHT or frame:GetHeight()
+                    if finite(nh) and nh > 200 then frame._sqNativeHeight = nh end
+                end
                 -- The left pane has one fixed width in the sheet's own units. Measure
-                -- it while the stats shelf is open (up to the shelf's inset) and keep
-                -- it; with the shelf closed the sheet may be only that wide, so the
-                -- scale must not change when the shelf opens or closes.
+                -- LeftPaneHost directly on Camelot (398), falling back to CharacterFrameInsetRight.
                 local full, left = frame:GetWidth(), frame:GetLeft()
-                local side = CharacterFrameInsetRight
-                local edge = side and side:IsShown() and side:GetLeft()
-                local measured = left and edge and edge - left
-                if measured and full and measured > 100 and measured < full then module.characterPane = measured end
-                local pane = full and math.min(full, module.characterPane or 399)
+                local leftHost = frame.LeftPaneHost
+                local lw = leftHost and leftHost.GetWidth and leftHost:GetWidth()
+                if lw and lw > 100 then
+                    module.characterPane = lw
+                else
+                    local side = CharacterFrameInsetRight
+                    local edge = side and side:IsShown() and side:GetLeft()
+                    local measured = left and edge and edge - left
+                    if measured and full and measured > 100 and measured < full then module.characterPane = measured end
+                end
+                local pane = full and math.min(full, module.characterPane or 398)
                 if pane and full and full > 0 then width = rect.w * pane / full end
             end
-            local ratio = math.min(target.w / width, math.max(1, target.y - 12) / rect.h)
+            local curH = frame:GetHeight()
+            local baseRectH = (frame == _G.CharacterFrame and frame._sqNativeHeight and finite(curH) and curH > 1)
+                and (rect.h * frame._sqNativeHeight / curH) or rect.h
+            local ratio = math.min(target.w / width, math.max(1, target.y - 12) / baseRectH)
+            -- Match outer painted rims (including anchor-proportional normalized borders) flush with chat.
+            if skin and skin.RimOuterWidth and skin.RimOuterPixels then
+                local _, _, ux = ns.LayoutEditor:Metrics()
+                local uiScale = UIParent:GetEffectiveScale()
+                local cScale = chat:GetEffectiveScale()
+                local fScale = frame:GetEffectiveScale()
+                if ux and ux > 0 and uiScale and uiScale > 0 and cScale and cScale > 0 and fScale and fScale > 0 then
+                    local chatOuterW = target.w / ux + 2 * (skin:RimOuterPixels(chat, 'compact') / uiScale)
+                    local paneLocal = (width / ux) * (uiScale / fScale)
+                    local cRel = cScale / uiScale
+                    local outerBase = skin:RimOuterWidth('dialog') * cRel
+                    local innerBase = 4.0 * cRel
+                    if paneLocal > 60 then
+                        local wantRel = (chatOuterW - 2 * (outerBase + innerBase)) / math.max(40, paneLocal - 8.0)
+                        if wantRel > 0.25 and wantRel < 2.0 then
+                            local widthRatio = (wantRel * uiScale) / fScale
+                            ratio = math.min(widthRatio, math.max(1, target.y - 12) / baseRectH)
+                        end
+                    end
+                end
+            end
             -- Owner: a window much wider than chat (the talent trees) was
             -- squashed to chat's width. Such a window comes up as high as the
             -- character sheet does, widening past the chat, within the screen.
-            if frame ~= CharacterFrame and CharacterFrame then
+            if frame ~= CharacterFrame and frame ~= _G.LFGParentFrame and CharacterFrame then
                 local sheetTop = module:DrawerTop(CharacterFrame)
                 local tall = sheetTop and target.y - sheetTop
                 if tall and tall > rect.h * ratio + 1 then
@@ -466,16 +516,25 @@ function module:Apply(id, frame)
                 end
             end
             if math.abs(ratio - 1) > 0.0005 then frame:SetScale(frame:GetScale() * ratio) end
-            local gap = chatDrawerGap(chat, frame)
+            local seamFrame = (frame == CharacterFrame and ns.CharacterDock and ns.CharacterDock.GetLeftShell and ns.CharacterDock:GetLeftShell(frame)) or frame
+            if skin and skin.MatchBorderScale then skin:MatchBorderScale(seamFrame, chat, 'dialog') end
+            if frame == CharacterFrame and ns.CharacterDock and ns.CharacterDock.LayoutSplitShells then
+                ns.CharacterDock:LayoutSplitShells(frame)
+            end
+            local xOff, gap = chatDrawerSeam(chat, seamFrame)
             frame:ClearAllPoints()
             if byRect then
                 -- Chat's measured top-left (physical pixels from the screen's
                 -- top-left) in this window's units; UIParent spans the screen.
                 local _, ph, ux, uy = ns.LayoutEditor:Metrics()
                 local k = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
-                frame:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', target.x / ux * k, (ph - target.y) / uy * k + gap)
+                frame:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', target.x / ux * k + xOff, (ph - target.y) / uy * k + gap)
             else
-                frame:SetPoint('BOTTOMLEFT', chat, 'TOPLEFT', 0, gap)
+                frame:SetPoint('BOTTOMLEFT', chat, 'TOPLEFT', xOff, gap)
+            end
+            if frame == _G.CharacterFrame and not InCombatLockdown()
+                and ns.CharacterDock and ns.CharacterDock.SyncCharacterHeight then
+                ns.CharacterDock:SyncCharacterHeight(frame, chat, seamFrame)
             end
             return
         end
@@ -589,7 +648,9 @@ local function native(definition)
         end,
     })
     local function update()
-        if module.applying[frame] then return end
+        if module.applying[frame] or (ns.DrawerMotion and ns.DrawerMotion.settling)
+            or (frame == _G.CharacterFrame and ns.CharacterDock and ns.CharacterDock.IsSizingCharacter
+                and ns.CharacterDock:IsSizingCharacter()) then return end
         module:Apply(id, frame)
         module:QueueItemSizing(frame)
         module:QueueContent(frame)
@@ -611,7 +672,10 @@ local function native(definition)
     if drawers[name] then
         frame:HookScript('OnShow', function()
             local chat = module:DrawerChat(id, frame)
-            if chat then ns.DrawerMotion:Open(frame, chat) end
+            if chat then
+                local shell = (frame == CharacterFrame and ns.CharacterDock and ns.CharacterDock.GetLeftShell and ns.CharacterDock:GetLeftShell(frame)) or frame
+                ns.DrawerMotion:Open(frame, chat, shell, 'dialog')
+            end
         end)
     end
     frame:HookScript('OnHide', function() module:Refresh() end)
@@ -648,6 +712,9 @@ function module:Register()
         -- manager has finished when these run. Placement only, no panel calls.
         for _, name in ipairs({ 'ShowUIPanel', 'HideUIPanel', 'UpdateUIPanelPositions' }) do
             if type(_G[name]) == 'function' then hooksecurefunc(name, function() module:Restate() end) end
+        end
+        if ns.DarkSkin and ns.DarkSkin.OnTheme then
+            ns.DarkSkin:OnTheme(function() module:Restate() end)
         end
     end
     if not self.chatHooked and ns.DarkSkin and ns.DarkSkin.LayoutChat then

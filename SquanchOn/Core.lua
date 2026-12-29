@@ -17,6 +17,8 @@ _G.BINDING_NAME_SQMS_LOCKMOUSELOOK = "Enable mouselook"
 _G.BINDING_NAME_SQMS_UNLOCKMOUSELOOK = "Disable mouselook"
 _G.BINDING_NAME_SQMS_EDITLAYOUT = "Move and resize UI (10 px grid)"
 _G.BINDING_NAME_SQMS_OPENSETTINGS = "Open Squanch-On settings"
+_G.BINDING_NAME_SQMS_EXPLORER_PEEK = "Hold to reveal UI (Explorer Mode)"
+_G.BINDING_NAME_SQMS_EXPLORER_TOGGLE = "Toggle Explorer Mode"
 
 local defaults = {
   enabled = true,
@@ -67,6 +69,7 @@ local state = {
   turnOrActionActive = false,
   cameraOrSelectOrMoveActive = false,
   nativeLeftPassthrough = false,
+  rightChordLeftFallback = false,
   movementHooksInstalled = false,
   overrideBindingsApplied = false,
   inRematch = false,
@@ -198,7 +201,7 @@ end
 -- Transient UI suspension; saved gameplay/invert settings remain untouched.
 local menuFrames = setmetatable({}, {__mode = "k"})
 local menuWindowNames = {
-  "CharacterFrame", "MerchantFrame", "GossipFrame", "QuestFrame", "PlayerSpellsFrame",
+  "CharacterFrame", "MerchantFrame", "GossipFrame", "QuestFrame", "SquanchOnDialogueFrame", "PlayerSpellsFrame",
   "FriendsFrame", "WorldMapFrame", "BankFrame", "TradeFrame", "ItemTextFrame",
   "LootFrame", "ContainerFrameCombinedBags", "SettingsPanel", "AddonList", "MacroFrame",
   "MailFrame", "ProfessionsFrame", "ProfessionsBookFrame", "CollectionsJournal", "PVEFrame", "AchievementFrame",
@@ -241,6 +244,9 @@ function addon:RefreshMenuSuspension()
     end
     self:RequestMouselookRematch()
   end
+end
+function addon:IsMenuOpen()
+  return state.menuOpen == true
 end
 function addon:TrackMenuFrame(window)
   if not window or not window.HookScript or menuFrames[window]
@@ -397,6 +403,7 @@ end
 
 local leftBinding = {}             -- what the eight BUTTON1 bindings were last set to
 local bindingMap = {}              -- the values the client's mouselook map was last refreshed for
+local activeLeftCommand            -- the BUTTON1 command snapshotted by the client's current mouselook session
 function addon:ApplyMouselookOverrideBindings()
   -- Waits for PLAYER_REGEN_ENABLED; the update loop does not retry in combat.
   if InCombatLockdown() then state.overrideBindingsPending=true;state.bindingCombatHold=true;return end
@@ -521,24 +528,26 @@ function addon:ApplyNativeLeftBinding(deferRefresh)
     bindingMap.command, bindingMap.centered, bindingMap.button2 = command, centered, button2
     state.bindingRefreshPending = true
   end
-  if not deferRefresh then self:RefreshNativeBindingMap() end
+  if not deferRefresh then return self:RefreshNativeBindingMap() end
+  return false
 end
 
 function addon:RefreshNativeBindingMap()
-  if not state.bindingRefreshPending or self:NativeLeftBindingBusy() then return end
+  if not state.bindingRefreshPending or self:NativeLeftBindingBusy() then return false end
   state.bindingRefreshPending = false
-  if not isMouselooking() then return end
+  if not isMouselooking() then return false end
   if not self.db.enabled or not self.db.controlMouselookState or not self:ShouldMouselook()
     or (_G.SpellIsTargeting and _G.SpellIsTargeting())
     or (_G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus()) then
     self:RequestMouselookRematch()
-    return
+    return false
   end
   -- This client snapshots its mouselook binding map on entry. Clear centering
   -- before refreshing that map, then restore only a still-valid right-held gate.
   self:ApplyCursorCentering(false)
   safeCall(_G.MouselookStop)
   safeCall(_G.MouselookStart)
+  if isMouselooking() then activeLeftCommand = leftBinding.command end
   state.centeringGeneration = state.centeringGeneration + 1
   local generation = state.centeringGeneration
   C_Timer.After(0, function()
@@ -549,6 +558,7 @@ function addon:RefreshNativeBindingMap()
       addon:ApplyCursorCentering(state.rightDown and not state.inverted)
     end
   end)
+  return true
 end
 
 -- Diagnostics, off unless /sqms receipts on: one ring of the last 32 input
@@ -633,11 +643,23 @@ function addon:SetMouseoverHeld(held)
     and not (_G.SpellIsTargeting and _G.SpellIsTargeting())
   local wasHeld = state.rightDown
   state.rightDown = allowed and true or false
+  local mapRefreshed = false
   if state.rightDown ~= wasHeld or (self.db and self.db.nativeLeftClick) then
-    self:ApplyNativeLeftBinding()
+    mapRefreshed = self:ApplyNativeLeftBinding() and true or false
   end
   -- Release closes mouseover immediately without stopping the locked camera.
-  self:ApplyCursorCentering(state.rightDown)
+  -- When RefreshNativeBindingMap just restarted mouselook, keep centering at 0
+  -- for this frame so its next-tick timer restores centering without revealing the cursor.
+  if not state.rightDown then
+    self:ApplyCursorCentering(false)
+    if wasHeld and (state.rightChordLeftFallback or not isMouselooking() or not state.nativeLockActive) then
+      state.rightChordLeftFallback = false
+      state.refreshNativeLock = true
+      self:RequestMouselookRematch()
+    end
+  elseif not mapRefreshed then
+    self:ApplyCursorCentering(true)
+  end
   -- Nameplates learn of the gate on this very call, not on their next tick.
   if self.Nameplates and self.Nameplates.GateChanged then self.Nameplates:GateChanged() end
   self:UpdateReticle()
@@ -779,6 +801,7 @@ function addon:StartNativeMouselook()
   end
   safeCall(_G.MouselookStart)
   state.nativeLockActive = isMouselooking() and true or false
+  if state.nativeLockActive then activeLeftCommand = leftBinding.command end
   state.refreshNativeLock = false
   local generation = state.centeringGeneration
   local function centerAfterStart()
@@ -856,6 +879,10 @@ function addon:OnUpdate(elapsed)
     state.nativeLeftPassthrough = false
     state.cameraOrSelectOrMoveActive = false
     state.leftBindingUpdatePending = true
+    if state.rightChordLeftFallback then
+      state.refreshNativeLock = true
+      if not state.rightDown then state.rightChordLeftFallback = false end
+    end
     self:RequestMouselookRematch()
   end
   -- Reconcile only actions started by a physical mouse press. Keyboard-bound
@@ -982,6 +1009,9 @@ function addon:InstallMovementHooks()
     hooksecurefunc("CameraOrSelectOrMoveStart", function()
       state.cameraOrSelectOrMoveActive = true
       state.cameraMouseOwned = IsMouseButtonDown("LeftButton")
+      if state.rightDown or (_G.IsMouseButtonDown and _G.IsMouseButtonDown("RightButton")) then
+        state.rightChordLeftFallback = true
+      end
       if state.cameraMouseOwned and addon.TargetCrosshairs then
         addon.TargetCrosshairs:BeginWorldClick()
       end
@@ -1003,9 +1033,14 @@ function addon:InstallMovementHooks()
         state.nativeLeftPassthrough = false
         state.leftBindingUpdatePending = true
       end
+      local chordFallback = state.rightChordLeftFallback
+      if chordFallback then
+        state.refreshNativeLock = true
+        if not state.rightDown then state.rightChordLeftFallback = false end
+      end
       -- Map writes wait until the next update; our released press relocks now.
       addon:RequestMouselookRematch()
-      if ownedLeft then addon:RematchMouselook() end
+      if ownedLeft or chordFallback then addon:RematchMouselook() end
     end)
   end
 end
@@ -1099,9 +1134,14 @@ function addon:BeginNativeLeftClick(button)
     or not self.db.useMouselookOverrideBindings
     or state.nativeLeftPassthrough or state.inverted or state.menuOpen
     or not _G.IsMouseButtonDown or not _G.IsMouseButtonDown("LeftButton")
-    or state.rightDown or _G.IsMouseButtonDown("RightButton")
     or (_G.SpellIsTargeting and _G.SpellIsTargeting())
     or (_G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus()) then return end
+  local rightHeld = state.rightDown or _G.IsMouseButtonDown("RightButton")
+  -- While right-held out of combat, BUTTON1 is already swapped away from CAMERAORSELECTORMOVE.
+  -- In combat lockdown SetMouselookOverrideBinding is deferred, so BUTTON1 can still dispatch
+  -- CAMERAORSELECTORMOVE: guard that press with CursorFreelookStartDelta=0 and synchronous relock
+  -- so the hardware cursor stays hidden instead of popping out until CapsLock.
+  if rightHeld and (activeLeftCommand or bindingMap.command) ~= "CAMERAORSELECTORMOVE" then return end
   local pendingRelock = state.relockTimer ~= nil and self:ShouldMouselook()
   if not pendingRelock and not (state.nativeLockActive and isMouselooking()) then return end
   -- A real UI click during the relock gap stays at its free-cursor position.
@@ -1111,12 +1151,13 @@ function addon:BeginNativeLeftClick(button)
     end
   end
   state.nativeLeftPassthrough = true
+  if rightHeld then state.rightChordLeftFallback = true end
   state.relockTimer = nil
   -- Stop before preparing a return: another Stop afterward would restore the
   -- temporary camera speeds before the original native CameraStart consumes it.
   self:StopNativeMouselook()
-  local status = "released-owned-lock"
-  if pendingRelock or cursorOffCenter() then
+  local status = rightHeld and "right-chord-combat-left" or "released-owned-lock"
+  if not rightHeld and (pendingRelock or cursorOffCenter()) then
     setCVarIfChanged("CursorStickyCentering", 1)
     setCVarIfChanged("CursorCenteredYPos", tonumber(self.db.cursorCenteredYPos) or defaults.cursorCenteredYPos)
     local ok, prepared = pcall(prepareCenteredReturn, self)
@@ -1407,6 +1448,7 @@ function addon:OnEvent(event, ...)
     self:RestoreNativeLeftDelta(event)
     state.rightDown = false
     state.nativeLeftPassthrough = false
+    state.rightChordLeftFallback = false
     state.cameraOrSelectOrMoveActive = false
     state.cameraMouseOwned = false
     state.turnOrActionActive = false
@@ -1553,7 +1595,22 @@ do
     return true
   end
 
-  function addon:SetWaypoint(mapOrZone, x, y, label)
+  local function clearSuperTrack(st)
+    if not st then return end
+    if st.ClearAllSuperTracked then
+      pcall(st.ClearAllSuperTracked)
+    elseif st.SetSuperTrackedQuestID then
+      pcall(st.SetSuperTrackedQuestID, 0)
+    end
+  end
+
+  local function refreshReticle(selfRef)
+    if selfRef.HordeReticle and selfRef.HordeReticle.Refresh and selfRef.HordeReticle.initialized then
+      selfRef.HordeReticle:Refresh()
+    end
+  end
+
+  function addon:SetWaypoint(mapOrZone, x, y, label, silent)
     local mapApi = _G.C_Map
     local pointApi = _G.UiMapPoint
     if not (mapApi and pointApi and mapApi.SetUserWaypoint and pointApi.CreateFromCoordinates) then
@@ -1581,10 +1638,15 @@ do
     ny = math.max(0.001, math.min(0.999, ny))
 
     local point = pointApi.CreateFromCoordinates(mapID, nx, ny)
+    local st = _G.C_SuperTrack
+    addon._waypointSerial = (addon._waypointSerial or 0) + 1
+    local serial = addon._waypointSerial
+    addon._lastWaypointSetAt = (_G.GetTime and _G.GetTime()) or 0
     local ok, err = pcall(function()
+      clearSuperTrack(st)
       mapApi.SetUserWaypoint(point)
-      if _G.C_SuperTrack and _G.C_SuperTrack.SetSuperTrackedUserWaypoint then
-        _G.C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+      if st and st.SetSuperTrackedUserWaypoint then
+        st.SetSuperTrackedUserWaypoint(true)
       end
     end)
     if not ok then
@@ -1594,13 +1656,32 @@ do
     if self.NotifyUserWaypointChanged then
       self:NotifyUserWaypointChanged(point, true)
     end
+    refreshReticle(self)
+    if _G.C_Timer and _G.C_Timer.After then
+      local function reassertSuperTrack()
+        if serial ~= addon._waypointSerial then return end
+        local curMap = _G.C_Map
+        local curSt = _G.C_SuperTrack
+        if curMap and curMap.HasUserWaypoint and curMap.HasUserWaypoint()
+          and curSt and curSt.IsSuperTrackingUserWaypoint and not curSt.IsSuperTrackingUserWaypoint() then
+          pcall(function()
+            clearSuperTrack(curSt)
+            if curSt.SetSuperTrackedUserWaypoint then
+              curSt.SetSuperTrackedUserWaypoint(true)
+            end
+          end)
+          refreshReticle(self)
+        end
+      end
+      _G.C_Timer.After(0, reassertSuperTrack)
+      _G.C_Timer.After(0.15, reassertSuperTrack)
+    end
 
-    local cleanLabel = (label and tostring(label):gsub("^%s+", ""):gsub("%s+$", "")) or ""
-    local coordStr = string.format("%s (%.1f, %.1f)", mapName or ("Map " .. mapID), nx * 100, ny * 100)
-    if cleanLabel ~= "" then
-      chatNotice(string.format("Waypoint set: %s — %s", cleanLabel, coordStr))
-    else
-      chatNotice("Waypoint set: " .. coordStr)
+    if not silent and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+      local cleanLabel = (label and tostring(label):gsub("^%s+", ""):gsub("%s+$", "")) or ""
+      local displayLabel = (cleanLabel ~= "") and cleanLabel or "Waypoint"
+      local xPct, yPct = nx * 100, ny * 100
+      DEFAULT_CHAT_FRAME:AddMessage(string.format("|cffd4af37SquanchOn:|r Waypoint set: %s (%.1f, %.1f)", displayLabel, xPct, yPct))
     end
     return true
   end

@@ -11,11 +11,12 @@ local windows = {
     "TradeFrame", "ItemTextFrame", "LootFrame", "ContainerFrameCombinedBags",
     "SettingsPanel", "AddonList", "MacroFrame", "MailFrame", "ProfessionsFrame",
     "CollectionsJournal", "PVEFrame", "AchievementFrame", "DressUpFrame",
-    "ChannelFrame", "InspectFrame", "PetStableFrame", "QuestLogFrame",
+    "ChannelFrame", "InspectFrame", "PetStableFrame", "StableFrame", "QuestLogFrame",
     -- Optional Forever windows stay lazy: absent globals are never created.
     "AuctionHouseFrame", "ClassTrainerFrame", "GuildBankFrame", "CalendarFrame",
     "TaxiFrame", "FlightMapFrame", "HelpFrame", "KeyBindingFrame", "ReadyCheckFrame",
-    "DeathRecapFrame", "QuestLogPopupDetailFrame", "OpenMailFrame", "SendMailFrame",
+    "DeathRecapFrame", "QuestLogPopupDetailFrame", "OpenMailFrame",
+    "ProfessionsBookFrame",
     "ItemSocketingFrame", "ItemUpgradeFrame", "TabardFrame", "PetitionFrame",
     "GuildRegistrarFrame", "PVPUIFrame", "CommunitiesFrame", "ColorPickerFrame",
     "TimeManagerFrame", "LFGDungeonReadyDialog", "StaticPopup1", "StaticPopup2",
@@ -101,48 +102,164 @@ local function hideNativeEdges(owner)
     end
 end
 
--- These exact Camelot atlases contain decorative gold rims, not item quality.
-local function goldGearRim(owner)
+-- Suppress native Camelot gear-slot frames so Studio 3D RawSlotBorder owns the bezel cleanly.
+local function hideNativeGearRim(owner)
     if not owner or not owner.GetRegions then return end
-    for _, region in ipairs({owner:GetRegions()}) do
+    for _, region in ipairs({ owner:GetRegions() }) do
         local atlas = region.GetAtlas and region:GetAtlas()
         if atlas == "UI-Character-Info-GearSlot" or atlas == "UI-Character-Info-GearSlotSmall" then
-            ns.DarkSkin:TintChrome(region)
+            region:SetAlpha(0)
+            if region.Hide then region:Hide() end
         end
     end
 end
 
--- These exact native64px empty-slot glyphs have a baked silver perimeter.
--- Crop that perimeter only; actual equipment and its quality overlays stay native.
+-- These exact native 64px empty-slot glyphs have a baked silver perimeter.
 local emptySlotIcons = {
     [136512]=true,[136513]=true,[136514]=true,[136515]=true,[136516]=true,
     [136517]=true,[136518]=true,[136519]=true,[136520]=true,[136524]=true,
     [136525]=true,[136526]=true,[136527]=true,[136528]=true,[136529]=true,[136530]=true,
 }
-local slotIconHooks=setmetatable({}, {__mode="k"})
-local function finishSlotIcon(button)
-    local icon=button.icon or button.Icon
-    if not icon or slotIconHooks[icon] then return end
-    local state={coords={icon:GetTexCoord()}}
-    slotIconHooks[icon]=state
-    local function apply()
-        if state.busy then return end
-        local id=button:GetID()
-        local empty=id and id>0 and not GetInventoryItemID("player",id)
-        state.busy=true
-        if empty and emptySlotIcons[icon:GetTexture()] then
-            icon:SetTexCoord(.0625,.9375,.0625,.9375)
+local equipSlotStates = setmetatable({}, { __mode = "k" })
+local equipSlotThemeHooked = false
+
+local function refreshEquipSlotLook(skin, button, state)
+    if not (skin and button and state and state.icon) then return end
+    local icon = state.icon
+    local isStudio = skin.isStudio == true
+    local id = button:GetID()
+    local isAmmo = button == _G.CharacterAmmoSlot
+    local empty = (id and id > 0 and not GetInventoryItemID("player", id))
+        or (isAmmo and not GetInventoryItemID("player", 0))
+
+    -- Reapply icon TexCoord crop (0.07..0.93 on Studio matching ActionButtonBorders; native empty crop otherwise)
+    if not state.busy then
+        state.busy = true
+        if isStudio then
+            icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        elseif empty and emptySlotIcons[icon:GetTexture()] then
+            icon:SetTexCoord(0.0625, 0.9375, 0.0625, 0.9375)
         else
             icon:SetTexCoord(unpack(state.coords))
         end
-        state.busy=false
+        state.busy = false
     end
-    hooksecurefunc(icon,"SetTexCoord",function(_, ...)
-        if state.busy then return end
-        state.coords={...};apply()
-    end)
-    hooksecurefunc(icon,"SetTexture",apply)
-    apply()
+
+    -- Update inner icon rim (matte-black Studio collar vs desaturated UI-Quickslot2 on non-Studio)
+    local rim = state.iconRim
+    if rim then
+        if isStudio and skin.ESPRESSO_ICON_RIM then
+            rim:SetTexture(skin.ESPRESSO_ICON_RIM)
+            rim:SetTexCoord(0, 1, 0, 1)
+            rim:SetDesaturated(false)
+            rim:SetVertexColor(1, 1, 1, 0.98)
+            rim:ClearAllPoints()
+            rim:SetPoint("TOPLEFT", icon, "TOPLEFT", -0.5, 0.5)
+            rim:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0.5, -0.5)
+            rim:SetShown(icon:IsShown())
+        else
+            rim:SetTexture([[Interface\Buttons\UI-Quickslot2]])
+            rim:SetTexCoord(0, 1, 0, 1)
+            rim:SetDesaturated(true)
+            local c = skin.innerBorderColor or { 0.85, 0.68, 0.35, 1 }
+            rim:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+            local iw = icon:GetWidth()
+            if not iw or iw <= 0 then iw = button:GetWidth() or 37 end
+            rim:ClearAllPoints()
+            rim:SetPoint("CENTER", icon, "CENTER")
+            rim:SetSize(iw * 64 / 37, iw * 64 / 37)
+            rim:SetShown(icon:IsShown())
+        end
+    end
+
+    if InCombatLockdown() then return end
+
+    local w = button:GetWidth() or 37
+    local pixel = (PixelUtil and PixelUtil.GetPixelToUIUnitFactor and button:GetEffectiveScale() > 0)
+        and (PixelUtil.GetPixelToUIUnitFactor() / button:GetEffectiveScale()) or 0
+    icon:ClearAllPoints()
+    if isStudio then
+        -- Match ActionButtonBorders Studio collar inset (34.92/37 -> 1.04u on 37u standard, 0.76u on 27u Ammo)
+        local inset = math.max(0, w * (1.04 / 37) - pixel * 0.5)
+        icon:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
+        icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+    else
+        icon:SetAllPoints(button)
+    end
+    icon:SetDrawLayer("ARTWORK", -1)
+
+    for _, overlay in ipairs({
+        button.IconBorder, button.IconOverlay, button.IconOverlay2,
+        button.searchOverlay, button.ItemContextOverlay, button.Cooldown,
+    }) do
+        if overlay and overlay.ClearAllPoints then
+            overlay:ClearAllPoints()
+            overlay:SetAllPoints(icon)
+        end
+    end
+    local pushed = button.GetPushedTexture and button:GetPushedTexture()
+    if pushed then pushed:ClearAllPoints(); pushed:SetAllPoints(icon) end
+    local hi = button.GetHighlightTexture and button:GetHighlightTexture()
+    if hi then hi:ClearAllPoints(); hi:SetAllPoints(icon) end
+
+    if button.Count and button.Count.SetDrawLayer then
+        button.Count:SetDrawLayer("OVERLAY", 6)
+    end
+    skin:RawSlotBorder(button, button, 1, {
+        sizeScale = 43 / 37,
+        outerBlackInStrata = true,
+        outerBlackLevelOffset = 5,
+    })
+end
+
+local function styleEquipmentSlot(skin, button)
+    if not (skin and button) then return end
+    local icon = button.icon or button.Icon
+    if not icon then return end
+    hideNativeGearRim(button.BorderFrame)
+    hideNativeGearRim(button)
+    local normal = button.GetNormalTexture and button:GetNormalTexture()
+    if normal then normal:SetAlpha(0); normal:Hide() end
+
+    local state = equipSlotStates[button]
+    if not state then
+        state = { icon = icon, coords = { icon:GetTexCoord() } }
+        local rim = button:CreateTexture(nil, "ARTWORK", nil, 0)
+        rim:SetSnapToPixelGrid(false); rim:SetTexelSnappingBias(0)
+        state.iconRim = rim
+        equipSlotStates[button] = state
+
+        local function reapply()
+            refreshEquipSlotLook(ns.DarkSkin, button, state)
+        end
+        hooksecurefunc(icon, "SetTexCoord", function(_, ...)
+            if state.busy then return end
+            state.coords = { ... }
+            reapply()
+        end)
+        hooksecurefunc(icon, "SetTexture", reapply)
+        if button.SetNormalTexture then
+            hooksecurefunc(button, "SetNormalTexture", function(b)
+                local nt = b:GetNormalTexture()
+                if nt then nt:SetAlpha(0); nt:Hide() end
+            end)
+        end
+        if button.SetNormalAtlas then
+            hooksecurefunc(button, "SetNormalAtlas", function(b)
+                local nt = b:GetNormalTexture()
+                if nt then nt:SetAlpha(0); nt:Hide() end
+            end)
+        end
+        if not equipSlotThemeHooked and skin.OnTheme then
+            equipSlotThemeHooked = true
+            skin:OnTheme(function()
+                for b, st in pairs(equipSlotStates) do
+                    refreshEquipSlotLook(ns.DarkSkin, b, st)
+                end
+            end)
+        end
+    end
+    refreshEquipSlotLook(skin, button, state)
 end
 
 local function styleCharacterTabs(skin, frame)
@@ -283,6 +400,7 @@ end
 
 local fillRefitQueued
 local function applyWindow(frame)
+    if ns.DialogueUI and ns.DialogueUI:IsReplacing(frame) then return end
     if InCombatLockdown() then pending = true; return end
     local skin = ns.DarkSkin
     if not skin then return end
@@ -290,14 +408,21 @@ local function applyWindow(frame)
     -- WorldMap's border host also owns title/close controls; keep that host.
     local owner = frame == WorldMapFrame and frame.BorderFrame or frame
     hideNativeEdges(owner)
-    local border = skin:Panel(owner, "dialog", 0)
+    local splitChar = frame == CharacterFrame and ns.CharacterDock and ns.CharacterDock.EnsureSplitShells
+    local border
+    if splitChar then
+        local leftShell = ns.CharacterDock:EnsureSplitShells(frame)
+        border = leftShell and skin.byFrame[leftShell] and skin.byFrame[leftShell].dialog
+    else
+        border = skin:Panel(owner, "dialog", 0)
+    end
     styleStaticPopup(skin, frame, border)
     if frame==LootFrame then styleLootWindow(skin,frame,border) end
     -- Shared native panel Bg is decorative rock/marble, never the map/model
     -- content. Keep one chat-matched fill while child insets remain transparent.
     if owner.Bg and owner.Bg.IsObjectType and owner.Bg:IsObjectType("Texture") then
-        skin:StylePanelBackground(owner.Bg, border)
-    elseif frame == CharacterFrame and ns.NativeParchmentSkins then
+        if border then skin:StylePanelBackground(owner.Bg, border) end
+    elseif frame == CharacterFrame and not splitChar and ns.NativeParchmentSkins then
         -- Camelot uses PortraitFrameBaseTemplate, with no root Bg texture.
         -- Its removed pane/race art must reveal one shared translucent underlay.
         ns.NativeParchmentSkins:Fill(frame)
@@ -325,11 +450,7 @@ local function applyWindow(frame)
         for _, slot in ipairs(equipment) do
             local button = _G["Character" .. slot .. "Slot"]
             if button then
-                -- The anonymous BACKGROUND atlas in BorderFrame is the gold
-                -- gear rim; IconBorder is native item quality and stays intact.
-                finishSlotIcon(button)
-                goldGearRim(button.BorderFrame)
-                goldGearRim(button) -- ammo's small rim is on the button itself
+                styleEquipmentSlot(skin, button)
             end
         end
         styleCharacterTabs(skin, frame)
@@ -345,6 +466,7 @@ end
 
 local function registerWindow(frame)
     if not frame or frame.IsForbidden and frame:IsForbidden() then return end
+    if ns.DialogueUI and ns.DialogueUI:IsReplacing(frame) then return end
     if not hooked[frame] then
         hooked[frame] = true
         frame:HookScript("OnShow", applyWindow)
@@ -352,12 +474,17 @@ local function registerWindow(frame)
         -- (under the open motion) only refits regions that already resolved.
         local drawers = ns.LayoutWindows and ns.LayoutWindows.drawers
         local targetDrawers = ns.TargetDrawer and ns.TargetDrawer.windows
-        local name = frame:GetName() or ""
+        local name = type(frame.GetName) == "function" and frame:GetName()
+        if type(name) ~= "string" then name = "" end
         local skin = ns.DarkSkin
         if skin and ((drawers and drawers[name]) or (targetDrawers and targetDrawers[name])
             or name == "QuestFrame" or name == "GossipFrame" or name == "MerchantFrame") then
-            skin:Panel(frame, "dialog", 0)
-            if frame == CharacterFrame and ns.NativeParchmentSkins then ns.NativeParchmentSkins:Fill(frame) end
+            if frame == CharacterFrame and ns.CharacterDock and ns.CharacterDock.EnsureSplitShells then
+                ns.CharacterDock:EnsureSplitShells(frame)
+            else
+                skin:Panel(frame, "dialog", 0)
+                if frame == CharacterFrame and ns.NativeParchmentSkins then ns.NativeParchmentSkins:Fill(frame) end
+            end
         end
     end
     if frame:IsVisible() then applyWindow(frame) end

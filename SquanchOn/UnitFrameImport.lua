@@ -75,7 +75,7 @@ end
 function Import:DefaultUnit(unit)
     local small = unit == 'pet' or unit == 'targettarget' or unit == 'pettarget'
     local group = unit == 'party' or unit:match('^raid') or unit == 'tank' or unit == 'assist'
-    local enabled = not (unit == 'targettargettarget' or unit == 'focustarget' or unit == 'raidpet' or unit == 'tank' or unit == 'arena')
+    local enabled = not (unit == 'pettarget' or unit == 'targettargettarget' or unit == 'focustarget' or unit == 'raidpet' or unit == 'tank' or unit == 'arena')
     return {
         enable=enabled,width=group and 100 or small and 100 or 205,height=group and 32 or small and 34 or 48,
         orientation=unit == 'target' and 'RIGHT' or 'LEFT',
@@ -170,6 +170,24 @@ function Import:Initialize()
         receipts.imported=true;receipts.importVersion=2;receipts.version=2
     end
     if type(profile)~='table' then profile=self:Defaults() end
+    if not receipts.pettargetDisabled20261228 and type(profile.units)=='table' and type(profile.units.pettarget)=='table' then
+        profile.units.pettarget.enable=false
+        receipts.pettargetDisabled20261228=true
+    end
+    if not receipts.partyMiniPlayer20261228 and type(profile.units)=='table' and type(profile.units.party)=='table' then
+        local p=profile.units.party
+        p.width=106; p.height=29; p.orientation='LEFT'; p.verticalSpacing=8; p.colorOverride='FORCE_OFF'
+        p.portrait=type(p.portrait)=='table' and p.portrait or {}
+        p.portrait.enable=true; p.portrait.style='3D'; p.portrait.width=25; p.portrait.overlay=false
+        p.portrait.camDistanceScale=1.25; p.portrait.xOffset=0; p.portrait.yOffset=0; p.portrait.rotation=0; p.portrait.desaturation=0; p.portrait.paused=true
+        p.power=type(p.power)=='table' and p.power or {}
+        p.power.enable=true; p.power.width='spaced'; p.power.height=7; p.power.detachFromFrame=false; p.power.text_format=''
+        p.name=type(p.name)=='table' and p.name or {}
+        p.name.attachTextTo='Health'; p.name.position='CENTER'; p.name.xOffset=0; p.name.yOffset=2; p.name.size=9; p.name.text_format='[classcolor][name:short]'
+        p.health=type(p.health)=='table' and p.health or {}
+        p.health.attachTextTo='Health'; p.health.position='RIGHT'; p.health.xOffset=-3; p.health.yOffset=2; p.health.text_format=''
+        receipts.partyMiniPlayer20261228=true
+    end
     ns.db.unitFrames=profile
     local state=setmetatable({profile=name,profiles={[name]=profile}},
         {__index=receipts,__newindex=function(_,key,value) receipts[key]=value end})

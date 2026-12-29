@@ -170,8 +170,8 @@ function Drawer:RequestLayout()
     if self.layouting then return end
     self.pending=true
     -- A closed drawer shows nothing: its OnShow hook lays it out when it opens.
-    -- The frame and opener stay anchored to the map stack in the meantime.
-    if self.ready and not self.frame:IsShown() then return end
+    -- The frame and opener stay anchored to the map stack in the meantime, once placed.
+    if self.ready and not self.frame:IsShown() and self.handle and self.handle:GetNumPoints() > 0 then return end
     if InCombatLockdown() or self.queued then return end
     self.queued=true
     C_Timer.After(0,function()
@@ -213,8 +213,13 @@ function Drawer:Layout()
     local isCustom = skin.material and skin.material ~= 'gear' and skin.RimOuterWidth
     local width, left, seamY, handleY
     if isCustom then
-        local mOut = skin:RimOuterWidth('minimap') * anchorScale / scale
-        local qOut = skin:RimOuterWidth('compact')
+        if skin.questFrame and skin.MatchBorderScale then
+            skin:MatchBorderScale(skin.questFrame, nil, 'compact')
+        end
+        local mOut = skin.RimOuterPixels and (skin:RimOuterPixels(anchor, 'minimap') / scale)
+            or (skin:RimOuterWidth('minimap') * anchorScale / scale)
+        local qOut = skin.RimOuterPixels and (skin:RimOuterPixels(skin.questFrame or frame, 'compact') / scale)
+            or skin:RimOuterWidth('compact')
         width = (anchor:GetWidth() * anchorScale / scale) + (mOut - qOut) * 2
         left = -(mOut - qOut)
         seamY = mOut + qOut
@@ -411,8 +416,13 @@ end
 function Drawer:Initialize()
     if self.ready then return true end
     if InCombatLockdown() then self.pending=true;return end
-    local panel=ns.MinimapPanel and ns.MinimapPanel.frame
+    local panel=ns.MinimapPanel and (ns.MinimapPanel.frame or (ns.MinimapPanel.Ensure and ns.MinimapPanel:Ensure()))
     local tracker,skin=ObjectiveTrackerFrame,ns.DarkSkin
+    if skin and not skin.questFrame and tracker and tracker.Header and skin.Tracker then
+        self.fitting=true
+        skin:Tracker()
+        self.fitting=false
+    end
     if not panel or not tracker or not tracker.Header or not skin or not skin.questFrame then return end
     if skin.OnTheme and not self.themeLayoutHooked then
         self.themeLayoutHooked = true
@@ -480,26 +490,37 @@ function Drawer:Initialize()
     -- map, in combat too). The wrapped snippet below still owns the drawer.
     local close=CreateFrame('Button',nil,frame,'SecureActionButtonTemplate')
     close:SetSize(16,16)
-    close:SetPoint('TOPRIGHT',frame,'TOPRIGHT',-4,-2)
+    close:SetPoint('TOPRIGHT',frame,'TOPRIGHT',-7,-7)
     close:SetFrameLevel(plate:GetFrameLevel()+1)
     close:RegisterForClicks('LeftButtonUp')
     -- Any action happens on this same release, whatever ActionButtonUseKeyDown says.
     close:SetAttribute('useOnKeyDown',false)
-    local native=tracker.Header.MinimizeButton
-    local function copyArt(getter,setter)
-        local source=native and native[getter] and native[getter](native)
-        if not source then return end
-        local texture=close:CreateTexture(nil,'ARTWORK')
-        local atlas=source.GetAtlas and source:GetAtlas()
-        if atlas then texture:SetAtlas(atlas,false)
-        else texture:SetTexture(source:GetTexture());texture:SetTexCoord(source:GetTexCoord()) end
-        texture:SetAllPoints(close)
-        skin:TintChrome(texture)
-        close[setter](close,texture)
+    local closeBg=close:CreateTexture(nil,'BACKGROUND',nil,-6)
+    closeBg:SetAllPoints(close)
+    local isChar=skin and skin.material=='charcoal'
+    closeBg:SetColorTexture(isChar and 0.052 or 0.062,isChar and 0.055 or 0.048,isChar and 0.062 or 0.036,0.94)
+    close.bg=closeBg
+    local closeHl=close:CreateTexture(nil,'HIGHLIGHT')
+    closeHl:SetAllPoints(close)
+    closeHl:SetColorTexture(1.0,0.80,0.42,0.18)
+    local closeGlyph=close:CreateFontString(nil,'OVERLAY','GameFontNormal')
+    local qFont=(ns.Media and ns.Media.Resolve and ns.Media:Resolve('font','PT Sans Narrow')) or 'Fonts\\FRIZQT__.TTF'
+    closeGlyph:SetFont(qFont,10,'')
+    closeGlyph:SetPoint('CENTER',close,'CENTER',0,0.5)
+    closeGlyph:SetText('×')
+    closeGlyph:SetTextColor(0.88,0.78,0.58,0.96)
+    closeGlyph:SetShadowColor(0,0,0,1)
+    closeGlyph:SetShadowOffset(1,-1)
+    close.glyph=closeGlyph
+    close:SetScript('OnEnter',function() closeGlyph:SetTextColor(1.0,0.90,0.62,1) end)
+    close:SetScript('OnLeave',function() closeGlyph:SetTextColor(0.88,0.78,0.58,0.96) end)
+    if skin and skin.SmallBox then skin:SmallBox(close) end
+    if skin and skin.OnTheme then
+        skin:OnTheme(function()
+            local ch=skin.material=='charcoal'
+            closeBg:SetColorTexture(ch and 0.052 or 0.062,ch and 0.055 or 0.048,ch and 0.062 or 0.036,0.94)
+        end)
     end
-    copyArt('GetNormalTexture','SetNormalTexture')
-    copyArt('GetPushedTexture','SetPushedTexture')
-    copyArt('GetHighlightTexture','SetHighlightTexture')
     SecureHandlerSetFrameRef(close,'drawer',frame)
     SecureHandlerSetFrameRef(close,'opener',handle)
     SecureHandlerWrapScript(close,'OnClick',frame,[[
@@ -512,6 +533,7 @@ function Drawer:Initialize()
     self.titlePlate,self.contentAnchor,self.closeButton=plate,content,close
     self.viewport=viewport
     self.ready=true
+    events:UnregisterEvent('QUEST_LOG_UPDATE')
     self:InstallQuestEntries()
     -- Native Update explicitly calls Header:Show(), including updates arriving
     -- after our pass. Suppress that obsolete presentation at its actual owner.
@@ -545,12 +567,16 @@ function Drawer:Initialize()
 end
 
 events:RegisterEvent('PLAYER_LOGIN')
+events:RegisterEvent('PLAYER_ENTERING_WORLD')
 events:RegisterEvent('ADDON_LOADED')
+events:RegisterEvent('QUEST_LOG_UPDATE')
 events:RegisterEvent('PLAYER_REGEN_ENABLED')
 events:SetScript('OnEvent',function(_,event)
     if event=='PLAYER_LOGIN' then Drawer.loggedIn=true end
     if not Drawer.loggedIn then return end
     if not Drawer.ready then Drawer:RequestLayout();return end
+    if event=='QUEST_LOG_UPDATE' then events:UnregisterEvent('QUEST_LOG_UPDATE');return end
+    if event=='PLAYER_ENTERING_WORLD' and Drawer.pending then Drawer:RequestLayout();return end
     -- A pull-up or its release that combat held back runs now.
     if event=='PLAYER_REGEN_ENABLED' and Drawer.reachPending then Drawer:SetReach(Drawer.reach) end
     -- Once built, only work that combat deferred is repeated: a requested

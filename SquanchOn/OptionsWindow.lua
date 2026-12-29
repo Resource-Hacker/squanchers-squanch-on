@@ -789,11 +789,19 @@ function Window:Build()
     local drag = CreateFrame('Frame', nil, frame)
     drag:SetPoint('TOPLEFT', 0, 0); drag:SetPoint('TOPRIGHT', 0, 0); drag:SetHeight(TOP)
     local plate = CreateFrame('Frame', nil, frame)
-    plate:SetSize(84, 18); plate:SetPoint('BOTTOM', frame, 'TOP', 0, -4)
+    plate:SetSize(84, 18)
+    local function fitOptionsPlate()
+        local s = (skin and skin.isStudio and skin.StandardBorderScale) and skin:StandardBorderScale() or 1
+        plate:SetScale(s)
+        plate:ClearAllPoints()
+        plate:SetPoint('BOTTOM', frame, 'TOP', 0, -4 / (s > 0 and s or 1) + (skin and skin.isStudio and -3.0 or 0))
+    end
+    fitOptionsPlate()
     if border then plate:SetFrameLevel(border:GetFrameLevel() + 2) end
     if skin then
         skin:RaisedPlate(plate, 'compact')
         if skin.StyleTitlePlate then skin:StyleTitlePlate(plate) end
+        if skin.OnTheme then skin:OnTheme(fitOptionsPlate) end
     end
     local name = W:Label(plate, 'Squanch-On', 8, heading[1], heading[2], heading[3])
     name:SetAllPoints(plate); name:SetJustifyH('CENTER')
@@ -807,8 +815,8 @@ function Window:Build()
             saved().point = { anchor, relative, x, y }
         end)
     end
-    self.closeX = W:SmallButton(frame, 'x', 20, function() frame:Hide() end)
-    self.closeX:SetPoint('RIGHT', frame, 'TOPRIGHT', -PAD - 2, -PAD - 10)
+    self.closeX = W:SmallButton(frame, '×', 20, function() frame:Hide() end)
+    self.closeX:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', -10, -9)
     self.hubButton = W:SmallButton(frame, 'Visual Hub', 76, function()
         frame:Hide()
         if ns.VisualMenu and ns.VisualMenu.Open then ns.VisualMenu:Open() end

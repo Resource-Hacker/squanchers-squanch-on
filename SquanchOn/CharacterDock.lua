@@ -15,10 +15,10 @@ local _, ns = ...
 
 local Dock = {
     BAR_HEIGHT = 18,
-    BAR_TOP_INSET = 2,
-    BAR_SIDE_INSET = 3,
+    BAR_TOP_INSET = 6,
+    BAR_SIDE_INSET = 6,
     STRATA = "DIALOG",
-    BAR_LEVEL = 540,
+    BAR_LEVEL = 545,
     COMPANION_LEVEL = 534,
     RIGHT_WING_LEVEL = 532,
 }
@@ -58,7 +58,24 @@ local CHAR_SUBFRAME_NAMES = {
     [6] = "StatisticsFrame",
 }
 
+local LEFT_EQUIP_SLOTS = {
+    "CharacterHeadSlot", "CharacterNeckSlot", "CharacterShoulderSlot", "CharacterBackSlot",
+    "CharacterChestSlot", "CharacterShirtSlot", "CharacterTabardSlot", "CharacterWristSlot",
+}
+
+local RIGHT_EQUIP_SLOTS = {
+    "CharacterHandsSlot", "CharacterWaistSlot", "CharacterLegsSlot", "CharacterFeetSlot",
+    "CharacterFinger0Slot", "CharacterFinger1Slot", "CharacterTrinket0Slot", "CharacterTrinket1Slot",
+}
+
 local TAB_ORDER = { "character", "squancher", "loot", "professions", "spells" }
+
+local DOCK_BADGE_LABELS = {
+    character   = "Character",
+    squancher   = "Squancher",
+    professions = "Professions",
+    spells      = "Spells",
+}
 
 local TAB_SPECS = {
     character = {
@@ -118,12 +135,26 @@ local State = {
     combatPending = false,
     securePending = false,
     fitQueued = false,
+    sizingChar = false,
+    charHeightQueued = false,
     hooksReady = false,
     layoutHooked = false,
     chatHooked = false,
     themeHooked = false,
+    mapHeightHooked = false,
+    worldMapHideHooked = false,
+    readerHeightHooked = false,
+    readerHideHooked = false,
+    questHeightHooked = false,
+    questHideHooked = false,
     voiceState = "idle",
     pulseElapsed = 0,
+    leftShell = nil,
+    rightShell = nil,
+    statsArrow = nil,
+    statsClosing = false,
+    splitSeamLocal = 0,
+    lastStatsOpenAt = 0,
     suppressedPlates = {},
     wantedShown = setmetatable({}, { __mode = "k" }),
     suppressedSideItems = setmetatable({}, { __mode = "k" }),
@@ -289,7 +320,7 @@ local function isChoicesShown()
 end
 
 local function isRightWingShown()
-    return isLootShown() or isChoicesShown()
+    return isLootShown()
 end
 
 local function getNativeCloseButton(frame)
@@ -344,22 +375,382 @@ local function nativeTopRightReserve(frame, sideInset)
     return sideInset or 3
 end
 
-local function setCharacterNativeCloseSuppressed(cf, suppress)
-    cf = cf or _G.CharacterFrame
-    local closeBtn = getNativeCloseButton(cf)
-    if not closeBtn then
-        if not suppress then State.suppressedCharClose = false end
-        return
-    end
+local suppressedNativeClose = setmetatable({}, { __mode = "k" })
+local function setDockedNativeCloseSuppressed(frame, suppress)
+    if not frame then return end
+    local closeBtn = getNativeCloseButton(frame)
+    local mm = frame.MaximizeMinimizeFrame
     if suppress then
-        if closeBtn.SetAlpha then pcall(closeBtn.SetAlpha, closeBtn, 0) end
-        if closeBtn.EnableMouse then pcall(closeBtn.EnableMouse, closeBtn, false) end
-        State.suppressedCharClose = true
-    elseif State.suppressedCharClose then
-        if closeBtn.SetAlpha then pcall(closeBtn.SetAlpha, closeBtn, 1) end
-        if closeBtn.EnableMouse then pcall(closeBtn.EnableMouse, closeBtn, true) end
-        State.suppressedCharClose = false
+        if closeBtn then
+            closeBtn._sqSuppressedByHeader = true
+            if closeBtn.SetAlpha then pcall(closeBtn.SetAlpha, closeBtn, 0) end
+            if closeBtn.EnableMouse then pcall(closeBtn.EnableMouse, closeBtn, false) end
+            local rims = ns.DarkSkin and ns.DarkSkin.byFrame and ns.DarkSkin.byFrame[closeBtn]
+            if type(rims) == "table" then
+                for _, r in pairs(rims) do if r and r.SetAlpha then r:SetAlpha(0) end end
+            end
+        end
+        if mm then
+            mm._sqSuppressedByHeader = true
+            if mm.SetAlpha then pcall(mm.SetAlpha, mm, 0) end
+            if mm.EnableMouse then pcall(mm.EnableMouse, mm, false) end
+            for _, key in ipairs({ "MaximizeButton", "MinimizeButton" }) do
+                local sub = mm[key]
+                if sub then
+                    sub._sqSuppressedByHeader = true
+                    if sub.SetAlpha then pcall(sub.SetAlpha, sub, 0) end
+                    if sub.EnableMouse then pcall(sub.EnableMouse, sub, false) end
+                end
+            end
+        end
+        suppressedNativeClose[frame] = true
+        if frame == _G.CharacterFrame then State.suppressedCharClose = true end
+    elseif suppressedNativeClose[frame] then
+        if closeBtn then
+            closeBtn._sqSuppressedByHeader = nil
+            if closeBtn.SetAlpha then pcall(closeBtn.SetAlpha, closeBtn, 1) end
+            if closeBtn.EnableMouse then pcall(closeBtn.EnableMouse, closeBtn, true) end
+            local rims = ns.DarkSkin and ns.DarkSkin.byFrame and ns.DarkSkin.byFrame[closeBtn]
+            if type(rims) == "table" then
+                for _, r in pairs(rims) do if r and r.SetAlpha then r:SetAlpha(1) end end
+            end
+        end
+        if mm then
+            mm._sqSuppressedByHeader = nil
+            if mm.SetAlpha then pcall(mm.SetAlpha, mm, 1) end
+            if mm.EnableMouse then pcall(mm.EnableMouse, mm, true) end
+            for _, key in ipairs({ "MaximizeButton", "MinimizeButton" }) do
+                local sub = mm[key]
+                if sub then
+                    sub._sqSuppressedByHeader = nil
+                    if sub.SetAlpha then pcall(sub.SetAlpha, sub, 1) end
+                    if sub.EnableMouse then pcall(sub.EnableMouse, sub, true) end
+                end
+            end
+        end
+        suppressedNativeClose[frame] = nil
+        if frame == _G.CharacterFrame then State.suppressedCharClose = false end
     end
+end
+
+local function setCharacterNativeCloseSuppressed(cf, suppress)
+    setDockedNativeCloseSuppressed(cf or _G.CharacterFrame, suppress)
+end
+
+-- ---------------------------------------------------------------------------
+-- Standalone Split Character / Stats Shells (Zero Reparenting)
+-- ---------------------------------------------------------------------------
+
+local function isCharacterRightExpanded(cf)
+    cf = cf or _G.CharacterFrame
+    if not isFrameShown(cf) then return false end
+    if type(cf.IsRightPaneCollapsed) == "function" and cf:IsRightPaneCollapsed() == true then
+        return false
+    end
+    if cf.RightPaneHost and type(cf.RightPaneHost.IsShown) == "function" and not cf.RightPaneHost:IsShown() then
+        return false
+    end
+    return true
+end
+
+local function hideMonolithicCharacterChrome(cf)
+    cf = cf or _G.CharacterFrame
+    if not cf then return end
+    local skin = ns.DarkSkin
+    local by = skin and skin.byFrame and skin.byFrame[cf]
+    if type(by) == "table" then
+        for _, rim in pairs(by) do
+            if rim then
+                if rim.Hide then pcall(rim.Hide, rim) end
+                if rim.cornerHost and rim.cornerHost.Hide then pcall(rim.cornerHost.Hide, rim.cornerHost) end
+            end
+        end
+    end
+    local parchment = ns.NativeParchmentSkins
+    local fill = parchment and parchment.fills and parchment.fills[cf]
+    if fill and fill.Hide then pcall(fill.Hide, fill) end
+end
+
+local function collectRightPaneRegions(cf)
+    cf = cf or _G.CharacterFrame
+    local list, seen = {}, {}
+    local function add(r)
+        if r and not seen[r] then
+            seen[r] = true
+            list[#list + 1] = r
+        end
+    end
+    if cf then
+        add(cf.RightPaneHost)
+        add(_G.CharacterStatsPaneScrollBox)
+        add(_G.CharacterStatsPanePetScrollBox)
+        add(_G.CharacterStatsPane)
+        add(_G.PaperDollSidebarTabs)
+        if _G.PaperDollFrame then
+            add(_G.PaperDollFrame.TitleManagerPane)
+            add(_G.PaperDollFrame.EquipmentManagerPane)
+        end
+        for _, pane in ipairs(cf.SidePanes or {}) do
+            add(pane)
+        end
+    end
+    if State.rightBar then add(State.rightBar) end
+    return list
+end
+
+local function restoreRegionsAlpha(regions)
+    for _, r in ipairs(regions or {}) do
+        if r and r.SetAlpha then pcall(r.SetAlpha, r, 1) end
+    end
+end
+
+function Dock:IsSplitActive()
+    return State.leftShell ~= nil and State.rightShell ~= nil
+end
+
+function Dock:GetSplitShells()
+    return State.leftShell, State.rightShell
+end
+
+function Dock:EnsureSplitShells(cf)
+    cf = cf or _G.CharacterFrame
+    if not (cf and cf.LeftPaneHost and cf.RightPaneHost) then
+        return State.leftShell, State.rightShell
+    end
+    local skin = ns.DarkSkin
+    if not skin then return State.leftShell, State.rightShell end
+    if State.leftShell and State.rightShell then
+        hideMonolithicCharacterChrome(cf)
+        return State.leftShell, State.rightShell
+    end
+    if inCombat() then
+        State.combatPending = true
+        return State.leftShell, State.rightShell
+    end
+
+    local baseLvl = math.max(1, safeNum(cf:GetFrameLevel()) or 1)
+
+    local leftShell = CreateFrame("Frame", "SquancherCharLeftShell", cf)
+    leftShell:EnableMouse(false)
+    leftShell.ignoreInLayout = true
+    leftShell:SetFrameLevel(baseLvl)
+    local leftFill = leftShell:CreateTexture(nil, "BACKGROUND", nil, -8)
+    skin:PaintFill(leftFill)
+    local leftBorder = skin:Panel(leftShell, "dialog", 0)
+    if leftBorder then skin:FitPanelBackground(leftFill, leftBorder) end
+    leftShell.bgFill = leftFill
+    leftShell.border = leftBorder
+
+    local rightShell = CreateFrame("Frame", "SquancherCharRightShell", cf)
+    rightShell:EnableMouse(false)
+    rightShell.ignoreInLayout = true
+    rightShell:SetFrameLevel(baseLvl)
+    local rightFill = rightShell:CreateTexture(nil, "BACKGROUND", nil, -8)
+    skin:PaintFill(rightFill)
+    local rightBorder = skin:Panel(rightShell, "dialog", 0)
+    if rightBorder then skin:FitPanelBackground(rightFill, rightBorder) end
+    rightShell.bgFill = rightFill
+    rightShell.border = rightBorder
+    rightShell:Hide()
+
+    -- Side reopen handle on the Character drawer's right rim (mirrors MapDrawer's arrow on QuestDrawer).
+    if type(skin.DrawerArrow) == "function" and not State.statsArrow then
+        local arrow = skin:DrawerArrow(leftShell, "Stats")
+        skin:PointDrawerArrow(arrow, "right")
+        arrow:SetFrameLevel(baseLvl + 12)
+        arrow:SetScript("OnClick", function()
+            Dock:ExpandStatsDrawer(0)
+        end)
+        arrow:Hide()
+        State.statsArrow = arrow
+    end
+
+    State.leftShell = leftShell
+    State.rightShell = rightShell
+    hideMonolithicCharacterChrome(cf)
+    self:LayoutSplitShells(cf)
+    return leftShell, rightShell
+end
+
+function Dock:GetLeftShell(cf)
+    if not State.leftShell then
+        self:EnsureSplitShells(cf or _G.CharacterFrame)
+    end
+    return State.leftShell
+end
+
+function Dock:LayoutSplitShells(cf)
+    cf = cf or _G.CharacterFrame
+    if not (cf and cf.LeftPaneHost and cf.RightPaneHost) then return false end
+    if inCombat() then
+        State.combatPending = true
+        return false
+    end
+    local leftShell, rightShell = self:EnsureSplitShells(cf)
+    if not (leftShell and rightShell) then return false end
+
+    hideMonolithicCharacterChrome(cf)
+
+    local skin = ns.DarkSkin
+    local chat = skin and skin.chatPanel
+    if skin and skin.MatchBorderScale then
+        skin:MatchBorderScale(leftShell, chat, "dialog")
+        skin:MatchBorderScale(rightShell, chat, "dialog")
+    end
+
+    local leftW = safeNum(cf.LeftPaneHost:GetWidth())
+    if not leftW or leftW < 100 then leftW = 398 end
+    local rightW = safeNum(cf.RightPaneHost:GetWidth())
+    if not rightW or rightW < 100 then rightW = 233 end
+
+    leftShell:ClearAllPoints()
+    leftShell:SetPoint("TOPLEFT", cf, "TOPLEFT", 0, 0)
+    leftShell:SetPoint("BOTTOMLEFT", cf, "BOTTOMLEFT", 0, 0)
+    leftShell:SetWidth(leftW)
+    leftShell:Show()
+
+    local cfEff = safeNum(cf:GetEffectiveScale()) or 1
+    local gapPx = 0
+    if skin and skin.RimOuterPixels then
+        local lOut = skin:RimOuterPixels(leftShell, "dialog")
+        local rOut = skin:RimOuterPixels(rightShell, "dialog")
+        gapPx = (skin.material == "gear") and math.max(0, rOut - lOut) or (lOut + rOut)
+    end
+    local seamLocal = (cfEff > 0) and (gapPx / cfEff) or 0
+    State.splitSeamLocal = seamLocal
+
+    rightShell:ClearAllPoints()
+    rightShell:SetPoint("TOPLEFT", leftShell, "TOPRIGHT", seamLocal, 0)
+    rightShell:SetPoint("BOTTOMLEFT", leftShell, "BOTTOMRIGHT", seamLocal, 0)
+    rightShell:SetWidth(rightW)
+
+    -- Shift Blizzard's RightPaneHost by seamLocal (zero reparenting: carries all 6 tabs' right content!).
+    cf.RightPaneHost:ClearAllPoints()
+    cf.RightPaneHost:SetPoint("TOPLEFT", cf.LeftPaneHost, "TOPRIGHT", seamLocal, 0)
+    cf.RightPaneHost:SetPoint("BOTTOMLEFT", cf.LeftPaneHost, "BOTTOMRIGHT", seamLocal, 0)
+
+    if skin and skin.FitPanelBackground then
+        local lb = skin.byFrame and skin.byFrame[leftShell] and skin.byFrame[leftShell].dialog
+        local rb = skin.byFrame and skin.byFrame[rightShell] and skin.byFrame[rightShell].dialog
+        if lb and leftShell.bgFill then skin:FitPanelBackground(leftShell.bgFill, lb) end
+        if rb and rightShell.bgFill then skin:FitPanelBackground(rightShell.bgFill, rb) end
+    end
+
+    local expanded = isCharacterRightExpanded(cf) and not isRightWingShown()
+    if expanded then
+        if not State.statsClosing then
+            rightShell:SetAlpha(1)
+            rightShell:Show()
+        end
+    elseif not State.statsClosing then
+        rightShell:Hide()
+    end
+
+    if State.statsArrow then
+        local lOutLocal = (skin and skin.RimOuterPixels and cfEff > 0)
+            and (skin:RimOuterPixels(leftShell, "dialog") / cfEff) or 4
+        State.statsArrow:ClearAllPoints()
+        State.statsArrow:SetPoint("LEFT", leftShell, "RIGHT", lOutLocal + 2, 0)
+        State.statsArrow:SetShown(isCharacterShown() and not expanded and not isRightWingShown() and not State.statsClosing)
+    end
+    return true
+end
+
+function Dock:PlayStatsDrawerOpen(delay)
+    local cf = _G.CharacterFrame
+    if not (State.leftShell and State.rightShell and isCharacterShown()) then return false end
+    if not isCharacterRightExpanded(cf) or isRightWingShown() then return false end
+    local motion = ns.DrawerMotion
+    if not (motion and type(motion.Open) == "function") then return false end
+
+    delay = math.max(0, tonumber(delay) or 0)
+    State.statsClosing = false
+    State.lastStatsOpenAt = nowMono()
+    if type(motion.CancelClose) == "function" then
+        motion:CancelClose(State.rightShell)
+    end
+
+    local regions = collectRightPaneRegions(cf)
+    restoreRegionsAlpha(regions)
+
+    -- Reset rightShell shown state so DrawerMotion plays cleanly every open.
+    State.rightShell:Hide()
+    State.rightShell:SetAlpha(1)
+    State.rightShell:Show()
+    if State.statsArrow then State.statsArrow:Hide() end
+
+    motion:Open(State.rightShell, State.leftShell, State.rightShell, "dialog", "right", delay)
+    if type(motion.Reveal) == "function" then
+        for _, region in ipairs(regions) do
+            motion:Reveal(region, delay)
+        end
+    end
+    return true
+end
+
+function Dock:ExpandStatsDrawer(delay)
+    local cf = _G.CharacterFrame
+    if not isCharacterShown() then return false end
+    if inCombat() then
+        State.combatPending = true
+        return false
+    end
+    if isLootShown() then ns.CompanionLootDrawer:Hide(true) end
+    local optFrame = ns.CompanionDrawer and type(ns.CompanionDrawer.GetOptionsFrame) == "function" and ns.CompanionDrawer:GetOptionsFrame()
+    if optFrame and optFrame:IsShown() then optFrame:Hide() end
+
+    State.collapsedRightForWing = false
+    State.statsClosing = false
+    if type(cf.SetRightPaneCollapsed) == "function" then
+        pcall(cf.SetRightPaneCollapsed, cf, false)
+    end
+    self:LayoutSplitShells(cf)
+    self:SyncRightBar()
+    self:PlayStatsDrawerOpen(delay or 0)
+    return true
+end
+
+function Dock:CollapseStatsDrawer()
+    local cf = _G.CharacterFrame
+    if not isCharacterShown() then return false end
+    if inCombat() then
+        State.combatPending = true
+        return false
+    end
+    if State.statsClosing then return false end
+
+    local rs, ls = State.rightShell, State.leftShell
+    local motion = ns.DrawerMotion
+    if not (rs and ls and rs:IsShown() and motion and type(motion.Close) == "function") then
+        if type(cf.SetRightPaneCollapsed) == "function" then
+            pcall(cf.SetRightPaneCollapsed, cf, true)
+        end
+        self:LayoutSplitShells(cf)
+        self:SyncRightBar()
+        return true
+    end
+
+    State.statsClosing = true
+    if State.statsArrow then State.statsArrow:Hide() end
+    local regions = collectRightPaneRegions(cf)
+
+    motion:Close(rs, ls, rs, "dialog", function()
+        State.statsClosing = false
+        restoreRegionsAlpha(regions)
+        if State.rightBar then State.rightBar:Hide() end
+        rs:SetAlpha(1)
+        rs:Hide()
+        if not inCombat() and isCharacterShown() and type(cf.SetRightPaneCollapsed) == "function" then
+            pcall(cf.SetRightPaneCollapsed, cf, true)
+        end
+        Dock:LayoutSplitShells(cf)
+        Dock:SyncRightBar()
+    end, function(_, contentAlpha)
+        for _, r in ipairs(regions) do
+            if r and r.SetAlpha then pcall(r.SetAlpha, r, contentAlpha) end
+        end
+    end, "right")
+    return true
 end
 
 local function syncHostStrata(hostBar, buttons)
@@ -389,10 +780,6 @@ local function syncHostStrata(hostBar, buttons)
     if isSpellsShown() then
         activeHosts[#activeHosts + 1] = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
     end
-    if isCompanionShown() then
-        local comp = ns.CompanionDrawer and type(ns.CompanionDrawer.GetFrame) == "function" and ns.CompanionDrawer:GetFrame()
-        if comp then activeHosts[#activeHosts + 1] = comp end
-    end
 
     for _, f in ipairs(activeHosts) do
         inspectFrame(f)
@@ -420,6 +807,9 @@ local function syncHostStrata(hostBar, buttons)
                 end
             end
         end
+    end
+    if hostBar.titlePlate and hostBar.titlePlate.SetFrameLevel then
+        hostBar.titlePlate:SetFrameLevel(targetLevel + 8)
     end
 end
 
@@ -482,10 +872,6 @@ local function restoreAllTitlePlates()
         end
         State.suppressedPlates[frame] = nil
     end
-    local comp = ns.CompanionDrawer and type(ns.CompanionDrawer.GetFrame) == "function" and ns.CompanionDrawer:GetFrame()
-    if comp and comp.closeBtn and comp.closeBtn.Show then
-        comp.closeBtn:Show()
-    end
 end
 
 local function suppressTitlePlateFor(frame)
@@ -523,14 +909,12 @@ local function syncTitlePlates(barShown)
     local cf = _G.CharacterFrame
     local prof = getActiveProfessionsFrame()
     local spells = getSpellsFrame()
-    local comp = ns.CompanionDrawer and type(ns.CompanionDrawer.GetFrame) == "function" and ns.CompanionDrawer:GetFrame()
     local opt = ns.CompanionDrawer and type(ns.CompanionDrawer.GetOptionsFrame) == "function" and ns.CompanionDrawer:GetOptionsFrame()
     local loot = ns.CompanionLootDrawer and type(ns.CompanionLootDrawer.GetFrame) == "function" and ns.CompanionLootDrawer:GetFrame()
 
     if isFrameShown(cf) then keep[cf] = true; suppressTitlePlateFor(cf) end
     if isFrameShown(prof) then keep[prof] = true; suppressTitlePlateFor(prof) end
     if isFrameShown(spells) then keep[spells] = true; suppressTitlePlateFor(spells) end
-    if isFrameShown(comp) then keep[comp] = true; suppressTitlePlateFor(comp) end
     if isFrameShown(opt) then keep[opt] = true; suppressTitlePlateFor(opt) end
     if isFrameShown(loot) then keep[loot] = true; suppressTitlePlateFor(loot) end
     syncLevelInfoOffset(isFrameShown(cf))
@@ -538,14 +922,6 @@ local function syncTitlePlates(barShown)
     for frame in pairs(State.suppressedPlates) do
         if not keep[frame] then
             restoreTitlePlate(frame)
-        end
-    end
-
-    if comp and comp.closeBtn then
-        if isFrameShown(comp) then
-            comp.closeBtn:Hide()
-        else
-            comp.closeBtn:Show()
         end
     end
 end
@@ -664,16 +1040,6 @@ function Dock:GetLeftPaneRect(preferCharacter)
         if r then return r end
     end
 
-    if State.activeLeft == "squancher" and isCompanionShown() then
-        if isCharacterShown() then
-            local r = measureCharacterLeftPaneUI()
-            if r then return r end
-        end
-        local comp = ns.CompanionDrawer and ns.CompanionDrawer:GetFrame()
-        local r = measureFrameUI(comp)
-        if r then return r end
-    end
-
     if isCharacterShown() then
         local r = measureCharacterLeftPaneUI()
         if r then return r end
@@ -698,12 +1064,6 @@ function Dock:GetLeftPaneRect(preferCharacter)
             local w = clamp(math.min(r.width, chatW), 260, 460)
             return { left = r.left, bottom = r.bottom, top = r.top, right = r.left + w, width = w, height = r.height }
         end
-    end
-
-    if isCompanionShown() then
-        local comp = ns.CompanionDrawer and ns.CompanionDrawer:GetFrame()
-        local r = measureFrameUI(comp)
-        if r then return r end
     end
 
     -- Fallback skyline above chat matching CharacterFrame height
@@ -746,19 +1106,291 @@ function Dock:GetRightWingGeom()
         and ns.CompanionDrawer:GetRightWingGeom()
     local width = (geom and safeNum(geom.width)) or math.floor(clamp((rect and rect.width or 350) * 1.08, 350, 430))
     local botOffset = charShown and 0 or ((geom and safeNum(geom.botOffset)) or 0)
-    local height = (rect and rect.height) or (geom and safeNum(geom.height)) or 420
+    local height = (not charShown and geom and safeNum(geom.height)) or (rect and rect.height) or 420
     if charShown then
         height = math.max(240, height)
     else
-        height = math.max(280, height - botOffset)
+        height = math.max(280, height)
+    end
+    local wingGapUI = 0
+    local skin = ns.DarkSkin
+    if skin and skin.RimOuterPixels then
+        local uiScale = getUIScale()
+        local leftRef = (charShown and (State.leftShell or _G.CharacterFrame))
+            or (skin and skin.chatPanel)
+            or (ns.CompanionDrawer and ns.CompanionDrawer:GetFrame())
+        local leftStyle = charShown and "dialog" or "compact"
+        local wingRef = (ns.CompanionLootDrawer and ns.CompanionLootDrawer.GetFrame and ns.CompanionLootDrawer:GetFrame())
+            or (ns.CompanionDrawer and ns.CompanionDrawer.GetOptionsFrame and ns.CompanionDrawer:GetOptionsFrame())
+            or leftRef
+        local lOut = leftRef and skin:RimOuterPixels(leftRef, leftStyle) or 0
+        local wOut = wingRef and skin:RimOuterPixels(wingRef, "compact") or lOut
+        local gapPx = (skin.material == "gear") and math.max(0, wOut - lOut) or (lOut + wOut)
+        wingGapUI = (uiScale > 0) and (gapPx / uiScale) or 0
+    elseif skin and skin.StackedGap then
+        local g = skin:StackedGap(charShown and "dialog" or "compact", "compact")
+        if g > 0 then
+            local comp = ns.CompanionDrawer and ns.CompanionDrawer:GetFrame()
+            local refScale = (comp and comp.GetEffectiveScale and safeNum(comp:GetEffectiveScale())) or getUIScale()
+            local uiScale = getUIScale()
+            wingGapUI = g * refScale / (uiScale > 0 and uiScale or 1)
+        end
     end
     return {
         width = width,
         height = height,
         botOffset = botOffset,
-        left = rect and rect.right or 370,
+        left = (rect and rect.right or 370) + wingGapUI,
         bottom = rect and rect.bottom or 220,
     }
+end
+
+-- ---------------------------------------------------------------------------
+-- Map-Matched Character Height & PaperDoll Slot Distribution
+-- ---------------------------------------------------------------------------
+
+function Dock:IsSizingCharacter()
+    return State.sizingChar == true
+end
+
+function Dock:ResolveMapOuterTopEff()
+    local skin = ns.DarkSkin
+    local function rimEff(frame, style)
+        if skin and type(skin.RimOuterPixels) == "function" and frame then
+            return safeNum(skin:RimOuterPixels(frame, style)) or 0
+        end
+        return 0
+    end
+
+    -- 1. Live docked windowed WorldMapFrame
+    local map = _G.WorldMapFrame
+    local mapOwned = map and ns.MapDrawer and type(ns.MapDrawer.Owns) == "function" and ns.MapDrawer:Owns(map)
+    local mapMax = map and ((map.isMaximized == true) or (type(map.IsMaximized) == "function" and map:IsMaximized() == true))
+    if map and mapOwned and isFrameShown(map) and not mapMax then
+        local mapOwner = map.BorderFrame or map
+        local top = mapOwner.GetTop and safeNum(mapOwner:GetTop())
+        local eff = mapOwner.GetEffectiveScale and safeNum(mapOwner:GetEffectiveScale())
+        if top and eff and eff > 0 then
+            return top * eff + rimEff(mapOwner, "dialog")
+        end
+    end
+
+    -- 2. Live docked CompanionReader (Knowledge window)
+    local reader = _G.SquanchOnCompanionReader
+    if isFrameShown(reader) and ns.CompanionReader and ns.CompanionReader._docked then
+        local top = reader.GetTop and safeNum(reader:GetTop())
+        local eff = reader.GetEffectiveScale and safeNum(reader:GetEffectiveScale())
+        if top and eff and eff > 0 then
+            return top * eff + rimEff(reader, "dialog")
+        end
+    end
+
+    -- 3. Open QuestDrawer: predicted docked map outer top clamped by available horizontal room
+    local qd = ns.QuestDrawer
+    if qd and qd.ready and qd.frame and isFrameShown(qd.frame) then
+        local drawer = qd.frame
+        local qEff = drawer.GetEffectiveScale and safeNum(drawer:GetEffectiveScale())
+        local qBot = drawer.GetBottom and safeNum(drawer:GetBottom())
+        local qTop = drawer.GetTop and safeNum(drawer:GetTop())
+        if qEff and qEff > 0 and qBot and qTop and qTop > qBot then
+            local predHeightEff = (qTop - qBot) * qEff
+            local uiScale = getUIScale()
+            local ref = (ns.MinimapPanel and ns.MinimapPanel.frame) or drawer
+            local rL = ref.GetLeft and safeNum(ref:GetLeft())
+            local rR = ref.GetRight and safeNum(ref:GetRight())
+            local rEff = (ref.GetEffectiveScale and safeNum(ref:GetEffectiveScale())) or uiScale
+            local uiW = (_G.UIParent and _G.UIParent.GetWidth and safeNum(_G.UIParent:GetWidth())) or 1920
+            if rL and rR and rEff > 0 and uiScale > 0 then
+                local leftUI = rL * rEff / uiScale
+                local rightUI = rR * rEff / uiScale
+                local toLeft = (leftUI + rightUI) > uiW
+                local room = toLeft and leftUI or (uiW - rightUI)
+                if room > 12 then
+                    local maxMapHEff = ((room - 12) * 535 / 702) * uiScale
+                    if maxMapHEff < predHeightEff then
+                        predHeightEff = maxMapHEff
+                    end
+                end
+            end
+            return qBot * qEff + predHeightEff + rimEff((skin and skin.questFrame) or drawer, "compact")
+        end
+    end
+
+    return nil
+end
+
+function Dock:LayoutPaperDollSlots(cf)
+    if inCombat() then
+        State.combatPending = true
+        return false
+    end
+    cf = cf or _G.CharacterFrame
+    local leftHost = cf and cf.LeftPaneHost
+    if not leftHost then return false end
+    local lh = safeNum(leftHost.GetHeight and leftHost:GetHeight())
+    if not (lh and lh > 200) then
+        lh = safeNum(cf.GetHeight and cf:GetHeight())
+    end
+    if not (lh and lh > 200) then return false end
+
+    local headSlot = _G.CharacterHeadSlot
+    local slotH = (headSlot and headSlot.GetHeight and safeNum(headSlot:GetHeight())) or 37
+    if slotH <= 1 then slotH = 37 end
+
+    local TOP_BASE = 60
+    local BOT_RESERVE = 76
+    local MIN_GAP = 6
+    local MAX_GAP = 22
+    local availSpan = math.max(8 * slotH + 7 * MIN_GAP, lh - TOP_BASE - BOT_RESERVE)
+    local gap = clamp((availSpan - 8 * slotH) / 7, MIN_GAP, MAX_GAP)
+    local leftover = math.max(0, availSpan - (8 * slotH + 7 * gap))
+    local topY = TOP_BASE + math.floor(leftover * 0.4 + 0.5)
+
+    local function layoutColumn(names, topPoint, topX)
+        local prev = nil
+        for _, slotName in ipairs(names) do
+            local slot = _G[slotName]
+            if slot and slot.ClearAllPoints and slot.SetPoint then
+                slot:ClearAllPoints()
+                if not prev then
+                    slot:SetPoint(topPoint, leftHost, topPoint, topX, -topY)
+                else
+                    slot:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -gap)
+                end
+                prev = slot
+            end
+        end
+    end
+
+    layoutColumn(LEFT_EQUIP_SLOTS, "TOPLEFT", 24)
+    layoutColumn(RIGHT_EQUIP_SLOTS, "TOPRIGHT", -20)
+    return true
+end
+
+function Dock:SyncCharacterHeight(cf, chat, leftShell)
+    cf = cf or _G.CharacterFrame
+    if not (cf and cf.LeftPaneHost) then return false end
+    if inCombat() then
+        State.combatPending = true
+        return false
+    end
+    if State.sizingChar then return false end
+
+    if not cf._sqNativeHeight then
+        local nh = safeNum(_G.CHARACTER_FRAME_HEIGHT)
+        if not (nh and nh > 200) then
+            nh = safeNum(cf.GetHeight and cf:GetHeight())
+        end
+        if nh and nh > 200 then
+            cf._sqNativeHeight = nh
+        end
+    end
+    local nativeH = cf._sqNativeHeight
+    if not (nativeH and nativeH > 200) then return false end
+
+    -- Respect explicit /sqedit manual placement (do not stretch a detached CharacterFrame).
+    if ns.LayoutWindows and type(ns.LayoutWindows.DrawerChat) == "function" then
+        local drawerChat = ns.LayoutWindows:DrawerChat("window_CharacterFrame", cf)
+        if not drawerChat then return false end
+        chat = chat or drawerChat
+    end
+
+    local skin = ns.DarkSkin
+    leftShell = leftShell or self:GetLeftShell(cf)
+    if skin and skin.MatchBorderScale and leftShell then
+        skin:MatchBorderScale(leftShell, chat, "dialog")
+    end
+
+    local rimSelfEff = 0
+    if skin and type(skin.RimOuterPixels) == "function" then
+        rimSelfEff = safeNum(skin:RimOuterPixels(leftShell or cf, "dialog")) or 0
+    end
+
+    local cfEff = safeNum(cf.GetEffectiveScale and cf:GetEffectiveScale()) or 0
+    local charBotEff = nil
+    if chat and chat.GetTop and chat.GetEffectiveScale then
+        local okT, cTop = pcall(chat.GetTop, chat)
+        local okE, cEff = pcall(chat.GetEffectiveScale, chat)
+        cTop = okT and safeNum(cTop) or nil
+        cEff = okE and safeNum(cEff) or nil
+        if cTop and cEff and cEff > 0 then
+            local gapPx = 0
+            if skin and type(skin.RimOuterPixels) == "function" then
+                local rimChat = safeNum(skin:RimOuterPixels(chat, "compact")) or 0
+                if skin.material == "gear" then
+                    gapPx = math.max(0, rimSelfEff - rimChat)
+                else
+                    gapPx = rimChat + rimSelfEff
+                end
+            end
+            charBotEff = cTop * cEff + gapPx
+        end
+    end
+    if not charBotEff and cfEff > 0 then
+        local cfBot = safeNum(cf.GetBottom and cf:GetBottom())
+        if cfBot then
+            charBotEff = cfBot * cfEff
+        end
+    end
+
+    local targetLocalH = nativeH
+    local mapOuterTopEff = self:ResolveMapOuterTopEff()
+    if mapOuterTopEff and charBotEff and cfEff > 0 then
+        local uiScale = getUIScale()
+        local uiH = (_G.UIParent and _G.UIParent.GetHeight and safeNum(_G.UIParent:GetHeight())) or 720
+        local screenTopEff = uiH * uiScale
+        local clampedOuterTopEff = math.min(mapOuterTopEff, screenTopEff - 20 * uiScale)
+        local desiredLocalH = ((clampedOuterTopEff - rimSelfEff) - charBotEff) / cfEff
+        if safeNum(desiredLocalH) then
+            targetLocalH = math.max(targetLocalH, desiredLocalH)
+        end
+    end
+
+    if math.abs((safeNum(cf:GetHeight()) or targetLocalH) - targetLocalH) > 0.5 then
+        State.sizingChar = true
+        local ok, err = pcall(cf.SetHeight, cf, targetLocalH)
+        State.sizingChar = false
+        if not ok and _G.geterrorhandler then
+            _G.geterrorhandler()(err)
+        end
+    end
+
+    self:LayoutSplitShells(cf)
+    self:LayoutPaperDollSlots(cf)
+    return true
+end
+
+function Dock:QueueCharacterHeightSync()
+    if State.charHeightQueued then return end
+    if inCombat() then
+        if isCharacterShown() then State.combatPending = true end
+        return
+    end
+    if not isCharacterShown() then return end
+    State.charHeightQueued = true
+    local function run()
+        State.charHeightQueued = false
+        if inCombat() then
+            if isCharacterShown() then State.combatPending = true end
+            return
+        end
+        if not isCharacterShown() then return end
+        local cf = _G.CharacterFrame
+        if ns.LayoutWindows and type(ns.LayoutWindows.Apply) == "function" then
+            ns.LayoutWindows:Apply("window_CharacterFrame", cf)
+        else
+            self:SyncCharacterHeight(cf, ns.DarkSkin and ns.DarkSkin.chatPanel, State.leftShell)
+        end
+        self:Sync(false)
+        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.SyncLayout) == "function" then
+            ns.CompanionDrawer:SyncLayout()
+        end
+    end
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0, run)
+    else
+        run()
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -995,9 +1627,19 @@ local function suppressCharacterChrome(cf)
         end
         if type(cf.SetRightPaneCollapsed) == "function" then
             _G.hooksecurefunc(cf, "SetRightPaneCollapsed", function()
-                setCharacterNativeCloseSuppressed(cf, isRightWingShown())
+                setCharacterNativeCloseSuppressed(cf, true)
+                if not inCombat() then Dock:LayoutSplitShells(cf) end
                 Dock:SyncRightBar()
                 Dock:QueueFit()
+            end)
+        end
+        if type(cf.UpdateSize) == "function" then
+            _G.hooksecurefunc(cf, "UpdateSize", function()
+                if not State.sizingChar and not inCombat() and isCharacterShown() then
+                    Dock:SyncCharacterHeight(cf, ns.DarkSkin and ns.DarkSkin.chatPanel, State.leftShell)
+                    Dock:SyncRightBar()
+                    Dock:PositionBar()
+                end
             end)
         end
     end
@@ -1327,7 +1969,9 @@ function Dock:SyncCharacterRightPaneCollapse()
         return
     end
     local wingOpen = isRightWingShown()
-    setCharacterNativeCloseSuppressed(cf, wingOpen)
+    -- Character drawer has its own combat-safe close button on SquancherCharacterDockBar;
+    -- keep native CharacterFrame.CloseButton visually suppressed (still shown for secure click).
+    setCharacterNativeCloseSuppressed(cf, true)
     if type(cf.SetRightPaneCollapsed) ~= "function" then return end
     if inCombat() then
         State.combatPending = true
@@ -1335,18 +1979,25 @@ function Dock:SyncCharacterRightPaneCollapse()
     end
     local isCollapsed = type(cf.IsRightPaneCollapsed) == "function" and cf:IsRightPaneCollapsed() == true
     if wingOpen then
+        if State.rightShell and ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+            ns.DrawerMotion:CancelClose(State.rightShell)
+        end
+        State.statsClosing = false
+        if State.rightShell then State.rightShell:Hide() end
         if not isCollapsed then
             State.collapsedRightForWing = true
             pcall(cf.SetRightPaneCollapsed, cf, true)
         end
-        setCharacterNativeCloseSuppressed(cf, true)
     elseif State.collapsedRightForWing then
         State.collapsedRightForWing = false
         if isCollapsed then
             pcall(cf.SetRightPaneCollapsed, cf, false)
         end
-        setCharacterNativeCloseSuppressed(cf, false)
+        self:LayoutSplitShells(cf)
+        self:SyncRightBar()
+        self:PlayStatsDrawerOpen(0.02)
     end
+    self:LayoutSplitShells(cf)
 end
 
 local function openCharacterOutOfCombat()
@@ -1441,15 +2092,7 @@ function Dock:SelectCharacterSubTab(index)
         return false
     end
 
-    -- Sub-tabs 2..6 (Rep/Skills/PvP/Currency/Statistics) occupy the main pane,
-    -- so dismiss Squancher's speech overlay (preserving audio) to reveal them.
-    -- For Tab 1 (Stats), reveal Character too unless Squancher is actively talking.
-    if isCompanionShown() and (index >= 2 or not isCompanionSpeaking()) then
-        if ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
-        end
-    end
-
+    local wasCollapsed = not isCharacterRightExpanded(cf)
     State.collapsedRightForWing = false
     expandCharacterRightPane(cf)
 
@@ -1493,7 +2136,11 @@ function Dock:SelectCharacterSubTab(index)
     if not isCompanionShown() then
         State.activeLeft = "character"
     end
+    self:LayoutSplitShells(cf)
     self:Sync()
+    if wasCollapsed then
+        self:PlayStatsDrawerOpen(0.02)
+    end
     return true
 end
 
@@ -1560,9 +2207,13 @@ local function createDockButton(parent, label, isSecure)
         self.isActive = active == true
         local r, g, b = rimRGB()
         local br, bg2, bb = bodyRGB()
+        local isChar = ns.DarkSkin and ns.DarkSkin.material == "charcoal"
         local warm = ns.DarkSkin and (ns.DarkSkin.material == "espresso" or ns.DarkSkin.panelGrain == true)
         if self.isActive then
-            if warm then
+            if isChar then
+                if subtle then self.bg:SetColorTexture(0.105, 0.090, 0.062, 0.96)
+                else self.bg:SetColorTexture(0.145, 0.116, 0.070, 0.98) end
+            elseif warm then
                 if subtle then self.bg:SetColorTexture(0.115, 0.086, 0.048, 0.96)
                 else self.bg:SetColorTexture(0.155, 0.112, 0.058, 0.98) end
             elseif subtle then
@@ -1574,7 +2225,9 @@ local function createDockButton(parent, label, isSecure)
             self.accent:SetColorTexture(r, g, b, 0.98)
             self.accent:Show()
         else
-            if warm then
+            if isChar then
+                self.bg:SetColorTexture(0.048, 0.050, 0.056, 0.94)
+            elseif warm then
                 self.bg:SetColorTexture(0.052, 0.042, 0.034, 0.94)
             else
                 self.bg:SetColorTexture(0.068, 0.072, 0.088, 0.92)
@@ -1846,6 +2499,41 @@ local function layoutTabs(barW, leftSegW, showClose, profSubTabs)
     end
 end
 
+local function fitDockTitlePlate(bar, centerOffsetX)
+    if not (bar and bar.titlePlate) then return end
+    local plate = bar.titlePlate
+    local skin = ns.DarkSkin
+    local label = plate.label
+    local text = DOCK_BADGE_LABELS[State.activeLeft] or "Character"
+    if label then
+        if skin and type(skin.HeadingFont) == "function" then
+            label:SetFont(skin:HeadingFont(8))
+        end
+        local c = (skin and skin.headerTextColor) or { 0.90, 0.72, 0.42, 1 }
+        label:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+        label:SetText(text)
+    end
+    if centerOffsetX ~= nil then
+        bar.badgeCenterOffsetX = centerOffsetX
+    end
+    if inCombat() then return end
+    local isStudio = skin and skin.isStudio == true
+    local s = (isStudio and skin and skin.StandardBorderScale and skin:StandardBorderScale()) or 1
+    if not (s > 0) then s = 1 end
+    plate:SetScale(s)
+    local tw = (label and label.GetUnboundedStringWidth and safeNum(label:GetUnboundedStringWidth())) or (#text * 6)
+    local minW = isStudio and 84 or 76
+    plate:SetSize(math.max(minW, math.ceil(tw) + 24), 18)
+    local cx = bar.badgeCenterOffsetX or ((safeNum(bar:GetWidth()) or 300) * 0.5)
+    plate:ClearAllPoints()
+    local topDelta = math.max(0, (Dock.BAR_TOP_INSET or 6) - 2)
+    plate:SetPoint("BOTTOM", bar, "TOPLEFT", cx / s, isStudio and (topDelta / s) or ((topDelta - 2) / s))
+    if skin and type(skin.StyleTitlePlate) == "function" then
+        skin:StyleTitlePlate(plate)
+    end
+    plate:Show()
+end
+
 local function refreshTabVisuals()
     local bar = State.bar
     if not bar then return end
@@ -1865,11 +2553,12 @@ local function refreshTabVisuals()
 
     local left = State.activeLeft
     bar.tabs.character:SetActive(left == "character")
-    bar.tabs.squancher:SetActive(left == "squancher")
+    bar.tabs.squancher:SetActive(isCompanionShown())
     bar.tabs.professions:SetActive(left == "professions")
     bar.tabs.spells:SetActive(left == "spells")
     bar.tabs.loot:SetActive(isLootShown(), true)
 
+    fitDockTitlePlate(bar)
     refreshSquancherIndicator()
 end
 
@@ -1922,13 +2611,21 @@ local function ensureRightBar()
         rb.tabs[i] = btn
     end
 
+    local closeBtn = createDockButton(rb, "×", false)
+    closeBtn.tooltipTitle = "Fold Stats"
+    closeBtn.tooltipBody = "Slide the Stats drawer closed."
+    closeBtn:SetScript("OnClick", function()
+        Dock:CollapseStatsDrawer()
+    end)
+    rb.closeBtn = closeBtn
+
     State.rightBar = rb
     return rb
 end
 
 function Dock:SyncRightBar()
     local cf = _G.CharacterFrame
-    local show = isCharacterShown() and not isRightWingShown()
+    local show = isCharacterShown() and not isRightWingShown() and not State.statsClosing
     if show then
         if type(cf.IsRightPaneCollapsed) == "function" and cf:IsRightPaneCollapsed() == true then
             show = false
@@ -1944,21 +2641,22 @@ function Dock:SyncRightBar()
         return false
     end
 
+    local shellRect = (State.rightShell and isFrameShown(State.rightShell) and measureFrameUI(State.rightShell)) or nil
     local fullRect = measureFrameUI(cf)
     local leftRect = measureCharacterLeftPaneUI()
-    if not (fullRect and leftRect) then
+    if not (shellRect or (fullRect and leftRect)) then
         if State.rightBar and State.rightBar:IsShown() then State.rightBar:Hide() end
         return false
     end
 
-    local rpRect = cf.RightPaneHost and isFrameShown(cf.RightPaneHost) and measureFrameUI(cf.RightPaneHost) or nil
+    local rpRect = shellRect or (cf.RightPaneHost and isFrameShown(cf.RightPaneHost) and measureFrameUI(cf.RightPaneHost)) or nil
     local rpLeft = (rpRect and rpRect.left) or leftRect.right
-    local rpRight = math.max(fullRect.right, (rpRect and rpRect.right) or fullRect.right)
+    local rpRight = (rpRect and rpRect.right) or fullRect.right
+    local rpTop = (rpRect and rpRect.top) or fullRect.top
     local sideInset = self.BAR_SIDE_INSET or 3
     local topInset = self.BAR_TOP_INSET or 2
-    local closeReserve = hasVisibleNativeClose(cf) and 30 or sideInset
     local rbLeft = rpLeft + sideInset
-    local rbW = (rpRight - closeReserve) - rbLeft
+    local rbW = (rpRight - sideInset) - rbLeft
 
     if rbW < 120 then
         if State.rightBar and State.rightBar:IsShown() then State.rightBar:Hide() end
@@ -1973,7 +2671,7 @@ function Dock:SyncRightBar()
 
     local rb = ensureRightBar()
     local uiH = (_G.UIParent and _G.UIParent.GetHeight and safeNum(_G.UIParent:GetHeight())) or 720
-    local rbBottom = clamp(fullRect.top - topInset - self.BAR_HEIGHT, 0, math.max(0, uiH - self.BAR_HEIGHT - 2))
+    local rbBottom = clamp(rpTop - topInset - self.BAR_HEIGHT, 0, math.max(0, uiH - self.BAR_HEIGHT - 2))
 
     rb:ClearAllPoints()
     rb:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", rbLeft, rbBottom)
@@ -1985,8 +2683,10 @@ function Dock:SyncRightBar()
     local padX = 2
     local gap = 1
     local btnH = math.max(14, self.BAR_HEIGHT - 4)
+    local closeW = rb.closeBtn and 16 or 0
+    local closeReserve = closeW > 0 and (closeW + gap + 1) or 0
     local n = math.min(MAX_CHAR_SUBTABS, #subTabs)
-    local rightEdge = rbW - padX
+    local rightEdge = rbW - padX - closeReserve
     local availW = math.max(80, rightEdge - padX - (gap * math.max(0, n - 1)))
     local fontPath = bodyFontPath()
 
@@ -2036,7 +2736,18 @@ function Dock:SyncRightBar()
         end
     end
 
-    syncHostStrata(rb, rb.tabs)
+    if rb.closeBtn then
+        rb.closeBtn:SetSize(closeW, btnH)
+        rb.closeBtn:ClearAllPoints()
+        rb.closeBtn:SetPoint("RIGHT", rb, "RIGHT", -padX, 0)
+        rb.closeBtn:SetActive(false)
+        rb.closeBtn:Show()
+    end
+
+    local rbButtons = {}
+    for i = 1, MAX_CHAR_SUBTABS do rbButtons[#rbButtons + 1] = rb.tabs[i] end
+    if rb.closeBtn then rbButtons[#rbButtons + 1] = rb.closeBtn end
+    syncHostStrata(rb, rbButtons)
     rb:SetAlpha(1)
     rb:Show()
     return true
@@ -2051,8 +2762,8 @@ local function ensureChoicesTabBar(optFrame)
     if optFrame.modeTabHost then return optFrame.modeTabHost end
 
     local host = CreateFrame("Frame", nil, optFrame)
-    host:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 3, -2)
-    host:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -3, -2)
+    host:SetPoint("TOPLEFT", optFrame, "TOPLEFT", 6, -6)
+    host:SetPoint("TOPRIGHT", optFrame, "TOPRIGHT", -6, -6)
     host:SetHeight(Dock.BAR_HEIGHT or 18)
     host:EnableMouse(true)
 
@@ -2357,13 +3068,29 @@ local function ensureBar()
     closeBtn.tooltipBody = "Close the unified Character & Companion hub."
     bar.closeBtn = closeBtn
 
+    -- Unified 3D brass title badge centered on the top wood beam (mirrors Quests/Bags/Knowledge)
+    local plate = CreateFrame("Frame", nil, bar)
+    plate.ignoreInLayout = true
+    plate:EnableMouse(false)
+    if skin and type(skin.RaisedPlate) == "function" then
+        plate.paint = skin:RaisedPlate(plate, "compact")
+    end
+    if skin and type(skin.StyleTitlePlate) == "function" then
+        skin:StyleTitlePlate(plate)
+    end
+    local plabel = plate:CreateFontString(nil, "OVERLAY")
+    plabel:SetAllPoints(plate)
+    plabel:SetJustifyH("CENTER")
+    plabel:SetWordWrap(false)
+    plabel:SetShadowColor(0, 0, 0, 1)
+    plabel:SetShadowOffset(1, -1)
+    plate.label = plabel
+    bar.titlePlate = plate
+
     -- Tab 1: Character (secure click to CharacterMicroButton when closed; safe toggle when open)
     bar.tabs.character:HookScript("PreClick", function(_, _, down)
         if down then return end
         beginSwitch("character")
-        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = true })
-        end
     end)
     bar.tabs.character:SetScript("PostClick", function(_, _, down)
         if down then return end
@@ -2377,9 +3104,6 @@ local function ensureBar()
         if not isCharacterShown() and not inCombat() then
             openCharacterOutOfCombat()
         end
-        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = true })
-        end
         if isCharacterShown() then
             State.activeLeft = "character"
         end
@@ -2388,7 +3112,7 @@ local function ensureBar()
         Dock:SyncRightWing()
     end)
 
-    -- Tab 2: Squancher (overlay Left Pane with speech / last dialogue)
+    -- Tab 2: Squancher (toggle compact talking-head strip)
     bar.tabs.squancher:SetScript("OnClick", function()
         Dock:SelectSquancherTab()
     end)
@@ -2405,9 +3129,6 @@ local function ensureBar()
         if isLootShown() then ns.CompanionLootDrawer:Hide(true) end
         local opt = _G.SquancherCompanionOptionsDrawer
         if opt and opt:IsShown() then opt:Hide() end
-        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
-        end
     end)
     bar.tabs.professions:SetScript("PostClick", function(_, _, down)
         if down then return end
@@ -2439,9 +3160,6 @@ local function ensureBar()
         if isLootShown() then ns.CompanionLootDrawer:Hide(true) end
         local opt = _G.SquancherCompanionOptionsDrawer
         if opt and opt:IsShown() then opt:Hide() end
-        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
-        end
     end)
     bar.tabs.spells:SetScript("PostClick", function(_, _, down)
         if down then return end
@@ -2486,6 +3204,9 @@ local function ensureBar()
             local r, g, b = rimRGB()
             if bar.topAccent then bar.topAccent:SetColorTexture(r, g, b, 0.55) end
             refreshTabVisuals()
+            if not inCombat() and _G.CharacterFrame then
+                Dock:LayoutSplitShells(_G.CharacterFrame)
+            end
             Dock:SyncRightBar()
             if isChoicesShown() then Dock:SyncChoicesRightBar() end
         end)
@@ -2583,24 +3304,13 @@ end
 -- ---------------------------------------------------------------------------
 
 function Dock:SelectSquancherTab()
-    if not inCombat() then
-        -- Wide peer drawers (Professions/Spells) are hidden out of combat so
-        -- Squancher occupies the clean Left Pane without wide pages peeking out.
-        -- CharacterFrame stays open underneath for instant Character <-> Squancher switching.
-        if isProfessionsShown() and type(_G.HideUIPanel) == "function" then
-            beginSwitch("squancher")
-            hideProfessionsOutOfCombat()
-            endSwitchSoon()
+    if isCompanionShown() then
+        if type(ns.CloseCompanionPanel) == "function" then
+            ns:CloseCompanionPanel()
+        elseif ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
+            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = true })
         end
-        if isSpellsShown() and type(_G.HideUIPanel) == "function" then
-            beginSwitch("squancher")
-            local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
-            pcall(_G.HideUIPanel, sf)
-            endSwitchSoon()
-        end
-    end
-    State.activeLeft = "squancher"
-    if ns.CompanionDrawer and type(ns.CompanionDrawer.RecallSpeech) == "function" then
+    elseif ns.CompanionDrawer and type(ns.CompanionDrawer.RecallSpeech) == "function" then
         ns.CompanionDrawer:RecallSpeech()
     end
     self:Sync()
@@ -2651,7 +3361,11 @@ function Dock:ToggleLootTab()
     end
 
     local geom = self:GetRightWingGeom()
-    local comp = isCompanionShown() and ns.CompanionDrawer and ns.CompanionDrawer:GetFrame() or nil
+    local comp = (not isCharacterShown() and not isProfessionsShown() and not isSpellsShown())
+        and isCompanionShown() and ns.CompanionDrawer and ns.CompanionDrawer:GetFrame() or nil
+    if comp and not comp._anchoredToChat then
+        comp = nil
+    end
     local choicesCount = (ns.CompanionDrawer and type(ns.CompanionDrawer.GetActiveChoicesCount) == "function")
         and ns.CompanionDrawer:GetActiveChoicesCount() or 0
 
@@ -2687,10 +3401,11 @@ end
 function Dock:SyncRightWing()
     if not isLootShown() then return end
     local geom = self:GetRightWingGeom()
-    local comp = isCompanionShown() and ns.CompanionDrawer and ns.CompanionDrawer:GetFrame() or nil
-    if comp then
+    local comp = (not isCharacterShown() and not isProfessionsShown() and not isSpellsShown())
+        and isCompanionShown() and ns.CompanionDrawer and ns.CompanionDrawer:GetFrame() or nil
+    if comp and comp._anchoredToChat then
         ns.CompanionLootDrawer:SyncGeometry(comp, geom.width, geom.height, geom.botOffset)
-    elseif isCharacterShown() then
+    elseif isCharacterShown() or comp then
         ns.CompanionLootDrawer:SyncGeometry(nil, geom.width, geom.height, geom.botOffset, {
             left = geom.left,
             bottom = geom.bottom,
@@ -2733,6 +3448,10 @@ function Dock:CloseHub()
         State.rightBar:Hide()
     end
     setCharacterNativeCloseSuppressed(_G.CharacterFrame, false)
+    setDockedNativeCloseSuppressed(_G.ProfessionsFrame, false)
+    setDockedNativeCloseSuppressed(_G.ProfessionsBookFrame, false)
+    setDockedNativeCloseSuppressed(_G.PlayerSpellsFrame, false)
+    setDockedNativeCloseSuppressed(_G.SpellBookFrame, false)
     syncTitlePlates(false)
     self:SyncSecureButtons()
 end
@@ -2758,7 +3477,6 @@ end
 -- ---------------------------------------------------------------------------
 
 local function resolveActiveLeft()
-    if isCompanionShown() then return "squancher" end
     if isCharacterShown() then return "character" end
     if isProfessionsShown() then return "professions" end
     if isSpellsShown() then return "spells" end
@@ -2778,24 +3496,18 @@ function Dock:PositionBar(rect)
     local chatW = (chatRect and chatRect.width) or 350
     local refLeftPaneW = State.lastLeftPaneW or chatW
 
-    local barLeft, barTop, barW, leftSegW, showClose
+    local barLeft, barTop, barW, leftSegW, showClose, plateCenterX
     local profSubTabs = nil
 
     if not rect and State.activeLeft == "professions" and isProfessionsShown() then
         local pf = getActiveProfessionsFrame()
         local full = measureFrameUI(pf)
         if full then
-            local hasClose = hasVisibleNativeClose(pf)
-            local closeReserve = nativeTopRightReserve(pf, sideInset)
+            setDockedNativeCloseSuppressed(pf, true)
             barLeft = full.left + sideInset
             barTop = full.top
-            local barRight = full.right - closeReserve
-            local cb = getNativeCloseButton(pf)
-            local cbRect = cb and isFrameShown(cb) and measureFrameUI(cb) or nil
-            if cbRect and cbRect.left and cbRect.left > barLeft + 180 then
-                barRight = math.min(barRight, cbRect.left - 3)
-            end
-            barW = math.max(200, barRight - barLeft)
+            barW = math.max(200, full.width - (sideInset * 2))
+            plateCenterX = (full.width * 0.5) - sideInset
             profSubTabs = self:GetProfessionsSubTabs()
             local nSub = type(profSubTabs) == "table" and #profSubTabs or 0
             if nSub > 0 and barW >= 290 then
@@ -2807,19 +3519,19 @@ function Dock:PositionBar(rect)
             else
                 leftSegW = clamp(refLeftPaneW - (sideInset * 2), 200, barW)
             end
-            showClose = not hasClose
+            showClose = true
         end
     elseif not rect and State.activeLeft == "spells" and isSpellsShown() then
         local sf = isFrameShown(_G.PlayerSpellsFrame) and _G.PlayerSpellsFrame or _G.SpellBookFrame
         local full = measureFrameUI(sf)
         if full then
-            local hasClose = hasVisibleNativeClose(sf)
-            local closeReserve = nativeTopRightReserve(sf, sideInset)
+            setDockedNativeCloseSuppressed(sf, true)
             barLeft = full.left + sideInset
             barTop = full.top
-            barW = math.max(180, full.width - sideInset - closeReserve)
+            barW = math.max(180, full.width - (sideInset * 2))
+            plateCenterX = (full.width * 0.5) - sideInset
             leftSegW = clamp(refLeftPaneW - (sideInset * 2), 180, barW)
-            showClose = not hasClose
+            showClose = true
         end
     end
 
@@ -2829,8 +3541,9 @@ function Dock:PositionBar(rect)
         barLeft = (rect.left or 20) + sideInset
         barTop = rect.top or 560
         barW = math.max(240, (rect.width or 350) - (sideInset * 2))
+        plateCenterX = barW * 0.5
         leftSegW = barW
-        showClose = not (isCharacterShown() or isProfessionsShown() or isSpellsShown())
+        showClose = true
     end
 
     local uiH = (_G.UIParent and _G.UIParent.GetHeight and safeNum(_G.UIParent:GetHeight())) or 720
@@ -2840,6 +3553,7 @@ function Dock:PositionBar(rect)
     bar:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", barLeft, barBottom)
     bar:SetSize(barW, self.BAR_HEIGHT)
     layoutTabs(barW, leftSegW, showClose, profSubTabs)
+    fitDockTitlePlate(bar, plateCenterX)
     syncHostStrata(bar, collectBarButtons(bar))
     return true
 end
@@ -2940,8 +3654,21 @@ end
 -- ---------------------------------------------------------------------------
 
 function Dock:OnNativeShown(kind, frame)
+    if not inCombat() and type(_G.HideUIPanel) == "function" then
+        if _G.LFGParentFrame and isFrameShown(_G.LFGParentFrame) then
+            pcall(_G.HideUIPanel, _G.LFGParentFrame)
+        end
+        if _G.SocialUIFrame and isFrameShown(_G.SocialUIFrame) then
+            pcall(_G.HideUIPanel, _G.SocialUIFrame)
+        end
+    end
     if kind == "character" then
-        suppressCharacterChrome(frame or _G.CharacterFrame)
+        local cf = frame or _G.CharacterFrame
+        suppressCharacterChrome(cf)
+        self:EnsureSplitShells(cf)
+        if not self:SyncCharacterHeight(cf, ns.DarkSkin and ns.DarkSkin.chatPanel, State.leftShell) then
+            self:LayoutSplitShells(cf)
+        end
         self:SyncCharacterRightPaneCollapse()
         if not inCombat() and (isProfessionsShown() or isSpellsShown()) and _G.C_Timer and _G.C_Timer.After then
             _G.C_Timer.After(0, function()
@@ -2956,25 +3683,9 @@ function Dock:OnNativeShown(kind, frame)
                 Dock:Sync()
             end)
         end
-        if isCompanionShown() then
-            if isCompanionSpeaking() and State.switchingTab ~= "character" then
-                -- Squancher was speaking standalone when the player pressed C:
-                -- keep Squancher cleanly docked on top of CharacterFrame's Left Pane
-                -- at DIALOG strata, and re-align geometry to CharacterFrame.
-                State.activeLeft = "squancher"
-                if ns.CompanionDrawer and type(ns.CompanionDrawer.SyncLayout) == "function" then
-                    ns.CompanionDrawer:SyncLayout()
-                end
-            else
-                -- Squancher is silent or user explicitly switched to Character:
-                -- hide speech overlay (preserving audio + Loot) to reveal 3D Character.
-                if ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-                    ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = true })
-                end
-                State.activeLeft = "character"
-            end
-        else
-            State.activeLeft = "character"
+        State.activeLeft = "character"
+        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.SyncLayout) == "function" then
+            ns.CompanionDrawer:SyncLayout()
         end
     elseif kind == "professions" then
         local pf = frame or getActiveProfessionsFrame()
@@ -2997,13 +3708,13 @@ function Dock:OnNativeShown(kind, frame)
                 Dock:Sync()
             end)
         end
-        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
-        end
         if isLootShown() then ns.CompanionLootDrawer:Hide(true) end
         local opt = _G.SquancherCompanionOptionsDrawer
         if opt and opt:IsShown() then opt:Hide() end
         State.activeLeft = "professions"
+        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.SyncLayout) == "function" then
+            ns.CompanionDrawer:SyncLayout()
+        end
     elseif kind == "spells" then
         suppressSpellsChrome(frame or getSpellsFrame())
         if not inCombat() and (isCharacterShown() or isProfessionsShown()) and _G.C_Timer and _G.C_Timer.After then
@@ -3018,24 +3729,37 @@ function Dock:OnNativeShown(kind, frame)
                 Dock:Sync()
             end)
         end
-        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.DismissSpeechToCharacter) == "function" then
-            ns.CompanionDrawer:DismissSpeechToCharacter({ keepLoot = false })
-        end
         if isLootShown() then ns.CompanionLootDrawer:Hide(true) end
         local opt = _G.SquancherCompanionOptionsDrawer
         if opt and opt:IsShown() then opt:Hide() end
         State.activeLeft = "spells"
+        if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.SyncLayout) == "function" then
+            ns.CompanionDrawer:SyncLayout()
+        end
     end
 
     self:Sync(true)
+    if kind == "character" and isCharacterRightExpanded(frame or _G.CharacterFrame) and not isRightWingShown() then
+        local unfold = (ns.DrawerMotion and ns.DrawerMotion.Unfold and ns.DrawerMotion:Unfold()) or 0.36
+        self:PlayStatsDrawerOpen(unfold * 0.68)
+    end
     queueSettledFits()
 end
 
 function Dock:OnNativeHidden(kind, frame)
     restoreTitlePlate(frame)
+    setDockedNativeCloseSuppressed(frame, false)
 
     if kind == "character" then
-        setCharacterNativeCloseSuppressed(frame or _G.CharacterFrame, false)
+        local cf = frame or _G.CharacterFrame
+        setCharacterNativeCloseSuppressed(cf, false)
+        State.statsClosing = false
+        if State.rightShell and ns.DrawerMotion and ns.DrawerMotion.CancelClose then
+            ns.DrawerMotion:CancelClose(State.rightShell)
+        end
+        if State.rightShell then State.rightShell:Hide() end
+        if State.statsArrow then State.statsArrow:Hide() end
+        restoreRegionsAlpha(collectRightPaneRegions(cf))
         if State.rightBar and State.rightBar:IsShown() then
             State.rightBar:Hide()
         end
@@ -3051,29 +3775,28 @@ function Dock:OnNativeHidden(kind, frame)
         if optFrame and optFrame:IsShown() then
             optFrame:Hide()
         end
-        if isCompanionShown() then
-            local comp = ns.CompanionDrawer and ns.CompanionDrawer:GetFrame()
-            if comp then comp:Hide() end
-        end
     end
 
     self:Sync(false)
+    if isCompanionShown() and ns.CompanionDrawer and type(ns.CompanionDrawer.SyncLayout) == "function" then
+        ns.CompanionDrawer:SyncLayout()
+    end
 end
 
 function Dock:OnCompanionShown()
-    State.activeLeft = "squancher"
-    self:Sync(true)
-    queueSettledFits()
+    refreshSquancherIndicator()
+    if resolveActiveLeft() then
+        refreshTabVisuals()
+        self:SyncRightWing()
+    end
 end
 
 function Dock:OnCompanionHidden()
-    if isCharacterShown() then
-        State.activeLeft = "character"
-        self:Sync(false)
+    refreshSquancherIndicator()
+    if resolveActiveLeft() then
+        refreshTabVisuals()
         self:SyncRightWing()
-        return
     end
-    self:Sync(false)
 end
 
 function Dock:OnRightWingChanged()
@@ -3119,6 +3842,7 @@ local function hookNativeFrame(frame, kind)
             Dock:OnNativeHidden(kind, frame)
         end)
         frame:HookScript("OnSizeChanged", function()
+            if frame == _G.CharacterFrame and State.sizingChar then return end
             if frame:IsShown() then Dock:QueueFit() end
         end)
     end
@@ -3170,6 +3894,64 @@ function Dock:EnsureHooks()
         end)
     end
 
+    local function onExternalHeightChanged()
+        if not isCharacterShown() then return end
+        if inCombat() then
+            State.combatPending = true
+            return
+        end
+        Dock:QueueCharacterHeightSync()
+    end
+
+    local function hookReaderHide()
+        local reader = _G.SquanchOnCompanionReader
+        if reader and not State.readerHideHooked and reader.HookScript then
+            State.readerHideHooked = true
+            reader:HookScript("OnHide", onExternalHeightChanged)
+        end
+    end
+
+    local function hookQuestHide()
+        local qf = ns.QuestDrawer and ns.QuestDrawer.frame
+        if qf and not State.questHideHooked and qf.HookScript then
+            State.questHideHooked = true
+            qf:HookScript("OnHide", onExternalHeightChanged)
+        end
+    end
+
+    if not State.mapHeightHooked and ns.MapDrawer and type(_G.hooksecurefunc) == "function"
+        and type(ns.MapDrawer.Fit) == "function" and type(ns.MapDrawer.Opened) == "function" then
+        State.mapHeightHooked = true
+        _G.hooksecurefunc(ns.MapDrawer, "Fit", onExternalHeightChanged)
+        _G.hooksecurefunc(ns.MapDrawer, "Opened", onExternalHeightChanged)
+    end
+
+    if not State.worldMapHideHooked and _G.WorldMapFrame and _G.WorldMapFrame.HookScript then
+        State.worldMapHideHooked = true
+        _G.WorldMapFrame:HookScript("OnHide", onExternalHeightChanged)
+    end
+
+    if not State.readerHeightHooked and ns.CompanionReader and type(_G.hooksecurefunc) == "function"
+        and type(ns.CompanionReader.FitToMapSlot) == "function" then
+        State.readerHeightHooked = true
+        _G.hooksecurefunc(ns.CompanionReader, "FitToMapSlot", function()
+            hookReaderHide()
+            onExternalHeightChanged()
+        end)
+    end
+    hookReaderHide()
+
+    if not State.questHeightHooked and ns.QuestDrawer and type(_G.hooksecurefunc) == "function"
+        and type(ns.QuestDrawer.Refit) == "function" and type(ns.QuestDrawer.FitReach) == "function" then
+        State.questHeightHooked = true
+        _G.hooksecurefunc(ns.QuestDrawer, "Refit", function()
+            hookQuestHide()
+            onExternalHeightChanged()
+        end)
+        _G.hooksecurefunc(ns.QuestDrawer, "FitReach", onExternalHeightChanged)
+    end
+    hookQuestHide()
+
     State.hooksReady = true
 end
 
@@ -3187,6 +3969,13 @@ events:SetScript("OnEvent", function(_, event)
         if State.combatPending or State.securePending then
             State.combatPending = false
             State.securePending = false
+            if isCharacterShown() then
+                if ns.LayoutWindows and type(ns.LayoutWindows.Apply) == "function" then
+                    ns.LayoutWindows:Apply("window_CharacterFrame", _G.CharacterFrame)
+                else
+                    Dock:SyncCharacterHeight(_G.CharacterFrame, ns.DarkSkin and ns.DarkSkin.chatPanel, State.leftShell)
+                end
+            end
             Dock:Sync(false)
             Dock:SyncSecureButtons()
         end

@@ -22,7 +22,9 @@ local _, ns = ...
 local Bags = {
     defaults = { enable = true, columnMode = 'auto', columns = 12, cellMode = 'action', cellSize = 32, spacing = 0,
         grouping = 'none', junkDim = true, quality = true, newGlow = true, money = true, search = true,
-        sort = 'forward', animation = true, anchor = 'minimap', scale = 1, keyring = false },
+        sort = 'forward', animation = true, anchor = 'minimap', scale = 1, keyring = false,
+        seamsEnable = true, seamsSwell = true, seamsIntensity = 1.0, seamsProp = 'auto', seamsWarnPct = 85,
+        seamsGlow = true, sellJunkButton = true },
     buttons = {}, -- bag -> { slot -> button }
     hosts = {},   -- bag -> parent frame whose ID is the bag
     sizes = {},   -- bag -> slot count the buttons were built for
@@ -303,16 +305,163 @@ function Bags:UpdateMoney()
     self.money:SetText(format and format(amount) or tostring(amount))
 end
 
-function Bags:UpdateFree()
-    if not self.free then return end
-    local free, total = 0, 0
+local function isSecret(v) return issecretvalue and issecretvalue(v) or false end
+
+local function formatCoins(copper)
+    local fmt = (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString) or _G.GetCoinTextureString
+    return fmt and fmt(copper or 0) or tostring(copper or 0)
+end
+
+local function fallbackSummary(self)
+    local normalFree, normalTotal, specFree, specTotal = 0, 0, 0, 0
+    local junkCount, junkValue, cheapest = 0, 0, nil
+    local getFree = (C_Container and C_Container.GetContainerNumFreeSlots) or _G.GetContainerNumFreeSlots
+    local getInfo = C_Container and C_Container.GetContainerItemInfo
+    local getItem = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+    local constants = Constants and Constants.InventoryConstants
+    local held = (constants and constants.NumBagSlots) or _G.NUM_BAG_SLOTS or 4
     for _, bag in ipairs(self.bags) do
         if bag ~= KEYRING then
-            total = total + (self.sizes[bag] or 0)
-            free = free + (C_Container.GetContainerNumFreeSlots and C_Container.GetContainerNumFreeSlots(bag) or 0)
+            local slots = self.sizes[bag] or slotCount(bag)
+            local free, family = 0, 0
+            if slots > 0 and getFree then
+                local ok, f, fam = pcall(getFree, bag)
+                if ok and type(f) == 'number' and not isSecret(f) then
+                    free = f
+                    family = (type(fam) == 'number' and not isSecret(fam)) and fam or 0
+                end
+            end
+            local isSpec = (bag > held) or (bag > 0 and family ~= 0)
+            if isSpec then
+                specFree, specTotal = specFree + free, specTotal + slots
+            else
+                normalFree, normalTotal = normalFree + free, normalTotal + slots
+                if getInfo then
+                    for slot = 1, slots do
+                        local info = getInfo(bag, slot)
+                        if type(info) == 'table' and not isSecret(info)
+                            and type(info.quality) == 'number' and not isSecret(info.quality) and info.quality == 0
+                            and not isSecret(info.hasNoValue) and not info.hasNoValue then
+                            local stack = (type(info.stackCount) == 'number' and not isSecret(info.stackCount) and info.stackCount > 0)
+                                and info.stackCount or 1
+                            local name, sellPrice
+                            local ref = (not isSecret(info.itemID) and info.itemID) or (not isSecret(info.hyperlink) and info.hyperlink)
+                            if getItem and ref then
+                                local ok, n, _, _, _, _, _, _, _, _, _, price = pcall(getItem, ref)
+                                if ok then
+                                    if type(n) == 'string' and not isSecret(n) then name = n end
+                                    if type(price) == 'number' and not isSecret(price) then sellPrice = price end
+                                end
+                            end
+                            local link = type(info.hyperlink) == 'string' and not isSecret(info.hyperlink) and info.hyperlink or nil
+                            local rawName = type(info.itemName) == 'string' and not isSecret(info.itemName) and info.itemName or nil
+                            name = name or rawName or (link and link:match('%[(.-)%]')) or 'Poor Item'
+                            local totalPrice = (sellPrice or 0) * stack
+                            junkCount = junkCount + 1
+                            junkValue = junkValue + totalPrice
+                            if totalPrice > 0 then
+                                if not cheapest or cheapest.price <= 0 or totalPrice < cheapest.price then
+                                    cheapest = { name = name, price = totalPrice, bag = bag, slot = slot }
+                                end
+                            elseif not cheapest then
+                                cheapest = { name = name, price = 0, bag = bag, slot = slot }
+                            end
+                        end
+                    end
+                end
+            end
         end
     end
+    local normalPct = normalTotal > 0 and ((normalTotal - normalFree) / normalTotal) or 0
+    return {
+        normalFree = normalFree, normalTotal = normalTotal, normalPct = normalPct,
+        specFree = specFree, specTotal = specTotal,
+        junkCount = junkCount, junkValue = junkValue, cheapestJunk = cheapest,
+    }
+end
+
+function Bags:GetFreeSummary()
+    if ns.BagSeams and ns.BagSeams.GetSummary then
+        return ns.BagSeams:GetSummary()
+    end
+    return fallbackSummary(self)
+end
+
+function Bags:ShouldShowSellJunk(summary)
+    if not (MerchantFrame and MerchantFrame:IsShown()) then return false end
+    if self:Setting('sellJunkButton') == false then return false end
+    summary = summary or self:GetFreeSummary()
+    return summary and (summary.junkCount or 0) > 0 and true or false
+end
+
+function Bags:SellAllJunk()
+    if not (MerchantFrame and MerchantFrame:IsShown()) then return end
+    if C_MerchantFrame and C_MerchantFrame.SellAllJunkItems
+        and (not C_MerchantFrame.IsSellAllJunkEnabled or C_MerchantFrame.IsSellAllJunkEnabled()) then
+        pcall(C_MerchantFrame.SellAllJunkItems)
+        return
+    end
+    if InCombatLockdown() then return end
+    local getFree = (C_Container and C_Container.GetContainerNumFreeSlots) or _G.GetContainerNumFreeSlots
+    local useItem = (C_Container and C_Container.UseContainerItem) or _G.UseContainerItem
+    if not useItem then return end
+    local constants = Constants and Constants.InventoryConstants
+    local held = (constants and constants.NumBagSlots) or _G.NUM_BAG_SLOTS or 4
+    for bag = 0, held do
+        local slots = slotCount(bag)
+        local family = 0
+        if bag > 0 and slots > 0 and getFree then
+            local ok, _, fam = pcall(getFree, bag)
+            if ok and type(fam) == 'number' and not isSecret(fam) then family = fam end
+        end
+        if slots > 0 and family == 0 then
+            for slot = 1, slots do
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                if type(info) == 'table' and not isSecret(info)
+                    and type(info.quality) == 'number' and not isSecret(info.quality) and info.quality == 0
+                    and not isSecret(info.hasNoValue) and not info.hasNoValue
+                    and not isSecret(info.isLocked) and not info.isLocked then
+                    pcall(useItem, bag, slot)
+                end
+            end
+        end
+    end
+end
+
+function Bags:UpdateSellJunk(summary, fromLayout)
+    if not self.sellJunk then return end
+    local want = self:ShouldShowSellJunk(summary)
+    local was = self.sellJunk:IsShown() and true or false
+    if was ~= want then
+        if not InCombatLockdown() then self.sellJunk:SetShown(want) end
+        if not fromLayout then
+            self.layoutDirty = true
+            if self.frame and self.frame:IsShown() and not InCombatLockdown() then
+                self:Layout()
+            end
+        end
+    end
+end
+
+function Bags:UpdateFree(fromLayout)
+    if not self.free then return end
+    local summary = self:GetFreeSummary()
+    self.lastSummary = summary
+    local free = summary.normalFree or 0
+    local total = summary.normalTotal or 0
     self.free:SetText(free .. '/' .. total)
+    if total > 0 and free == 0 then
+        self.free:SetTextColor(0.96, 0.30, 0.24)
+    elseif total > 0 and (free / total) <= 0.15 then
+        self.free:SetTextColor(0.96, 0.72, 0.26)
+    else
+        local body = ns.DarkSkin and ns.DarkSkin.bodyTextColor or { 0.9, 0.9, 0.86 }
+        self.free:SetTextColor(body[1], body[2], body[3])
+    end
+    if self.freeBtn then
+        self.freeBtn:SetWidth(math.max(34, (self.free:GetStringWidth() or 32) + 6))
+    end
+    self:UpdateSellJunk(summary, fromLayout)
 end
 
 -- Open motion ----------------------------------------------------------------
@@ -441,7 +590,7 @@ end
 local function settingsSignature(self)
     local parts = {}
     for _, key in ipairs({ 'columnMode', 'columns', 'cellMode', 'cellSize', 'spacing', 'grouping', 'money', 'search',
-        'anchor', 'scale', 'keyring' }) do parts[#parts + 1] = tostring(self:Setting(key)) end
+        'anchor', 'scale', 'keyring', 'sellJunkButton' }) do parts[#parts + 1] = tostring(self:Setting(key)) end
     local panel = ns.MinimapPanel and ns.MinimapPanel.frame
     if panel then parts[#parts + 1] = string.format('%.2f|%.3f', panel:GetHeight(), panel:GetScale()) end
     return table.concat(parts, '|')
@@ -477,6 +626,8 @@ function Bags:Layout()
     -- Header: search left; sort, free slots and money from the right. Money
     -- drops to a second row when the window is too narrow for both.
     local showSearch, showMoney = self:Setting('search') and self.search ~= nil, self:Setting('money')
+    local summary = self:GetFreeSummary()
+    local showSellJunk = self.sellJunk ~= nil and self:ShouldShowSellJunk(summary)
     local list = sections(self)
     local total = 0
     for _, section in ipairs(list) do total = total + #section.buttons end
@@ -485,7 +636,8 @@ function Bags:Layout()
     if panel then target = (panel:GetHeight() + panelOutside(panel) * 2) * panel:GetEffectiveScale() / effective end
     local function chrome(columns)
         local width = columns * pitch - spacing
-        local rows = (showSearch and showMoney and width < 230) and 2 or 1
+        local minOneRow = showSellJunk and 300 or 230
+        local rows = (showSearch and showMoney and width < minOneRow) and 2 or 1
         return PAD * 2 + rows * ROW + 4, rows
     end
     -- Column rule. Fixed: the chosen count. Auto: the fewest columns (at least
@@ -547,21 +699,35 @@ function Bags:Layout()
         self.sort:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', right - 4, -PAD)
         right = right - self.sort:GetWidth() - 10
     end
-    self.free:ClearAllPoints()
-    self.free:SetPoint('RIGHT', frame, 'TOPRIGHT', right, -PAD - ROW / 2 + 1)
+    if self.sellJunk then
+        self.sellJunk:SetShown(showSellJunk)
+        if showSellJunk then
+            self.sellJunk:ClearAllPoints()
+            self.sellJunk:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', right - 4, -PAD)
+            right = right - self.sellJunk:GetWidth() - 10
+        end
+    end
+    self:UpdateFree(true)
+    local freeAnchor = self.freeBtn or self.free
+    freeAnchor:ClearAllPoints()
+    freeAnchor:SetPoint('RIGHT', frame, 'TOPRIGHT', right, -PAD - ROW / 2 + 1)
     self.money:SetShown(showMoney and true or false)
     self.money:ClearAllPoints()
     if rows == 2 then
         self.money:SetPoint('RIGHT', frame, 'TOPRIGHT', -PAD, -PAD - ROW * 1.5)
     else
-        self.money:SetPoint('RIGHT', self.free, 'LEFT', -8, 0)
+        self.money:SetPoint('RIGHT', freeAnchor, 'LEFT', -8, 0)
     end
     if self.search then
         self.search:SetShown(showSearch and true or false)
         if showSearch then
             self.search:ClearAllPoints()
             self.search:SetPoint('TOPLEFT', frame, 'TOPLEFT', PAD, -PAD)
-            local taken = (self.sort and self.sort:GetWidth() + 6 or 0) + 44 + (rows == 1 and showMoney and 96 or 0)
+            local freeW = (self.freeBtn and self.freeBtn:GetWidth()) or 44
+            local taken = (self.sort and self.sort:GetWidth() + 10 or 0)
+                + (showSellJunk and self.sellJunk:GetWidth() + 10 or 0)
+                + math.max(44, freeW + 6)
+                + (rows == 1 and showMoney and 96 or 0)
             self.search:SetWidth(math.max(40, math.min(140, width - PAD * 2 - taken)))
         end
     end
@@ -575,8 +741,18 @@ function Bags:Layout()
         editor:ScaleToWidth(frame, record.w)
         editor:Place(frame, record)
     elseif panel then
-        local gap = (ns.DarkSkin and ns.DarkSkin.StackedGap and ns.DarkSkin:StackedGap('dialog', 'minimap') or 0) * panel:GetEffectiveScale() / effective
-        frame:SetPoint('BOTTOMRIGHT', panel, 'BOTTOMLEFT', -gap, -panelOutside(panel) * panel:GetEffectiveScale() / effective)
+        local skin = ns.DarkSkin
+        local pScale = panel:GetEffectiveScale()
+        if skin and skin.material and skin.material ~= 'gear' and skin.RimOuterWidth then
+            local mOut = skin.RimOuterPixels and skin:RimOuterPixels(panel, 'minimap') or (skin:RimOuterWidth('minimap') * pScale)
+            local bOut = skin.RimOuterPixels and skin:RimOuterPixels(frame, 'dialog') or (skin:RimOuterWidth('dialog') * effective)
+            local gap = (mOut + bOut) / effective
+            local yOff = (bOut - mOut) / effective
+            frame:SetPoint('BOTTOMRIGHT', panel, 'BOTTOMLEFT', -gap, yOff)
+        else
+            local gap = (skin and skin.StackedGap and skin:StackedGap('dialog', 'minimap') or 0) * pScale / effective
+            frame:SetPoint('BOTTOMRIGHT', panel, 'BOTTOMLEFT', -gap, -panelOutside(panel) * pScale / effective)
+        end
     else
         frame:SetPoint('BOTTOMRIGHT', UIParent, 'BOTTOMRIGHT', -260, 120)
     end
@@ -640,10 +816,11 @@ function Bags:Build()
         frame.fill = frame:CreateTexture(nil, 'BACKGROUND', nil, -8)
         local rim = skin:Panel(frame, 'dialog', 0)
         skin:StylePanelBackground(frame.fill, rim)
-        if skin.material == 'espresso' then frame.fill:SetAlpha(0.96) end
+        if skin.isStudio then frame.fill:SetAlpha(0.96) end
         if skin.OnTheme then
             skin:OnTheme(function()
-                if frame.fill then frame.fill:SetAlpha(skin.material == 'espresso' and 0.96 or 1) end
+                if frame.fill then frame.fill:SetAlpha(skin.isStudio and 0.96 or 1) end
+                self:UpdateFree(true)
             end)
         end
         -- Title plate straddling the top rim, the quest drawer's numbers. A
@@ -661,7 +838,55 @@ function Bags:Build()
         title:SetText('Bags')
     end
     self.grid = CreateFrame('Frame', nil, frame)
-    self.free = label(frame, 10)
+    local freeBtn = CreateFrame('Button', nil, frame)
+    freeBtn:SetSize(40, ROW)
+    freeBtn:SetScript('OnEnter', function(btn)
+        if not GameTooltip then return end
+        local summary = self:GetFreeSummary()
+        local header = ns.DarkSkin and ns.DarkSkin.headerTextColor or { 0.90, 0.68, 0.38 }
+        local body = ns.DarkSkin and ns.DarkSkin.bodyTextColor or { 0.90, 0.90, 0.86 }
+        GameTooltip:SetOwner(btn, 'ANCHOR_TOP')
+        GameTooltip:SetText('Bag Space', header[1], header[2], header[3])
+        local pct = math.floor((summary.normalPct or 0) * 100 + 0.5)
+        GameTooltip:AddLine(string.format('Normal: %d / %d free · %d%% full',
+            summary.normalFree or 0, summary.normalTotal or 0, pct), body[1], body[2], body[3])
+        if (summary.specTotal or 0) > 0 then
+            GameTooltip:AddLine(string.format('Specialty: %d / %d free',
+                summary.specFree or 0, summary.specTotal or 0), 0.45, 0.88, 0.78)
+        end
+        if (summary.junkCount or 0) > 0 then
+            GameTooltip:AddLine(string.format('Vendor Junk: %d item%s · %s',
+                summary.junkCount, summary.junkCount == 1 and '' or 's', formatCoins(summary.junkValue or 0)), 0.72, 0.72, 0.72)
+            local cheap = summary.cheapestJunk
+            if cheap and cheap.name then
+                GameTooltip:AddLine(string.format('Cheapest: %s (%s)', cheap.name, formatCoins(cheap.price or 0)), 0.60, 0.60, 0.60)
+            end
+            if self.search and self.search:IsShown() then
+                GameTooltip:AddLine('Click to filter junk', header[1], header[2], header[3])
+            end
+        else
+            GameTooltip:AddLine('Vendor Junk: None', 0.60, 0.60, 0.60)
+        end
+        GameTooltip:Show()
+    end)
+    freeBtn:SetScript('OnLeave', function(btn)
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(btn) then GameTooltip:Hide() end
+    end)
+    freeBtn:SetScript('OnClick', function()
+        local summary = self:GetFreeSummary()
+        if (summary.junkCount or 0) > 0 and self.search and self.search:IsShown() then
+            local poor = _G.ITEM_QUALITY0_DESC or 'Poor'
+            local cur = (self.search:GetText() or ''):gsub('^%s+', ''):gsub('%s+$', '')
+            if cur:lower() == poor:lower() then
+                self.search:SetText('')
+            else
+                self.search:SetText(poor)
+            end
+        end
+    end)
+    self.freeBtn = freeBtn
+    self.free = label(freeBtn, 10)
+    self.free:SetPoint('RIGHT', freeBtn, 'RIGHT', -2, 0)
     self.money = label(frame, 10)
 
     local W = ns.OptionWidgets
@@ -682,6 +907,10 @@ function Bags:Build()
         search:HookScript('OnEditFocusGained', changed)
         search:HookScript('OnEditFocusLost', changed)
         self.search = search
+    end
+    if W and W.SmallButton then
+        self.sellJunk = W:SmallButton(frame, 'Sell Junk', 60, function() self:SellAllJunk() end)
+        self.sellJunk:Hide()
     end
     if W and W.SmallButton and C_Container.SortBags then
         self.sort = W:SmallButton(frame, 'Sort', 40, function()
@@ -830,7 +1059,13 @@ local handlers = {
     end,
 }
 -- State that changes without the item changing: repaint every cell once.
-for _, event in ipairs({ 'MERCHANT_SHOW', 'MERCHANT_CLOSED', 'BAG_NEW_ITEMS_UPDATED', 'QUEST_ACCEPTED' }) do
+for _, event in ipairs({ 'MERCHANT_SHOW', 'MERCHANT_CLOSED' }) do
+    handlers[event] = function()
+        Bags.layoutDirty = true
+        if Bags.frame:IsShown() then Bags:Queue(true) end
+    end
+end
+for _, event in ipairs({ 'BAG_NEW_ITEMS_UPDATED', 'QUEST_ACCEPTED' }) do
     handlers[event] = function() if Bags.frame:IsShown() then Bags:Queue(true) end end
 end
 

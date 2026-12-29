@@ -11,6 +11,7 @@ local ADDON_MEDIA = "Interface\\AddOns\\" .. addonName .. "\\media\\"
 
 local CONST = {
     MAX_PINS = 6,
+    MAX_RP_PINS = 24,
     ROUTE_DOT_COUNT = 18,
     TEX_WHITE = [[Interface\Buttons\WHITE8X8]],
     TEX_CIRCLE = ADDON_MEDIA .. "Crosshairs\\circle.tga",
@@ -27,6 +28,14 @@ local CONST = {
     MAX_SIZE_RETRIES = 6,
 }
 
+local RP_STATUS_STYLE = {
+    IC          = { short = "IC",  label = "In Character",        r = 0.24, g = 0.90, b = 0.54 }, -- Emerald
+    LFC         = { short = "LFC", label = "Looking for Contact", r = 0.98, g = 0.78, b = 0.24 }, -- Amber/Gold
+    STORYTELLER = { short = "ST",  label = "Storyteller",         r = 0.78, g = 0.48, b = 0.98 }, -- Violet
+    ST          = { short = "ST",  label = "Storyteller",         r = 0.78, g = 0.48, b = 0.98 }, -- Violet
+    OOC         = { short = "OOC", label = "Out of Character",    r = 0.46, g = 0.68, b = 0.92 }, -- Steel-Blue
+}
+
 local State = {
     overlay = nil,
     overlayCanvas = nil,
@@ -34,6 +43,11 @@ local State = {
     pins = {},
     activePins = {},
     activeCount = 0,
+    rpEntries = nil,
+    rpPins = {},
+    activeRpPins = {},
+    activeRpCount = 0,
+    hoveredRpPin = nil,
     viewedMapId = nil,
     lastInvScale = 1,
     lastCanvasW = 0,
@@ -230,18 +244,34 @@ end
 
 function H.resolveDestMapId(wp)
     if type(wp) ~= "table" then return nil end
+    local zone = H.trim(H.safeStr(wp.zone) or "")
     local rawId = wp.uiMapId or wp.uiMapID or wp.mapId or wp.mapID
+    local validMapId = nil
     if rawId ~= nil then
         local num = H.safeNum(tonumber(rawId))
         if num and num > 0 then
             local mapApi = _G.C_Map
-            if not (mapApi and mapApi.GetMapInfo) or H.getMapInfoSafe(num) ~= nil then
-                return num
+            local info = (mapApi and mapApi.GetMapInfo) and H.getMapInfoSafe(num) or nil
+            if not (mapApi and mapApi.GetMapInfo) or info ~= nil then
+                validMapId = num
+                if zone == "" then
+                    return validMapId
+                end
+                local mapName = (type(info) == "table") and H.safeStr(info.name) or nil
+                if mapName and mapName ~= "" then
+                    local normMap = string.lower(H.trim(mapName)):gsub("^the%s+", "")
+                    local normZone = string.lower(zone):gsub("^the%s+", "")
+                    if normMap == normZone
+                        or (normZone ~= "" and string.find(normMap, normZone, 1, true) ~= nil)
+                        or (normMap ~= "" and string.find(normZone, normMap, 1, true) ~= nil)
+                    then
+                        return validMapId
+                    end
+                end
             end
         end
     end
 
-    local zone = H.trim(H.safeStr(wp.zone) or "")
     if zone ~= "" then
         local drawer = ns.CompanionDrawer
         if drawer and type(drawer.ResolveMapID) == "function" then
@@ -253,6 +283,7 @@ function H.resolveDestMapId(wp)
         end
         local fallback = H.resolveFallbackMap(zone)
         if fallback then return fallback end
+        if validMapId then return validMapId end
         return nil
     end
 
@@ -1009,6 +1040,13 @@ function H.hidePinTooltip(pin)
             return
         end
     end
+    for i = 1, #State.rpPins do
+        local p = State.rpPins[i]
+        if p and tip.IsOwned and tip:IsOwned(p) then
+            tip:Hide()
+            return
+        end
+    end
 end
 
 function H.notifyDrawerHover(idx, active)
@@ -1196,13 +1234,197 @@ function H.refreshAllPinVisuals()
 end
 
 -- ---------------------------------------------------------------------------
+-- Compact jewel-toned Roleplay map-scan pins (read-only hover tooltips only)
+-- ---------------------------------------------------------------------------
+
+function H.getRpStatusStyle(status)
+    local key = type(status) == "string" and string.upper(H.trim(status)) or ""
+    return RP_STATUS_STYLE[key] or RP_STATUS_STYLE.IC
+end
+
+function H.positionRpPin(pin, force)
+    if not (pin and State.overlay) then return end
+    local hovered = (State.hoveredRpPin == pin)
+    local mult = hovered and CONST.HOVER_SCALE_MULT or 1.0
+    local finalScale = State.lastInvScale * mult
+    if finalScale <= 0.05 then finalScale = 0.05 end
+    local ox = pin.mapX / finalScale
+    local oy = -pin.mapY / finalScale
+    if not force
+        and pin.appliedScale and math.abs(pin.appliedScale - finalScale) <= 0.0005
+        and pin.appliedX and math.abs(pin.appliedX - ox) <= 0.05
+        and pin.appliedY and math.abs(pin.appliedY - oy) <= 0.05 then
+        return
+    end
+    pin.appliedScale = finalScale
+    pin.appliedX = ox
+    pin.appliedY = oy
+    pin:SetScale(finalScale)
+    pin:ClearAllPoints()
+    pin:SetPoint("CENTER", State.overlay, "TOPLEFT", ox, oy)
+end
+
+function H.animateRpPinPulse(pin, phase)
+    if not pin then return end
+    local st = pin.statusStyle or RP_STATUS_STYLE.IC
+    local hovered = (State.hoveredRpPin == pin)
+    local pulse = 0.5 + 0.5 * math.sin((phase or State.animTime) * 2.4 + (pin.pulseOffset or 0))
+    if hovered then
+        pin.glow:SetSize(24 + 4 * pulse, 24 + 4 * pulse)
+        pin.glow:SetVertexColor(st.r, st.g, st.b, 0.62 + 0.18 * pulse)
+    elseif st.short == "OOC" then
+        pin.glow:SetSize(16, 16)
+        pin.glow:SetVertexColor(st.r, st.g, st.b, 0.24)
+    else
+        pin.glow:SetSize(17 + 3 * pulse, 17 + 3 * pulse)
+        pin.glow:SetVertexColor(st.r, st.g, st.b, 0.24 + 0.16 * pulse)
+    end
+end
+
+function H.updateRpPinVisualState(pin, phase, forcePos)
+    if not pin then return end
+    local st = pin.statusStyle or RP_STATUS_STYLE.IC
+    local hovered = (State.hoveredRpPin == pin)
+    local pinLevel = hovered and (State.overlayLevel + 12) or (State.overlayLevel + 1)
+    pin:SetFrameLevel(pinLevel)
+
+    if hovered then
+        pin.ring:SetSize(16, 16)
+        pin.ring:SetVertexColor(
+            H.clamp(st.r + 0.15, 0, 1),
+            H.clamp(st.g + 0.15, 0, 1),
+            H.clamp(st.b + 0.15, 0, 1),
+            0.96
+        )
+        pin.diamond:SetSize(9.5, 9.5)
+        pin.diamond:SetVertexColor(
+            H.clamp(st.r + 0.22, 0, 1),
+            H.clamp(st.g + 0.22, 0, 1),
+            H.clamp(st.b + 0.22, 0, 1),
+            1.0
+        )
+    else
+        pin.ring:SetSize(13, 13)
+        pin.ring:SetVertexColor(st.r, st.g, st.b, 0.68)
+        pin.diamond:SetSize(8, 8)
+        pin.diamond:SetVertexColor(st.r, st.g, st.b, 1.0)
+    end
+
+    H.animateRpPinPulse(pin, phase)
+    H.positionRpPin(pin, forcePos)
+end
+
+function H.showRpPinTooltip(pin)
+    local tip = _G.GameTooltip
+    if not (tip and pin) then return end
+
+    local anchorSide = "ANCHOR_RIGHT"
+    local cx = pin.GetCenter and H.safeNum((pin:GetCenter()))
+    local uiW = _G.UIParent and H.safeNum(_G.UIParent:GetWidth())
+    if cx and uiW and uiW > 0 then
+        local pScale = (pin.GetEffectiveScale and H.safeNum(pin:GetEffectiveScale())) or 1
+        local uScale = (_G.UIParent.GetEffectiveScale and H.safeNum(_G.UIParent:GetEffectiveScale())) or 1
+        local screenX = cx * pScale / math.max(0.01, uScale)
+        if screenX > uiW * 0.72 then
+            anchorSide = "ANCHOR_LEFT"
+        end
+    end
+
+    local offsetX = (anchorSide == "ANCHOR_RIGHT") and 8 or -8
+    tip:SetOwner(pin, anchorSide, offsetX, 0)
+
+    local st = pin.statusStyle or RP_STATUS_STYLE.IC
+    local r255 = math.floor(st.r * 255 + 0.5)
+    local g255 = math.floor(st.g * 255 + 0.5)
+    local b255 = math.floor(st.b * 255 + 0.5)
+    local displayName = (pin.rpName and pin.rpName ~= "") and pin.rpName or (pin.shortName or "Roleplayer")
+    tip:SetText(string.format("%s  |cff%02x%02x%02x[%s]|r", displayName, r255, g255, b255, st.short), 1.0, 0.96, 0.88)
+
+    if pin.title and pin.title ~= "" then
+        tip:AddLine(pin.title, 0.88, 0.76, 0.48, true)
+    end
+    if pin.currently and pin.currently ~= "" then
+        tip:AddLine("Currently: " .. pin.currently, 0.92, 0.90, 0.84, true)
+    end
+
+    local coordText
+    if pin.zoneName and pin.zoneName ~= "" then
+        coordText = string.format("%s  ·  %.1f, %.1f", pin.zoneName, pin.dispX or 0, pin.dispY or 0)
+    else
+        coordText = string.format("%.1f, %.1f", pin.dispX or 0, pin.dispY or 0)
+    end
+    tip:AddLine(coordText, 0.54, 0.82, 0.96, false)
+
+    local addonText = (pin.addon and pin.addon ~= "") and pin.addon or "MSP"
+    tip:AddDoubleLine(st.label, addonText, st.r, st.g, st.b, 0.62, 0.64, 0.68)
+
+    tip:Show()
+end
+
+function H.createRpPin(overlay, poolIndex)
+    local pin = CreateFrame("Frame", nil, overlay)
+    pin:SetSize(18, 18)
+    pin:EnableMouse(true)
+    pin:SetHitRectInsets(-3, -3, -3, -3)
+    pin.poolIndex = poolIndex
+    pin.pulseOffset = poolIndex * 0.85
+
+    local glow = pin:CreateTexture(nil, "BACKGROUND", nil, 0)
+    glow:SetTexture(CONST.TEX_GLOW)
+    glow:SetBlendMode("ADD")
+    glow:SetPoint("CENTER", pin, "CENTER", 0, 0)
+    glow:SetSize(18, 18)
+    pin.glow = glow
+
+    local ring = pin:CreateTexture(nil, "BORDER", nil, 0)
+    ring:SetTexture(CONST.TEX_CIRCLE)
+    ring:SetPoint("CENTER", pin, "CENTER", 0, 0)
+    ring:SetSize(13, 13)
+    pin.ring = ring
+
+    local diamondShadow = pin:CreateTexture(nil, "ARTWORK", nil, 0)
+    diamondShadow:SetTexture(CONST.TEX_DIAMOND)
+    diamondShadow:SetPoint("CENTER", pin, "CENTER", 0, 0)
+    diamondShadow:SetSize(11, 11)
+    diamondShadow:SetVertexColor(0.0, 0.0, 0.0, 0.88)
+    pin.diamondShadow = diamondShadow
+
+    local diamond = pin:CreateTexture(nil, "ARTWORK", nil, 2)
+    diamond:SetTexture(CONST.TEX_DIAMOND)
+    diamond:SetPoint("CENTER", pin, "CENTER", 0, 0)
+    diamond:SetSize(8, 8)
+    pin.diamond = diamond
+
+    pin:SetScript("OnEnter", function(self)
+        local prev = State.hoveredRpPin
+        State.hoveredRpPin = self
+        if prev and prev ~= self then
+            H.updateRpPinVisualState(prev, State.animTime, false)
+        end
+        H.updateRpPinVisualState(self, State.animTime, false)
+        H.showRpPinTooltip(self)
+    end)
+
+    pin:SetScript("OnLeave", function(self)
+        H.hidePinTooltip(self)
+        if State.hoveredRpPin == self then
+            State.hoveredRpPin = nil
+        end
+        H.updateRpPinVisualState(self, State.animTime, false)
+    end)
+
+    pin:Hide()
+    return pin
+end
+
+-- ---------------------------------------------------------------------------
 -- Per-frame pulse, live zoom compensation & route tracking (active pins only)
 -- ---------------------------------------------------------------------------
 
 function H.onOverlayUpdate(_, elapsed)
     local map = _G.WorldMapFrame
     local canvas = State.overlayCanvas
-    if not (map and map:IsShown() and canvas and State.activeCount > 0) then
+    if not (map and map:IsShown() and canvas and (State.activeCount > 0 or State.activeRpCount > 0)) then
         if State.overlay then State.overlay:SetScript("OnUpdate", nil) end
         return
     end
@@ -1225,6 +1447,9 @@ function H.onOverlayUpdate(_, elapsed)
         if not x or H.wayboundInCity() then
             for i = 1, State.activeCount do
                 State.activePins[i]:Hide()
+            end
+            for i = 1, State.activeRpCount do
+                State.activeRpPins[i]:Hide()
             end
             H.hideRoute()
             return
@@ -1264,6 +1489,24 @@ function H.onOverlayUpdate(_, elapsed)
                     end
                 end
             end
+            for i = 1, State.activeRpCount do
+                local pin = State.activeRpPins[i]
+                if pin.wbPx and pin.wbPy then
+                    local vx = (pin.wbPx - cx) * s + w * 0.5
+                    local vy = (pin.wbPy - cy) * s + h * 0.5
+                    pin.mapX = vx
+                    pin.mapY = vy
+                    pin.projX = vx / w
+                    pin.projY = vy / h
+                    local inside = (vx >= -pad and vx <= w + pad and vy >= -pad and vy <= h + pad)
+                    if inside then
+                        H.positionRpPin(pin, false)
+                        if not pin:IsShown() then pin:Show() end
+                    else
+                        if pin:IsShown() then pin:Hide() end
+                    end
+                end
+            end
             if State.hoveredIndex then
                 H.updateRouteLine()
             end
@@ -1283,6 +1526,12 @@ function H.onOverlayUpdate(_, elapsed)
                 pin.mapY = pin.projY * h
                 H.positionPin(pin, false)
             end
+            for i = 1, State.activeRpCount do
+                local pin = State.activeRpPins[i]
+                pin.mapX = pin.projX * w
+                pin.mapY = pin.projY * h
+                H.positionRpPin(pin, false)
+            end
             if State.hoveredIndex then
                 H.updateRouteLine()
             end
@@ -1293,6 +1542,12 @@ function H.onOverlayUpdate(_, elapsed)
         local pin = State.activePins[i]
         if pin:IsShown() then
             H.animatePinPulse(pin, State.animTime)
+        end
+    end
+    for i = 1, State.activeRpCount do
+        local pin = State.activeRpPins[i]
+        if pin:IsShown() then
+            H.animateRpPinPulse(pin, State.animTime)
         end
     end
 
@@ -1336,6 +1591,12 @@ end
 
 function H.onMapShow()
     State.sizeRetries = 0
+    if ns.RoleplayProtocol and type(ns.RoleplayProtocol.GetMapScanPins) == "function" then
+        local okRp, rpList = pcall(ns.RoleplayProtocol.GetMapScanPins, ns.RoleplayProtocol)
+        if okRp and type(rpList) == "table" and (#rpList > 0 or State.rpEntries == nil) then
+            State.rpEntries = rpList
+        end
+    end
     Pins:Refresh()
     H.scheduleRefresh()
 end
@@ -1349,11 +1610,18 @@ function H.onMapHide()
         State.hoverSource = nil
         H.notifyDrawerHover(prevIdx, false)
     end
+    State.hoveredRpPin = nil
     H.hideRoute()
     for i = 1, #State.pins do
         State.pins[i]:Hide()
+        State.activePins[i] = nil
     end
     State.activeCount = 0
+    for i = 1, #State.rpPins do
+        State.rpPins[i]:Hide()
+        State.activeRpPins[i] = nil
+    end
+    State.activeRpCount = 0
     H.setOverlayUpdatesEnabled(false)
 end
 
@@ -1509,6 +1777,17 @@ function H.subscribeTheme()
     end
 end
 
+function Pins:SetRoleplayPins(entries)
+    if type(entries) == "table" then
+        State.rpEntries = entries
+    else
+        State.rpEntries = {}
+    end
+    if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() then
+        H.scheduleRefresh()
+    end
+end
+
 function Pins:Refresh()
     H.registerDrawerListeners()
     H.subscribeTheme()
@@ -1521,7 +1800,15 @@ function Pins:Refresh()
     end
 
     local options = H.getActiveOptionsSafe()
-    if #options == 0 then
+    if State.rpEntries == nil and ns.RoleplayProtocol and type(ns.RoleplayProtocol.GetMapScanPins) == "function" then
+        local okRp, rpList = pcall(ns.RoleplayProtocol.GetMapScanPins, ns.RoleplayProtocol)
+        if okRp and type(rpList) == "table" then
+            State.rpEntries = rpList
+        end
+    end
+    local rpEntries = type(State.rpEntries) == "table" and State.rpEntries or {}
+
+    if #options == 0 and #rpEntries == 0 then
         H.hidePinTooltip(nil)
         if State.hoverSource == "pin" and State.hoveredIndex then
             local prevIdx = State.hoveredIndex
@@ -1529,11 +1816,18 @@ function Pins:Refresh()
             State.hoverSource = nil
             H.notifyDrawerHover(prevIdx, false)
         end
+        State.hoveredRpPin = nil
         H.hideRoute()
         for i = 1, #State.pins do
             State.pins[i]:Hide()
+            State.activePins[i] = nil
         end
         State.activeCount = 0
+        for i = 1, #State.rpPins do
+            State.rpPins[i]:Hide()
+            State.activeRpPins[i] = nil
+        end
+        State.activeRpCount = 0
         H.setOverlayUpdatesEnabled(false)
         return
     end
@@ -1546,11 +1840,18 @@ function Pins:Refresh()
     local okMapId, viewedMapId = pcall(map.GetMapID, map)
     viewedMapId = okMapId and H.safeNum(viewedMapId)
     if not viewedMapId and not isWaybound then
+        State.hoveredRpPin = nil
         H.hideRoute()
         for i = 1, #State.pins do
             State.pins[i]:Hide()
+            State.activePins[i] = nil
         end
         State.activeCount = 0
+        for i = 1, #State.rpPins do
+            State.rpPins[i]:Hide()
+            State.activeRpPins[i] = nil
+        end
+        State.activeRpCount = 0
         H.setOverlayUpdatesEnabled(false)
         return
     end
@@ -1686,6 +1987,90 @@ function Pins:Refresh()
     end
     State.activeCount = used
 
+    local usedRp = 0
+    local hoveredRpStillPresent = false
+    for i = 1, #rpEntries do
+        if usedRp >= CONST.MAX_RP_PINS then break end
+        local entry = rpEntries[i]
+        if type(entry) == "table" then
+            local nx, ny, dispX, dispY = H.normalizeCoords(entry.x, entry.y)
+            local destMapId = H.safeNum(tonumber(entry.mapID or entry.mapId))
+            if nx and ny and destMapId and destMapId > 0 then
+                local projX, projY, wbPx, wbPy, visibleOnCanvas
+                if isWaybound then
+                    wbPx, wbPy = H.wayboundMapToPx(destMapId, nx, ny)
+                    if wbPx and wbPy then
+                        local vx, vy = H.wayboundPxToViewport(wbPx, wbPy, canvasW, canvasH)
+                        if vx and vy then
+                            projX, projY = vx / canvasW, vy / canvasH
+                            visibleOnCanvas = (not wbCity) and (vx >= -36 and vx <= canvasW + 36 and vy >= -36 and vy <= canvasH + 36)
+                        end
+                    end
+                else
+                    projX, projY = H.projectToViewedMap(destMapId, nx, ny, viewedMapId)
+                    visibleOnCanvas = true
+                end
+                if projX and projY then
+                    usedRp = usedRp + 1
+                    local pin = State.rpPins[usedRp]
+                    if not pin then
+                        pin = H.createRpPin(overlay, usedRp)
+                        State.rpPins[usedRp] = pin
+                    elseif pin:GetParent() ~= overlay then
+                        pin:SetParent(overlay)
+                        pin.appliedScale = nil
+                    end
+
+                    local info = H.getMapInfoSafe(destMapId)
+                    pin.fullName = H.safeStr(entry.fullName) or ""
+                    pin.shortName = H.safeStr(entry.shortName) or ""
+                    pin.rpName = H.trim(H.safeStr(entry.rpName) or "")
+                    if pin.rpName == "" then pin.rpName = pin.shortName end
+                    pin.title = H.trim(H.safeStr(entry.title) or "")
+                    pin.currently = H.trim(H.safeStr(entry.currently) or "")
+                    pin.addon = H.trim(H.safeStr(entry.addon) or "")
+                    pin.status = H.safeStr(entry.status) or "IC"
+                    pin.statusStyle = H.getRpStatusStyle(pin.status)
+                    pin.zoneName = (info and H.safeStr(info.name)) or ""
+                    pin.destMapId = destMapId
+                    pin.rawNx = nx
+                    pin.rawNy = ny
+                    pin.dispX = dispX
+                    pin.dispY = dispY
+                    pin.wbPx = wbPx
+                    pin.wbPy = wbPy
+                    pin.projX = projX
+                    pin.projY = projY
+                    pin.mapX = projX * canvasW
+                    pin.mapY = projY * canvasH
+
+                    if State.hoveredRpPin == pin and visibleOnCanvas then
+                        hoveredRpStillPresent = true
+                    end
+
+                    State.activeRpPins[usedRp] = pin
+                    H.updateRpPinVisualState(pin, State.animTime, true)
+                    if visibleOnCanvas then
+                        pin:Show()
+                    else
+                        pin:Hide()
+                    end
+                end
+            end
+        end
+    end
+
+    for i = usedRp + 1, #State.rpPins do
+        State.rpPins[i]:Hide()
+        State.activeRpPins[i] = nil
+    end
+    State.activeRpCount = usedRp
+
+    if State.hoveredRpPin and not hoveredRpStillPresent then
+        H.hidePinTooltip(State.hoveredRpPin)
+        State.hoveredRpPin = nil
+    end
+
     if State.hoveredIndex and not hoveredStillPresent then
         if State.hoverSource == "pin" then
             local prevIdx = State.hoveredIndex
@@ -1701,7 +2086,7 @@ function Pins:Refresh()
         H.hideRoute()
     end
 
-    H.setOverlayUpdatesEnabled(used > 0)
+    H.setOverlayUpdatesEnabled(used > 0 or usedRp > 0)
 end
 
 function Pins:PreviewOptionOnMap(idx)
@@ -1817,7 +2202,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
         end
         return
     end
-    if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() and State.activeCount > 0 then
+    if _G.WorldMapFrame and _G.WorldMapFrame:IsShown() and (State.activeCount > 0 or State.activeRpCount > 0) then
         H.scheduleRefresh()
     end
 end)

@@ -24,7 +24,8 @@ local function ownedElsewhere(frame)
     if frame.ignoreInLayout or frame == GameMenuFrame or frame:GetObjectType() == "GameTooltip" then return true end
     -- The world map's breadcrumbs have their own adapter (Controls:NavBar).
     if WorldMapFrame and frame == WorldMapFrame.NavBar then return true end
-    local name = frame.GetName and frame:GetName() or ""
+    local name = type(frame.GetName) == "function" and frame:GetName()
+    if type(name) ~= "string" then name = "" end
     return name:find("Tooltip") or name:find("^ElvUI") or name:find("^Squancher") or name:find("^SquanchOn")
 end
 
@@ -62,6 +63,15 @@ end
 
 -- Exact native chrome atlases, not a rule for arbitrary icons/item artwork.
 local chromeHooks = setmetatable({}, { __mode = "k" })
+local closeExitAtlases = {
+    ["RedButton-Exit"] = true, ["RedButton-Exit-Disabled"] = true,
+    ["RedButton-exit-pressed"] = true,
+}
+local closeMinMaxAtlases = {
+    ["RedButton-Expand"] = true, ["RedButton-Expand-Pressed"] = true,
+    ["RedButton-Expand-Disabled"] = true, ["RedButton-Condense"] = true,
+    ["RedButton-Condense-Pressed"] = true, ["RedButton-Condense-disabled"] = true,
+}
 local closeAtlases = {
     ["RedButton-Exit"] = true, ["RedButton-Exit-Disabled"] = true,
     ["RedButton-exit-pressed"] = true, ["RedButton-Highlight"] = true,
@@ -271,9 +281,133 @@ function Controls:Icon(frame)
     end
 end
 
+-- Canonical inset Studio close button for all native Blizzard panels.
+-- Strips Blizzard's protruding RedButton-Exit bitmap, keeps the native button
+-- frame & click handlers intact (zero reparenting / zero taint), and anchors
+-- cleanly inside the top-right walnut bevel clear of the beaten-brass clasp.
+local styledCloseButtons = setmetatable({}, { __mode = "k" })
+local function suppressNativeCloseArt(button)
+    for _, method in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+        local tex = button[method] and button[method](button)
+        if tex and tex.SetAlpha then tex:SetAlpha(0) end
+    end
+end
+local function closeRelScale(host)
+    if not host or not host.GetEffectiveScale or not UIParent or not UIParent.GetEffectiveScale then return 1 end
+    local hs, us = host:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if not (hs and us and hs > 0 and us > 0) then return 1 end
+    local r = hs / us
+    if r < 0.45 then r = 0.45 elseif r > 1.5 then r = 1.5 end
+    return r
+end
+local function layoutInsetCloseButton(button)
+    if not button or button._sqSuppressedByHeader or InCombatLockdown() then return end
+    local host = button:GetParent()
+    if not host or host == UIParent then return end
+    -- WorldMapFrame's BorderFrame close button is owned by MapDrawer when docked.
+    if host.GetParent and WorldMapFrame and host == WorldMapFrame.BorderFrame
+        and button:GetAlpha() < 0.05 then return end
+    local rel = closeRelScale(host)
+    local sz = math.floor(18 / rel + 0.5)
+    local insetX = math.floor(8 / rel + 0.5)
+    local insetY = math.floor(8 / rel + 0.5)
+    button:SetSize(sz, sz)
+    button:ClearAllPoints()
+    button:SetPoint("TOPRIGHT", host, "TOPRIGHT", -insetX, -insetY)
+    if button._sqCloseGlyph then
+        local fontPath = (ns.Media and ns.Media.Resolve and ns.Media:Resolve("font", "PT Sans Narrow")) or "Fonts\\FRIZQT__.TTF"
+        button._sqCloseGlyph:SetFont(fontPath, math.max(9, math.floor(11 / rel + 0.5)), "")
+    end
+    local mm = host.MaximizeMinimizeFrame
+    if mm and not mm._sqSuppressedByHeader and mm.ClearAllPoints and mm.SetPoint then
+        local mmSz = math.floor(18 / rel + 0.5)
+        local gap = math.floor(4 / rel + 0.5)
+        mm:SetSize(mmSz, mmSz)
+        mm:ClearAllPoints()
+        mm:SetPoint("RIGHT", button, "LEFT", -gap, 0)
+        for _, key in ipairs({ "MaximizeButton", "MinimizeButton" }) do
+            local sub = mm[key]
+            if sub then
+                sub:SetSize(mmSz, mmSz)
+                sub:ClearAllPoints()
+                sub:SetAllPoints(mm)
+            end
+        end
+    end
+end
+local function styleInsetCloseButton(button)
+    if not button or button._sqSuppressedByHeader or InCombatLockdown() then return end
+    local skin = ns.DarkSkin
+    if not skin then return end
+    suppressNativeCloseArt(button)
+    if not styledCloseButtons[button] then
+        styledCloseButtons[button] = true
+        button._sqStyledClose = true
+        local bg = button:CreateTexture(nil, "BACKGROUND", nil, -6)
+        bg:SetAllPoints(button)
+        local isChar = skin.material == "charcoal"
+        bg:SetColorTexture(isChar and 0.052 or 0.062, isChar and 0.055 or 0.048, isChar and 0.062 or 0.036, 0.94)
+        button._sqCloseBg = bg
+
+        local hl = button:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(button)
+        hl:SetColorTexture(1.0, 0.80, 0.42, 0.18)
+        button._sqCloseHl = hl
+
+        local glyph = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        local fontPath = (ns.Media and ns.Media.Resolve and ns.Media:Resolve("font", "PT Sans Narrow")) or "Fonts\\FRIZQT__.TTF"
+        glyph:SetFont(fontPath, 11, "")
+        glyph:SetPoint("CENTER", button, "CENTER", 0, 0.5)
+        glyph:SetText("×")
+        glyph:SetTextColor(0.88, 0.78, 0.58, 0.96)
+        glyph:SetShadowColor(0, 0, 0, 1)
+        glyph:SetShadowOffset(1, -1)
+        button._sqCloseGlyph = glyph
+
+        button:HookScript("OnEnter", function(self)
+            if self._sqCloseGlyph then self._sqCloseGlyph:SetTextColor(1.0, 0.90, 0.62, 1) end
+        end)
+        button:HookScript("OnLeave", function(self)
+            if self._sqCloseGlyph then self._sqCloseGlyph:SetTextColor(0.88, 0.78, 0.58, 0.96) end
+        end)
+        button:HookScript("OnShow", function(self)
+            suppressNativeCloseArt(self)
+            layoutInsetCloseButton(self)
+        end)
+        if type(button.OnButtonStateChanged) == "function" then
+            hooksecurefunc(button, "OnButtonStateChanged", suppressNativeCloseArt)
+        end
+        local host = button:GetParent()
+        if host and host ~= UIParent and host.HookScript then
+            host:HookScript("OnShow", function()
+                C_Timer.After(0, function() layoutInsetCloseButton(button) end)
+            end)
+            host:HookScript("OnSizeChanged", function()
+                layoutInsetCloseButton(button)
+            end)
+            if type(host.SetScale) == "function" then
+                hooksecurefunc(host, "SetScale", function()
+                    layoutInsetCloseButton(button)
+                end)
+            end
+        end
+        if skin.OnTheme then
+            skin:OnTheme(function()
+                if button._sqCloseBg then
+                    local ch = skin.material == "charcoal"
+                    button._sqCloseBg:SetColorTexture(ch and 0.052 or 0.062, ch and 0.055 or 0.048, ch and 0.062 or 0.036, 0.94)
+                end
+            end)
+        end
+    end
+    skin:SmallBox(button)
+    layoutInsetCloseButton(button)
+end
+
 function Controls:FinishChrome(frame)
     self:Icon(frame)
     if InCombatLockdown() then pending[frame] = "chrome"; return end
+    if frame._sqSuppressedByHeader then return end
     -- Exact LargeSideTabButtonTemplate, shared by Character, Collections,
     -- Professions and Social. Keep icon, mask and native selection/fade states.
     local background = frame.Background
@@ -287,7 +421,10 @@ function Controls:FinishChrome(frame)
         end
     end
     local normal = frame.GetNormalTexture and frame:GetNormalTexture()
-    if normal and closeAtlases[normal:GetAtlas()] then
+    local normalAtlas = normal and normal.GetAtlas and normal:GetAtlas()
+    if normalAtlas and closeExitAtlases[normalAtlas] then
+        styleInsetCloseButton(frame)
+    elseif normalAtlas and closeMinMaxAtlases[normalAtlas] then
         finishChromeButton(frame, "close")
         ns.DarkSkin:SmallBox(frame)
     end
@@ -311,6 +448,7 @@ end
 
 function Controls:Style(frame, explicit)
     if excluded(frame) then return end
+    if frame._sqStyledClose or frame._sqSuppressedByHeader or frame._sqCustomCheck then return end
     if InCombatLockdown() then pending[frame] = explicit or "auto"; return end
     -- Exact shared InsetFrameTemplate chrome; its marble is decorative.
     -- The enclosing native window supplies the single translucent background.
@@ -1099,7 +1237,19 @@ function Controls:FinishWindow(frame)
             end
         end
         local right = frame.RightPaneHost
-        if right then hideTexture(right.StoneBg); ns.DarkSkin:SmallBox(right); reachTopRim(frame, right) end
+        if right then
+            hideTexture(right.StoneBg)
+            if ns.CharacterDock and ns.CharacterDock.EnsureSplitShells then
+                local div = paneDivider(right)
+                if div then
+                    div:SetAlpha(0)
+                    div:Hide()
+                end
+            else
+                ns.DarkSkin:SmallBox(right)
+                reachTopRim(frame, right)
+            end
+        end
         local player, pet = _G.CharacterStatsPaneScrollBox, _G.CharacterStatsPanePetScrollBox
         finishList(player and player.ScrollBox, characterCategory)
         finishList(pet and pet.ScrollBox, characterCategory)
@@ -1119,7 +1269,9 @@ function Controls:FinishWindow(frame)
             settingsButton(header.DefaultsButton)
         end
         finishList(list and list.ScrollBox, settingsRow)
-        self:Style(frame.ClosePanelButton, true)
+        if frame.ClosePanelButton then
+            styleInsetCloseButton(frame.ClosePanelButton)
+        end
         settingsButton(frame.CloseButton)
         settingsButton(frame.ApplyButton)
         settingsText(frame, 512)

@@ -790,6 +790,7 @@ function Style:Refresh(frame)
   updateName(frame); updateLevel(frame); updateLabel(frame); updateIndicators(frame)
   updateColor(frame)
   if frame.Health.ForceUpdate and frame.Health:IsShown() then frame.Health:ForceUpdate() end
+  if ns.RoleplayProtocol then ns.RoleplayProtocol:UpdateNameplate(frame) end
 end
 
 -- Construction ------------------------------------------------------------------

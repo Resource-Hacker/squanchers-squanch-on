@@ -21,4 +21,10 @@
   <Binding name="SQMS_UNLOCKMOUSELOOK" description="Disable the manual mouselook state." category="ADDONS">
     SquancherMouselookSuite:UnlockMouselook()
   </Binding>
+  <Binding name="SQMS_EXPLORER_PEEK" description="Hold to reveal faded interface elements in Explorer Mode." runOnUp="true" category="ADDONS">
+    if SquanchOnExplorerPeek then SquanchOnExplorerPeek(keystate == "down") end
+  </Binding>
+  <Binding name="SQMS_EXPLORER_TOGGLE" description="Toggle Explorer Mode on or off." category="ADDONS">
+    if SquanchOnExplorerToggle then SquanchOnExplorerToggle() end
+  </Binding>
 </Bindings>

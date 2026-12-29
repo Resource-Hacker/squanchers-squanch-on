@@ -9,7 +9,8 @@ local Tooltip = {hooked=setmetatable({}, {__mode='k'}),styled=setmetatable({}, {
 ns.TooltipSkin = Tooltip
 local names={'GameTooltip','ShoppingTooltip1','ShoppingTooltip2','ShoppingTooltip3',
     'ItemRefTooltip','ItemRefShoppingTooltip1','ItemRefShoppingTooltip2','FriendsTooltip',
-    'QuickKeybindTooltip','GameSmallHeaderTooltip','LibDBIconTooltip','SettingsTooltip','WorldMapTooltip'}
+    'QuickKeybindTooltip','GameSmallHeaderTooltip','LibDBIconTooltip','SettingsTooltip','WorldMapTooltip',
+    'LFGBrowseSearchEntryTooltip'}
 local inverse={TOP='BOTTOM',BOTTOM='TOP',LEFT='RIGHT',RIGHT='LEFT',TOPLEFT='BOTTOMRIGHT',
     TOPRIGHT='BOTTOMLEFT',BOTTOMLEFT='TOPRIGHT',BOTTOMRIGHT='TOPLEFT',CENTER='CENTER'}
 local defaults={font='Bui Homizio',headerFont='Bui Homizio',headerFontSize=12,textFontSize=8,
@@ -196,7 +197,7 @@ function Tooltip:HealthBar(tt,db,general)
         edge:ClearAllPoints();edge:SetPoint('TOPLEFT',bar,'TOPLEFT',-outside,outside)
         edge:SetPoint('BOTTOMRIGHT',bar,'BOTTOMRIGHT',outside,-outside)
         edge:SetBackdropBorderColor(0,0,0,1)
-        local padX = (ns.DarkSkin and ns.DarkSkin.material == 'espresso') and math.max(border, quantize(6, tt)) or border
+        local padX = (ns.DarkSkin and ns.DarkSkin.isStudio) and math.max(border, quantize(6, tt)) or border
         bar:ClearAllPoints()
         if position=='TOP' then
             bar:SetPoint('BOTTOMLEFT',tt,'TOPLEFT',padX,0)
@@ -253,7 +254,13 @@ function Tooltip:Style(tt)
         state.extra=extra
         local rim=skin:Panel(tt,'tooltip',0)
         skin:FitPanelBorder(rim,tt,skin.styles.tooltip)
-        if extra>0 then rim:SetPoint('BOTTOMRIGHT',tt,'BOTTOMRIGHT',skin.styles.tooltip.offset,-skin.styles.tooltip.offset-extra) end
+        if extra>0 then
+            local _,_,_,ox,oy=rim:GetPoint(2)
+            local bs=rim:GetScale() or 1
+            ox=ox or skin.styles.tooltip.offset
+            oy=oy or -skin.styles.tooltip.offset
+            rim:SetPoint('BOTTOMRIGHT',tt,'BOTTOMRIGHT',ox,oy-extra/(bs>0 and bs or 1))
+        end
     end
     self.styling=nil
 end

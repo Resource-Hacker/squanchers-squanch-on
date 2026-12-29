@@ -5,12 +5,16 @@
 ## Version: 1.1.0
 ## SavedVariables: SquanchOnDB
 ## AddonCompartmentFunc: SquanchOn_OnAddonCompartmentClick
-## OptionalDeps: Plater, DynamicCam, OpenMap, Waybound_Map
+## OptionalDeps: Plater, DynamicCam, OpenMap, Waybound_Map, Spoken
 ## X-oUF: SquanchOnUF
 ## X-License: MIT; bundled and required components retain their own licenses
 ## X-Website: https://github.com/Resource-Hacker/squanchers-squanch-on
 
 libs/LibStub/LibStub.lua
+libs/CallbackHandler-1.0/CallbackHandler-1.0.lua
+libs/ChatThrottleLib/ChatThrottleLib.lua
+libs/Chomp/Chomp.xml
+libs/LibMSP/LibMSP.xml
 libs/LibDispel/LibDispel.lua
 libs/LibSerialize/LibSerialize.lua
 libs/LibDeflate/LibDeflate.lua
@@ -41,6 +45,7 @@ OwnedText.lua
 DarkSkin.lua
 Themes.lua
 OptionWidgets.lua
+RoleplayProtocol.lua
 TooltipSkin.lua
 NativeControlSkins.lua
 NativeMenuBorders.lua
@@ -80,6 +85,7 @@ NativeWindowPlacement.lua
 DrawerMotion.lua
 LayoutWindows.lua
 SocialDrawer.lua
+GroupFinderDrawer.lua
 TargetDrawer.lua
 VoiceText.lua
 CompanionDrawer.lua
@@ -92,9 +98,14 @@ MapDrawer.lua
 CompanionMapPins.lua
 MeterDrawer.lua
 Bags.lua
+BagSeams.lua
 LootStream.lua
+ExplorerMode.lua
+DialogueUI.lua
+SpokenNarrator.lua
 OptionsWindow.lua
 VisualMenu.lua
+TestMenu.lua
 options/General.lua
 options/Meter.lua
 options/Bags.lua
@@ -108,6 +119,7 @@ options/Tooltip.lua
 options/UnitFrames.lua
 options/CastBars.lua
 options/Layout.lua
+options/Explorer.lua
 options/Camera.lua
 options/Graphics.lua
 options/Auras.lua
@@ -115,5 +127,6 @@ options/Appearance.lua
 options/Chat.lua
 options/Roleplay.lua
 options/Windows.lua
+options/Dialogue.lua
 options/Profiles.lua
 options/About.lua

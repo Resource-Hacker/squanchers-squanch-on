@@ -46,7 +46,7 @@ local function fadeTarget(frame)
     end
     return c.minAlpha or 0
 end
-function UF:RefreshFade(frame)
+function UF:RefreshFade(frame,immediate)
     if not frame.db then return end
     -- While the player frame is hidden as idle (PlayerIdleFade.lua) its alpha is
     -- a secret value owned by that module: leave it alone and forget the last
@@ -57,8 +57,15 @@ function UF:RefreshFade(frame)
         return
     end
     local target=fadeTarget(frame);local c=frame.db.fader or {}
-    if target==frame.squancherFadeTarget then return end
+    local explorer=ns.ExplorerMode
+    if explorer and explorer.GetAlphaForUnitFrame then target=target*explorer:GetAlphaForUnitFrame(frame) end
+    if target==frame.squancherFadeTarget and not (immediate and frame.FadeHost and frame.FadeHost:GetScript('OnUpdate')) then return end
     frame.squancherFadeTarget=target;frame.squancherFadeGeneration=(frame.squancherFadeGeneration or 0)+1
+    if immediate then
+        if frame.FadeHost then frame.FadeHost:SetScript('OnUpdate',nil) end
+        frame:SetAlpha(target)
+        return
+    end
     local generation=frame.squancherFadeGeneration
     local function begin()
         if generation~=frame.squancherFadeGeneration then return end
@@ -359,6 +366,9 @@ state:SetScript('OnEvent',function(_,event,unit)
             if event~='UPDATE_MOUSEOVER_UNIT' and frame.db.fader and frame.db.fader.enable then UF:RefreshFade(frame) end
             if glow then UF:RefreshGlows(frame) end
         end
+    end
+    if (event=='PLAYER_TARGET_CHANGED' or event=='PLAYER_FOCUS_CHANGED') and ns.RoleplayProtocol then
+        ns.RoleplayProtocol:UpdateTargetFrame()
     end
 end)
 for _,field in ipairs({'enable','range','minAlpha','maxAlpha','smooth','delay','casting','combat','health','hover',

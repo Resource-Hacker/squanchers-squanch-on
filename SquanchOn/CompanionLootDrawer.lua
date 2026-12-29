@@ -712,9 +712,9 @@ local function refreshModeTabs()
         for i = 1, MAX_MODE_TABS do
             frame.modeTabBtns[i]:Hide()
         end
-        frame.closeBtn:SetSize(20, 18)
+        frame.closeBtn:SetSize(20, 20)
         frame.closeBtn:ClearAllPoints()
-        frame.closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -8)
+        frame.closeBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -9)
         frame.linkBtn:ClearAllPoints()
         frame.linkBtn:SetPoint("RIGHT", frame.closeBtn, "LEFT", -4, 0)
         local anchorRightBtn = frame.pinBtn:IsShown() and frame.pinBtn or (frame.linkBtn:IsShown() and frame.linkBtn or frame.closeBtn)
@@ -737,7 +737,7 @@ local function refreshModeTabs()
     local textPad = (n >= 7) and 1 or 2
     local closeW = 16
     local btnH = math.max(14, barH - 4)
-    local hostW = math.max(220, (frame:GetWidth() or 360) - 6)
+    local hostW = math.max(220, (frame:GetWidth() or 360) - 12)
 
     frame.modeTabHost:SetHeight(barH)
     frame.modeTabHost:Show()
@@ -871,8 +871,8 @@ local function ensureFrame()
 
     -- Right-Wing Mode Tab Header (visual twin of SquancherCharacterDockBar / SquancherCharRightBar)
     local modeTabHost = CreateFrame("Frame", nil, f)
-    modeTabHost:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -2)
-    modeTabHost:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -2)
+    modeTabHost:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -6)
+    modeTabHost:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
     modeTabHost:SetHeight(18)
     modeTabHost:EnableMouse(true)
 
@@ -1078,8 +1078,14 @@ local function ensureFrame()
 
     local function applyLootTheme()
         local _, lr, lg, lb = getFontsAndRim()
+        local isChar = skin and skin.material == "charcoal"
         local warm = skin and (skin.material == "espresso" or skin.panelGrain == true)
-        if warm then
+        if isChar then
+            opaqueBg:SetColorTexture(0.034, 0.036, 0.040, 0.96)
+            mBg:SetColorTexture(0.042, 0.044, 0.049, 0.95)
+            closeBtn.bg:SetColorTexture(0.066, 0.070, 0.076, 0.92)
+            track:SetColorTexture(0.13, 0.135, 0.145, 0.40)
+        elseif warm then
             opaqueBg:SetColorTexture(0.034, 0.028, 0.024, 0.96)
             mBg:SetColorTexture(0.044, 0.035, 0.028, 0.95)
             closeBtn.bg:SetColorTexture(0.072, 0.058, 0.046, 0.92)
@@ -1448,7 +1454,7 @@ function Loot:Show(catalog, anchorFrame, opts)
     refreshFilterPills()
     refreshList()
 
-    if not wasShown and anchorFrame and ns.DrawerMotion and ns.DrawerMotion.Open then
+    if not wasShown and ns.DrawerMotion and ns.DrawerMotion.Open then
         local delay = opts.delay or 0.06
         ns.DrawerMotion:Open(f, anchorFrame, f, "compact", "right", delay)
     end
@@ -1469,7 +1475,7 @@ end
 function Loot:Hide(immediate)
     if not (frame and frame:IsShown()) then return end
     hideRowTooltip()
-    if immediate or not (ns.DrawerMotion and ns.DrawerMotion.Close and activeAnchor) then
+    if immediate or not (ns.DrawerMotion and ns.DrawerMotion.Close) then
         if ns.DrawerMotion and ns.DrawerMotion.CancelClose then
             ns.DrawerMotion:CancelClose(frame)
         end
@@ -1490,33 +1496,40 @@ function Loot:Clear()
     self:Hide(true)
 end
 
+local function showCatalogAnchored(catalog)
+    local anchor = _G.SquancherCompanionDrawer and _G.SquancherCompanionDrawer:IsShown() and _G.SquancherCompanionDrawer or nil
+    local opts = nil
+    if not anchor and ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
+        local geom = ns.CharacterDock:GetRightWingGeom()
+        opts = { width = geom.width, height = geom.height, botOffset = geom.botOffset, rectOverride = { left = geom.left, bottom = geom.bottom } }
+    end
+    Loot:Show(catalog, anchor, opts)
+end
+
+function Loot:ShowDemo()
+    showCatalogAnchored({
+        kind = "dungeon",
+        title = "Ragefire Chasm",
+        subtitle = "Lv 13 - 16 Dungeon · 4 bosses · 6 drops",
+        groups = { "Oggleflint", "Taragaman the Hungerer", "Jergosh the Invoker", "Bazzalan" },
+        waypoint = { uiMapId = 1454, zone = "Orgrimmar", x = 52.8, y = 49.0, label = "Ragefire Chasm" },
+        items = {
+            { id = 272996, name = "Trogg Scepter", q = 3, slot = "Main Hand", type = "Mace", ilvl = 18, stats = "+4 Spi", src = "Oggleflint", grp = "Oggleflint" },
+            { id = 272998, name = "Bone Knuckles", q = 3, slot = "Main Hand", type = "Fist Weapon", ilvl = 18, stats = "12.4 DPS", src = "Oggleflint", grp = "Oggleflint" },
+            { id = 14149, name = "Subterranean Cape", q = 2, slot = "Back", type = "Cloth", ilvl = 19, rate = 32.3, stats = "+3 Str", src = "Taragaman the Hungerer", grp = "Taragaman the Hungerer" },
+            { id = 14148, name = "Crystalline Cuffs", q = 3, slot = "Wrist", type = "Cloth", ilvl = 19, rate = 30.5, stats = "+2 Sta, +3 Spi", src = "Taragaman the Hungerer", grp = "Taragaman the Hungerer" },
+            { id = 14147, name = "Cavedweller Bracers", q = 3, slot = "Wrist", type = "Mail", ilvl = 19, stats = "+2 Str, +3 Spi", src = "Jergosh the Invoker", grp = "Jergosh the Invoker" },
+            { id = 273003, name = "Searing Dagger", q = 3, slot = "Main Hand", type = "Dagger", ilvl = 19, stats = "+4 Spi", src = "Bazzalan", grp = "Bazzalan" },
+        },
+    })
+end
+
 -- /sqloot [demo] — reopen the last loot table or preview a live Forever dungeon showcase
 _G.SLASH_SQUANCHONLOOT1 = "/sqloot"
 _G.SlashCmdList["SQUANCHONLOOT"] = function(msg)
     local cmd = string.lower(trim(tostring(msg or "")))
     if cmd == "demo" then
-        local demoCatalog = {
-            kind = "dungeon",
-            title = "Ragefire Chasm",
-            subtitle = "Lv 13 - 16 Dungeon · 4 bosses · 6 drops",
-            groups = { "Oggleflint", "Taragaman the Hungerer", "Jergosh the Invoker", "Bazzalan" },
-            waypoint = { uiMapId = 1454, zone = "Orgrimmar", x = 52.8, y = 49.0, label = "Ragefire Chasm" },
-            items = {
-                { id = 272996, name = "Trogg Scepter", q = 3, slot = "Main Hand", type = "Mace", ilvl = 18, stats = "+4 Spi", src = "Oggleflint", grp = "Oggleflint" },
-                { id = 272998, name = "Bone Knuckles", q = 3, slot = "Main Hand", type = "Fist Weapon", ilvl = 18, stats = "12.4 DPS", src = "Oggleflint", grp = "Oggleflint" },
-                { id = 14149, name = "Subterranean Cape", q = 2, slot = "Back", type = "Cloth", ilvl = 19, rate = 32.3, stats = "+3 Str", src = "Taragaman the Hungerer", grp = "Taragaman the Hungerer" },
-                { id = 14148, name = "Crystalline Cuffs", q = 3, slot = "Wrist", type = "Cloth", ilvl = 19, rate = 30.5, stats = "+2 Sta, +3 Spi", src = "Taragaman the Hungerer", grp = "Taragaman the Hungerer" },
-                { id = 14147, name = "Cavedweller Bracers", q = 3, slot = "Wrist", type = "Mail", ilvl = 19, stats = "+2 Str, +3 Spi", src = "Jergosh the Invoker", grp = "Jergosh the Invoker" },
-                { id = 273003, name = "Searing Dagger", q = 3, slot = "Main Hand", type = "Dagger", ilvl = 19, stats = "+4 Spi", src = "Bazzalan", grp = "Bazzalan" },
-            },
-        }
-        local anchor = _G.SquancherCompanionDrawer and _G.SquancherCompanionDrawer:IsShown() and _G.SquancherCompanionDrawer or nil
-        local opts = nil
-        if not anchor and ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
-            local geom = ns.CharacterDock:GetRightWingGeom()
-            opts = { width = geom.width, height = geom.height, botOffset = geom.botOffset, rectOverride = { left = geom.left, bottom = geom.bottom } }
-        end
-        Loot:Show(demoCatalog, anchor, opts)
+        Loot:ShowDemo()
         return
     end
     if Loot:IsShown() then
@@ -1524,13 +1537,7 @@ _G.SlashCmdList["SQUANCHONLOOT"] = function(msg)
         return
     end
     if lastCatalog then
-        local anchor = _G.SquancherCompanionDrawer and _G.SquancherCompanionDrawer:IsShown() and _G.SquancherCompanionDrawer or nil
-        local opts = nil
-        if not anchor and ns.CharacterDock and type(ns.CharacterDock.GetRightWingGeom) == "function" then
-            local geom = ns.CharacterDock:GetRightWingGeom()
-            opts = { width = geom.width, height = geom.height, botOffset = geom.botOffset, rectOverride = { left = geom.left, bottom = geom.bottom } }
-        end
-        Loot:Show(lastCatalog, anchor, opts)
+        showCatalogAnchored(lastCatalog)
     else
         printChat("No loot table loaded yet. Ask Squancher what a mob or dungeon drops, or run /sqloot demo.")
     end

@@ -188,6 +188,18 @@ local function shell(frame)
     return fill, border
 end
 
+local function syncMinimapSeamCorners(meterOpen)
+    local skin = ns.DarkSkin
+    local panel = Meter.panel
+    local mb = skin and panel and skin.byFrame and skin.byFrame[panel] and skin.byFrame[panel].minimap
+    if mb then
+        -- Custom themes keep all 4 clean corners on MinimapPanel since Damage wears its own full 4-sided border!
+        local custom = skin and skin.material and skin.material ~= 'gear'
+        mb.omitRightCorners = (not custom) and (meterOpen and true or false) or false
+        if skin.RefreshBorderEdges then skin:RefreshBorderEdges(mb) end
+    end
+end
+
 function Meter:Layout()
     local panel, frame = self.panel, self.frame
     if not panel or not frame then return end
@@ -201,6 +213,7 @@ function Meter:Layout()
         self.border.omitLeft = not isCustom
         if skin.RefreshBorderEdges then skin:RefreshBorderEdges(self.border) end
     end
+    syncMinimapSeamCorners(self.open)
     local scale, rim = panel:GetEffectiveScale(), rimWidth()
     local gapX = meterGapX()
     local pixels = chatPixels()
@@ -273,7 +286,7 @@ local function rowLeave(row)
 end
 
 local function texturePath()
-    if ns.DarkSkin and ns.DarkSkin.material == 'espresso' and ns.DarkSkin.ESPRESSO_BAR_FILE then
+    if ns.DarkSkin and ns.DarkSkin.isStudio and ns.DarkSkin.ESPRESSO_BAR_FILE then
         return ns.DarkSkin.ESPRESSO_BAR_FILE
     end
     return ns.Media:Resolve('statusbar', Meter:Settings().texture)
@@ -652,18 +665,6 @@ local function playMotion(self)
     C_Timer.After(total + .1, function() finishMotion(state) end)
 end
 
-local function syncMinimapSeamCorners(meterOpen)
-    local skin = ns.DarkSkin
-    local panel = Meter.panel
-    local mb = skin and panel and skin.byFrame and skin.byFrame[panel] and skin.byFrame[panel].minimap
-    if mb then
-        -- Custom themes keep all 4 clean corners on MinimapPanel since Damage wears its own full 4-sided border!
-        local custom = skin and skin.material and skin.material ~= 'gear'
-        mb.omitRightCorners = (not custom) and (meterOpen and true or false) or false
-        if skin.RefreshBorderEdges then skin:RefreshBorderEdges(mb) end
-    end
-end
-
 -- Open, close --------------------------------------------------------------
 local METER_EVENTS = { 'DAMAGE_METER_COMBAT_SESSION_UPDATED', 'DAMAGE_METER_CURRENT_SESSION_UPDATED', 'DAMAGE_METER_RESET' }
 -- auto: opened or closed by combat; the saved state follows only the handle.
@@ -757,7 +758,7 @@ function Meter:Initialize()
     local function placeModeBox()
         modeBox:ClearAllPoints()
         local yOff = 0
-        if skin.material == 'espresso' then yOff = -1.5
+        if skin.isStudio then yOff = -1.5
         elseif skin.material and skin.material ~= 'gear' then yOff = 3.5 end
         modeBox:SetPoint('BOTTOM', frame, 'TOP', 0, yOff)
     end
@@ -813,7 +814,9 @@ function Meter:Initialize()
     local headFace = head:CreateTexture(nil, 'BACKGROUND', nil, -7)
     headFace:SetTexture(WHITE); headFace:SetAllPoints(head)
     local function paintHeadFace()
-        if skin.material == 'espresso' then
+        if skin.material == 'charcoal' then
+            headFace:SetGradient('VERTICAL', CreateColor(.044, .046, .050, 1), CreateColor(.106, .111, .118, 1))
+        elseif skin.material == 'espresso' then
             headFace:SetGradient('VERTICAL', CreateColor(.042, .034, .028, 1), CreateColor(.112, .086, .066, 1))
         elseif skin.panelGrain then
             headFace:SetGradient('VERTICAL', CreateColor(.052, .042, .034, 1), CreateColor(.135, .105, .080, 1))
@@ -856,6 +859,7 @@ function Meter:Initialize()
         for _, title in pairs(self.titles) do title:SetTextColor(color[1], color[2], color[3], color[4]) end
         modeBox.text:SetTextColor(color[1], color[2], color[3], color[4])
         paintHeadFace()
+        syncMinimapSeamCorners(self.open)
         if not InCombatLockdown() then
             placeModeBox()
             if self.open then self:Layout(); self:Refresh() else self:PlaceHandle() end

@@ -1287,13 +1287,13 @@ local function ensureFriendPromptFrame()
     header:SetText("Add Character Friend?")
     f.header = header
 
-    local closeBtn = createFlatButton(f, "X", 20, 18, function()
+    local closeBtn = createFlatButton(f, "×", 20, 20, function()
         if friendPromptData and friendPromptData.key then
             friendPromptDismissedAt[friendPromptData.key] = nowMono()
         end
         hideFriendAddPrompt()
-    end, 8.5)
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -7)
+    end, 9.5)
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -9)
 
     local icon = f:CreateTexture(nil, "ARTWORK")
     icon:SetSize(30, 30)
@@ -1724,7 +1724,15 @@ local insetChromes = setmetatable({}, { __mode = "k" })
 local trackedButtons = setmetatable({}, { __mode = "k" })
 local function paintInsetBg(bg, defR, defG, defB, defA)
     local skin = ns.DarkSkin
-    if skin and (skin.material == "espresso" or skin.panelGrain == true) then
+    if skin and skin.material == "charcoal" then
+        local shift = (defR or 0.028) - 0.028
+        bg:SetColorTexture(
+            math.max(0.022, math.min(0.14, 0.040 + shift)),
+            math.max(0.022, math.min(0.14, 0.042 + shift)),
+            math.max(0.024, math.min(0.15, 0.046 + shift)),
+            defA or 0.88
+        )
+    elseif skin and (skin.material == "espresso" or skin.panelGrain == true) then
         local shift = (defR or 0.028) - 0.028
         bg:SetColorTexture(
             math.max(0.022, math.min(0.14, 0.042 + shift)),
@@ -1806,9 +1814,12 @@ createFlatButton = function(parent, label, width, height, onClick, fontSize, tem
         self.isActive = active == true
         local r, g, b = rimRGB()
         local br, bg2, bb = bodyRGB()
-        local isEspresso = ns.DarkSkin and ns.DarkSkin.material == "espresso"
+        local isEspresso = ns.DarkSkin and ns.DarkSkin.isStudio
+        local isCharcoal = ns.DarkSkin and ns.DarkSkin.material == "charcoal"
         if self.isActive then
-            if isEspresso then
+            if isCharcoal then
+                self.bg:SetColorTexture(0.175, 0.140, 0.088, 0.98)
+            elseif isEspresso then
                 self.bg:SetColorTexture(0.22, 0.155, 0.085, 0.98)
             else
                 self.bg:SetColorTexture(0.14, 0.125, 0.095, 0.98)
@@ -1817,7 +1828,9 @@ createFlatButton = function(parent, label, width, height, onClick, fontSize, tem
             self.accent:SetColorTexture(r, g, b, 0.98)
             self.accent:Show()
         else
-            if isEspresso then
+            if isCharcoal then
+                self.bg:SetColorTexture(0.050, 0.052, 0.058, 0.94)
+            elseif isEspresso then
                 self.bg:SetColorTexture(0.055, 0.046, 0.038, 0.94)
             else
                 self.bg:SetColorTexture(0.075, 0.080, 0.095, 0.92)
@@ -2577,7 +2590,7 @@ end
 
 local function formatInlineMarkdown(line)
     local s = escapePipes(line)
-    local esp = ns.DarkSkin and ns.DarkSkin.material == "espresso"
+    local esp = ns.DarkSkin and ns.DarkSkin.isStudio
     local codeCol = esp and "|cffdcc28a" or "|cff7dd3fc"
     local linkCol = esp and "|cffe8c170" or "|cff7cc4fa"
     -- Code spans first so markdown characters inside code stay clean
@@ -6958,7 +6971,16 @@ selectTab = function(tabId)
         if frame.headerBg then frame.headerBg:SetShown(isMapTab) end
         if frame.headerBgBase then frame.headerBgBase:SetShown(isMapTab) end
         if frame.headerRule then frame.headerRule:Show() end
-        if frame.searchBox then frame.searchBox:Show() end
+        if frame.searchBox then
+            frame.searchBox:SetShown(not isMapTab)
+            if isMapTab then frame.searchBox:ClearFocus() end
+        end
+        if frame.scanRpBtn then
+            frame.scanRpBtn:SetShown(isMapTab)
+            if isMapTab and frame.UpdateScanRpButton then
+                frame:UpdateScanRpButton()
+            end
+        end
         if frame.rpBtn then frame.rpBtn:Show() end
         if frame.closeBtn then frame.closeBtn:Show() end
         Reader:SyncStrata()
@@ -7006,16 +7028,27 @@ function Reader:_mapSlotRect()
     local uiW = (_G.UIParent and safeNum(_G.UIParent:GetWidth())) or 1920
     local toLeft = (leftUI + rightUI) > uiW
 
-    -- Compute QuestDrawer reach height identically to MapDrawer.lua
+    -- Compute QuestDrawer baseline reach height (avoiding ratchet from tall CharacterFrame
+    -- and measuring from drawer's actual bottom so reach never overshoots by seamY).
     local reach = nil
-    if _G.CharacterFrame and ns.LayoutWindows and type(ns.LayoutWindows.DrawerTop) == "function"
+    local lw = ns.LayoutWindows
+    if _G.CharacterFrame and lw
+        and (type(lw.BaselineDrawerTop) == "function" or type(lw.DrawerTop) == "function")
         and ns.LayoutEditor and type(ns.LayoutEditor.Metrics) == "function" then
-        local okTop, topPx = pcall(ns.LayoutWindows.DrawerTop, ns.LayoutWindows, _G.CharacterFrame)
+        local okTop, topPx
+        if type(lw.BaselineDrawerTop) == "function" then
+            okTop, topPx = pcall(lw.BaselineDrawerTop, lw, _G.CharacterFrame)
+        end
+        if (not okTop or not safeNum(topPx)) and type(lw.DrawerTop) == "function" then
+            okTop, topPx = pcall(lw.DrawerTop, lw, _G.CharacterFrame)
+        end
         local okM, _, ph, _, uy = pcall(ns.LayoutEditor.Metrics, ns.LayoutEditor)
         topPx, ph, uy = safeNum(topPx), safeNum(ph), safeNum(uy)
         local dScale = safeNum(drawer:GetEffectiveScale()) or uiScale
+        local dBot = drawer.GetBottom and safeNum(drawer:GetBottom())
+        local bottomUI = (dBot and dScale > 0) and (dBot * dScale / uiScale) or topUI
         if okTop and okM and topPx and ph and uy and uy > 0 and dScale > 0 then
-            local r = ((ph - topPx) / uy - topUI) * uiScale / dScale
+            local r = ((ph - topPx) / uy - bottomUI) * uiScale / dScale
             if r > 0 then reach = r end
         end
     end
@@ -7053,8 +7086,17 @@ function Reader:SyncStrata()
 
     frame:SetFrameStrata(targetStrata)
     frame:SetFrameLevel(targetLevel)
+    if frame.border and frame.border.SetFrameLevel then
+        frame.border:SetFrameLevel(targetLevel + 1)
+        if frame.border.cornerHost and frame.border.cornerHost.SetFrameLevel then
+            frame.border.cornerHost:SetFrameLevel(targetLevel + 5)
+        end
+    end
     if frame.headerHost then
         frame.headerHost:SetFrameLevel(targetLevel + 6)
+    end
+    if frame.titlePlate and frame.titlePlate.SetFrameLevel then
+        frame.titlePlate:SetFrameLevel(targetLevel + 12)
     end
 end
 
@@ -7118,10 +7160,12 @@ function Reader:OnWorldMapShown()
     end
     self:SyncStrata()
     local delay = (ns.MapDrawer and ns.MapDrawer.openDelay) or 0
-    if wasHidden and delay > 0 and frame.headerHost and ns.DrawerMotion and type(ns.DrawerMotion.Reveal) == "function" then
-        ns.DrawerMotion:Reveal(frame.headerHost, delay)
-    elseif frame.headerHost then
-        frame.headerHost:SetAlpha(1)
+    if wasHidden and delay > 0 and ns.DrawerMotion and type(ns.DrawerMotion.Reveal) == "function" then
+        if frame.headerHost then ns.DrawerMotion:Reveal(frame.headerHost, delay) end
+        if frame.titlePlate then ns.DrawerMotion:Reveal(frame.titlePlate, delay) end
+    else
+        if frame.headerHost then frame.headerHost:SetAlpha(1) end
+        if frame.titlePlate then frame.titlePlate:SetAlpha(1) end
     end
     self:SyncSecureButtons()
     if _G.C_Timer and _G.C_Timer.After then
@@ -7308,14 +7352,13 @@ function Reader:FitToMapSlot(withMotion)
     local point = toLeft and "BOTTOMRIGHT" or "BOTTOMLEFT"
     local relPoint = toLeft and "BOTTOMLEFT" or "BOTTOMRIGHT"
     local skin = ns.DarkSkin
+    if skin and skin.MatchBorderScale then skin:MatchBorderScale(frame, drawer, "dialog") end
     local seamLocal = 0
-    if skin and skin.material and skin.material ~= "gear" and skin.RimOuterWidth then
-        local refEff = readerScale * uiScale
-        if map and mapOwned and map:IsShown() and not mapMax then
-            local bf = map.BorderFrame or map
-            refEff = safeNum(bf:GetEffectiveScale()) or refEff
+    if skin and skin.RimOuterPixels then
+        local gapPx = skin:RimOuterPixels(drawer, "compact") + skin:RimOuterPixels(frame, "dialog")
+        if skin.material == "gear" then
+            gapPx = math.max(0, skin:RimOuterPixels(frame, "dialog") - skin:RimOuterPixels(drawer, "compact"))
         end
-        local gapPx = skin:RimOuterWidth("compact") * dScale + skin:RimOuterWidth("dialog") * refEff
         seamLocal = (readerScale * uiScale) > 0 and (gapPx / (readerScale * uiScale)) or 0
     end
     local gapX = toLeft and -seamLocal or seamLocal
@@ -7425,6 +7468,14 @@ ensureWindow = function()
     headerHost:SetScript("OnDragStart", function() if frame:IsMovable() then frame:StartMoving() end end)
     headerHost:SetScript("OnDragStop", function() if frame:IsMovable() then frame:StopMovingOrSizing() end end)
     frame.headerHost = headerHost
+    if frame.titlePlate then
+        frame.titlePlate.levelAnchor = headerHost
+        frame.titlePlate.levelOffset = 6
+        frame.titlePlate.yLift = -0.5
+        if skin and type(skin.TitlePlate) == "function" then
+            skin:TitlePlate(frame, nil, "Knowledge")
+        end
+    end
 
     -- Full-width theme-matched backing shown on the Map tab so WorldMapFrame's
     -- old top chrome never bleeds through and the header blends seamlessly with
@@ -7469,13 +7520,16 @@ ensureWindow = function()
             hr, hg, hb = skin.headerTextColor[1] or hr, skin.headerTextColor[2] or hg, skin.headerTextColor[3] or hb
         end
         title:SetTextColor(hr, hg, hb, 1)
+        local isChar = skin and skin.material == "charcoal"
         local warm = skin and (skin.material == "espresso" or skin.panelGrain == true)
         if frame.obsidian then
-            if warm then frame.obsidian:SetColorTexture(0.034, 0.028, 0.024, 0.94)
+            if isChar then frame.obsidian:SetColorTexture(0.034, 0.036, 0.040, 0.94)
+            elseif warm then frame.obsidian:SetColorTexture(0.034, 0.028, 0.024, 0.94)
             else frame.obsidian:SetColorTexture(0.025, 0.030, 0.042, 0.94) end
         end
         if frame.headerBgBase then
-            if warm then frame.headerBgBase:SetColorTexture(0.032, 0.026, 0.022, 0.98)
+            if isChar then frame.headerBgBase:SetColorTexture(0.032, 0.034, 0.038, 0.98)
+            elseif warm then frame.headerBgBase:SetColorTexture(0.032, 0.026, 0.022, 0.98)
             else frame.headerBgBase:SetColorTexture(0.025, 0.030, 0.042, 0.98) end
         end
         for bgTex, spec in pairs(insetChromes) do
@@ -7575,6 +7629,89 @@ ensureWindow = function()
     rpBtn.tooltipBody = "Opens /squanchon directly to Roleplay status, Guild stance, and People tracking settings."
     frame.rpBtn = rpBtn
 
+    local updateScanRpButton
+    local scanRpBtn = createFlatButton(headerHost, "Scan RP", 74, 20, function()
+        local rp = ns.RoleplayProtocol
+        if not (rp and type(rp.ScanMap) == "function") then return end
+        local sent, waitSec = rp:ScanMap()
+        if sent then
+            frame.scanRpBtn._scanningUntil = (GetTime and GetTime() or 0) + 1.5
+            frame.scanRpBtn._showPinDuringCooldown = false
+        elseif waitSec and waitSec > 0 then
+            frame.scanRpBtn._scanningUntil = 0
+            frame.scanRpBtn._showPinDuringCooldown = false
+        end
+        if updateScanRpButton then updateScanRpButton() end
+    end, 8.6)
+    scanRpBtn:SetPoint("RIGHT", rpBtn, "LEFT", -6, 0)
+    scanRpBtn.tooltipTitle = "Scan Zone for Roleplayers"
+    scanRpBtn.tooltipBody = "Broadcasts an MSP/TRP3-compatible zone map scan for nearby roleplayers and displays responding IC/LFC/ST/OOC pins on the map."
+    scanRpBtn:Hide()
+    frame.scanRpBtn = scanRpBtn
+
+    updateScanRpButton = function()
+        local btn = frame.scanRpBtn
+        if not btn then return end
+        local rp = ns.RoleplayProtocol
+        local now = GetTime and GetTime() or 0
+        local rem = 0
+        local count = 0
+        if rp then
+            if type(rp.scanCooldownUntil) == "number" and rp.scanCooldownUntil > now then
+                rem = math.ceil(rp.scanCooldownUntil - now)
+            end
+            if type(rp.GetMapScanPins) == "function" then
+                local okP, pins = pcall(rp.GetMapScanPins, rp)
+                if okP and type(pins) == "table" then
+                    count = #pins
+                end
+            end
+        end
+
+        local scanning = (btn._scanningUntil and now < btn._scanningUntil) and true or false
+        if scanning then
+            btn:SetLabel("Scanning...")
+            btn:SetActive(true)
+        elseif rem > 0 and not (btn._showPinDuringCooldown and count > 0) then
+            btn:SetLabel("Scan (" .. rem .. "s)")
+            btn:SetActive(false)
+        elseif count > 0 then
+            btn:SetLabel("Scan RP (" .. count .. ")")
+            btn:SetActive(false)
+        else
+            btn:SetLabel("Scan RP")
+            btn:SetActive(false)
+        end
+
+        if (rem > 0 or scanning) and frame:IsShown() and _G.C_Timer and _G.C_Timer.After then
+            local token = (btn._timerToken or 0) + 1
+            btn._timerToken = token
+            local delay = scanning and math.max(0.25, math.min(1.0, btn._scanningUntil - now)) or 1.0
+            _G.C_Timer.After(delay, function()
+                if btn._timerToken == token then
+                    updateScanRpButton()
+                end
+            end)
+        else
+            btn._timerToken = (btn._timerToken or 0) + 1
+        end
+    end
+    frame.UpdateScanRpButton = updateScanRpButton
+
+    if ns.RoleplayProtocol and type(ns.RoleplayProtocol.RegisterCallback) == "function" then
+        ns.RoleplayProtocol:RegisterCallback(function(kind)
+            if kind == "map_scan_started" and frame.scanRpBtn then
+                frame.scanRpBtn._scanningUntil = (GetTime and GetTime() or 0) + 1.5
+                frame.scanRpBtn._showPinDuringCooldown = false
+                updateScanRpButton()
+            elseif kind == "map_pin" and frame.scanRpBtn then
+                frame.scanRpBtn._scanningUntil = 0
+                frame.scanRpBtn._showPinDuringCooldown = true
+                updateScanRpButton()
+            end
+        end)
+    end
+
     local searchBox = createInputBox(headerHost, 152, 20, "Filter...")
     searchBox:SetPoint("RIGHT", rpBtn, "LEFT", -6, 0)
     searchBox.onChanged = function(_, text)
@@ -7640,6 +7777,7 @@ ensureWindow = function()
         Reader._finalHeight = nil
         Graph.dragging = false
         if self.searchBox then self.searchBox:ClearFocus() end
+        if self.scanRpBtn then self.scanRpBtn._timerToken = (self.scanRpBtn._timerToken or 0) + 1 end
         if UI.peopleDossier and UI.peopleDossier.noteEdit then
             UI.peopleDossier.noteEdit:ClearFocus()
         end

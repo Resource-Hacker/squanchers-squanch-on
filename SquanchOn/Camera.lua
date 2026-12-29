@@ -106,7 +106,7 @@ local CAST_EVENTS = {"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLC
   "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTED"}
 local ZONE_EVENTS = {"ZONE_CHANGED_INDOORS", "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "SPELL_UPDATE_USABLE"}
 local NPC_FRAMES = {"AuctionHouseFrame", "BagnonBankFrame1", "BankFrame", "ClassTrainerFrame", "GossipFrame", "GuildRegistrarFrame",
-  "MerchantFrame", "PetStableFrame", "QuestFrame", "TabardFrame", "WardrobeFrame"}
+  "MerchantFrame", "PetStableFrame", "QuestFrame", "SquanchOnDialogueFrame", "TabardFrame", "WardrobeFrame"}
 local function shown(name) local frame = _G[name]; return frame and frame.IsShown and frame:IsShown() end
 local ATOMS = {
   resting = {label = "in a rest area", events = {"PLAYER_UPDATE_RESTING"}, test = function() return IsResting() end},
@@ -403,6 +403,8 @@ local fovMin, fovMax = 60, 90
 
 local function hasCurve(entry) return entry and entry.curveOn and entry.curve and #entry.curve >= 2 end
 local function entryFor(name)
+  local dialogue = Camera.dialogueOverrides and Camera.dialogueOverrides[name]
+  if dialogue then return dialogue, false end
   local override = current and current.overrides[name]
   if override then
     if hasCurve(override) then return override, true end
@@ -1013,7 +1015,15 @@ function addon:NotifyUserWaypointChanged(point, superTracked)
   if gauge.saved then
     gauge.saved.point = point
     gauge.saved.user = superTracked and true or false
+    if superTracked then
+      gauge.saved.quest = nil
+    end
   end
+end
+
+function addon:IsOwnerUserWaypointSuperTracked()
+  if gauge.saved then return gauge.saved.user and true or false end
+  return nil
 end
 
 function addon:GetOwnerUserWaypoint()
@@ -3150,7 +3160,7 @@ events:SetScript("OnEvent", function(self, event, unit)
     carry.rearm()                                  -- the fight is over: soft targeting off again unless an enemy is selected
     return
   end
-  if event == "PLAYER_LOGOUT" then gaugeEnd(); endFocus(); carry.rearm(true); return end
+  if event == "PLAYER_LOGOUT" then Camera.dialogueOverrides, Camera.dialogueState = nil, nil; gaugeEnd(); endFocus(); carry.rearm(true); return end
   if event == "PLAYER_TARGET_CHANGED" then
     -- The unit the focus was on is no longer the target: nothing to stay on.
     if cfg and cfg.converge.held then endFocus(); gaugeEnd() end
@@ -3206,6 +3216,7 @@ function Camera:Disable(restore)
     gaugeEnd(); stopConverge(); lock.release()
     if faded then fadeUI(1, 0) end
     current = nil
+    self.dialogueOverrides, self.dialogueState = nil, nil
     driver:Hide()
     events:UnregisterAllEvents(); sitEvents:UnregisterAllEvents()
     awaitingRegen = nil
@@ -3387,4 +3398,57 @@ if addon.CameraShoulderFix and addon.CameraShoulderFix.OnChange then
   addon.CameraShoulderFix:OnChange(function()
     Camera:RefreshShoulder()
   end)
+end
+
+-- Smooth dialogue camera focus lease (zoom, shoulder framing, FOV, interact focus).
+-- Stores state on `Camera` to stay within Lua 5.1's 200-local file cap.
+function Camera:SetDialogueFocus(active, opts)
+  if not active then
+    local saved = self.dialogueState
+    if not saved then return end
+    self.dialogueState, self.dialogueOverrides = nil, nil
+    if not (self.active and cfg) then return end
+    local dur = (opts and opts.instant) and 0 or 0.55
+    local target = saved.zoom and max(0, min(maxDistance(), saved.zoom)) or GetCameraZoom()
+    rebuild()
+    beginTransition(dur, target)
+    applyStatic()
+    if dur > 0 and abs(GetCameraZoom() - target) > 0.15 then
+      startEase(target, dur, cfg.zoom.transitionEasing)
+    end
+    lastZoom = nil
+    self:Wake()
+    return
+  end
+  local mode = opts and opts.mode or "pan"
+  if mode == "off" or not (self.active and cfg) then
+    if self.dialogueState then self:SetDialogueFocus(false, opts) end
+    return
+  end
+  local zoom = GetCameraZoom()
+  if not self.dialogueState then
+    self.dialogueState = { zoom = zoom }
+  end
+  local targetZoom = max(2.2, min(maxDistance(), tonumber(opts and opts.zoom) or 4.8))
+  local side = opts and opts.side or "right"
+  local dur = tonumber(opts and opts.duration) or 0.55
+  local shoulder = side == "left" and -1.35 or (side == "center" and 0 or 1.35)
+  local fov = mode == "focus" and 72 or 76
+  local yawStr = mode == "focus" and 0.65 or 0.35
+  local pitchStr = mode == "focus" and 0.45 or 0.20
+  self.dialogueOverrides = {
+    test_cameraOverShoulder = { value = shoulder },
+    cameraFov = { value = max(fovMin, min(fovMax, fov)) },
+    test_cameraTargetFocusInteractEnable = { value = 1 },
+    test_cameraTargetFocusInteractStrengthYaw = { value = yawStr },
+    test_cameraTargetFocusInteractStrengthPitch = { value = pitchStr },
+  }
+  rebuild()
+  beginTransition(dur, targetZoom)
+  applyStatic()
+  if zoom > targetZoom + 0.15 or (mode == "focus" and abs(zoom - targetZoom) > 0.15) then
+    startEase(targetZoom, dur, cfg.zoom.transitionEasing)
+  end
+  lastZoom = nil
+  self:Wake()
 end
